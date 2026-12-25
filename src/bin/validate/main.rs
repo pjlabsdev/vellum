@@ -131,6 +131,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("echtzeit") if a.len() >= 6 => mac::echtzeit(&a[1], &a[2], &a[3..]),
         #[cfg(target_os = "macos")]
+        Some("mithoeren") if a.len() == 8 => mac::mithoeren(&a[1], &a[2], &a[3], &a[4..]),
+        #[cfg(target_os = "macos")]
         Some("gross") => mac::gross(&a[1..]),
         #[cfg(target_os = "macos")]
         Some("holen") if a.len() == 2 => mac::holen(Path::new(&a[1])),

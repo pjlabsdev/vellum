@@ -218,6 +218,43 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
     Ok(())
 }
 
+/// Was hört das genaue Modell, wenn es mitten im Satz schon mithört? Je Aufnahme alle `takt` ms ein Stand mit Rechenzeit, für die Auswertung.
+pub fn mithoeren(cohere: &str, parakeet: &str, wavs: &str, zahlen: &[String]) -> Result<(), String> {
+    let z = zahlen.iter().take(3).map(|z| z.parse::<usize>().map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
+    let ziel = Path::new(zahlen.get(3).ok_or("Ordner fehlt")?);
+    let (mut c, mut p) = (CohereGross::laden(Path::new(cohere))?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);
+    p.sprache_setzen(sprache());
+    vellum::vorrang::nehmen();
+    let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+    dateien.sort();
+    let mut n = 0;
+    for datei in dateien {
+        let samples = vellum::wav::lesen(&datei)?;
+        if samples.len() > 160_000 || n == z[2] {
+            continue;
+        }
+        n += 1;
+        c.bereithalten(160_000)?;
+        let Gehoert { enden, .. } = p.mit_zeiten(&samples)?;
+        let (mut staende, mut vorher) = (Vec::new(), String::new());
+        let mut bis = z[0] * 16;
+        while bis < samples.len() + z[0] * 16 {
+            let ende = bis.min(samples.len());
+            let mut ton = samples[..ende].to_vec();
+            ton.resize((ende + z[1] * 16).min(160_000).max(ende), 0.0);
+            let uhr = Instant::now();
+            let text = c.erkennen(&ton, &vorher, sprache())?;
+            staende.push((ende as f64 / 16_000.0, uhr.elapsed().as_secs_f64(), text.clone()));
+            vorher = text;
+            bis += z[0] * 16;
+        }
+        let datei = ziel.join(datei.file_stem().unwrap()).with_extension("json");
+        std::fs::write(datei, serde_json::to_string(&(&enden, &staende)).unwrap()).map_err(|e| e.to_string())?;
+    }
+    println!("{n} Aufnahmen, zuletzt Mel {:.1}, Klang {:.1}, Quer {:.1}, Wort {:.1} ms", c.dauer.mel, c.dauer.klang, c.dauer.quer, c.dauer.wort);
+    Ok(())
+}
+
 pub fn messen(a: &[String]) -> Result<(), String> {
     let [modell, tsv, wavs, aus, rest @ ..] = a else { return Err("Angaben fehlen".into()) };
     let daten = Path::new(tsv).parent().and_then(Path::parent).ok_or("Ordner unklar")?;
