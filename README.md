@@ -12,11 +12,22 @@ Text shows up while you speak and is then replaced by the more accurate version:
 
 Models and test data are not part of this repository. The app downloads its models and checks them against the SHA-256 lists in `daten/`.
 
+## Install
+
+Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Intel Macs are not supported. Vellum has been tested on one Mac so far, an M5 with macOS 27.3. The interface is in German and the models are chosen and measured for German.
+
+1. Download the `.dmg` from [Releases](https://github.com/pjlabsdev/vellum/releases) and drag Vellum 2 to Applications.
+2. The app is not notarized by Apple, so macOS blocks the first start. Open it once, then go to System Settings, Privacy & Security, scroll down and click **Open Anyway**.
+3. Click the Vellum icon in the menu bar, allow the microphone and typing into other apps, and load the models: 632 MB for live text, 1.7 GB for the accurate text, 1.1 GB for correction.
+
+After the accurate model is loaded, macOS prepares it once for the Mac it runs on. That took about four minutes on the M5. Live text works in the meantime.
+
 ## Build
 
 ```sh
 cargo test --lib
 scripts/buendel.sh        # builds and signs target.nosync/Vellum 2.app
+scripts/paket.sh NAME     # the same as a .dmg, signed with the certificate NAME ("-" for none)
 ```
 
 `scripts/hole_daten.sh` fetches the models and the FLEURS German test set into `daten.nosync/` for development. Create that folder first.
@@ -29,3 +40,7 @@ scripts/buendel.sh        # builds and signs target.nosync/Vellum 2.app
 - `scripts/`: bundling, data, timing (`tempo.sh`) and typing tests (`schreibprobe.sh`).
 
 Vellum needs microphone access and permission to type into other apps. macOS asks for both on first use.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Libraries inside the app: [mac/Lizenzen.txt](mac/Lizenzen.txt). The models have their own licenses, listed above.

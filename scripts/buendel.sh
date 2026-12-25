@@ -2,6 +2,8 @@
 # Baut „Vellum 2.app“ nach target.nosync/. Aufruf: scripts/buendel.sh [Signaturname]
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# Ohne das stünde der Benutzerordner dessen, der baut, im Programm.
+export RUSTFLAGS="--remap-path-prefix=$HOME=~"
 nice cargo build --release --locked
 Z=target.nosync
 APP="$Z/Vellum 2.app"
@@ -11,6 +13,7 @@ cp $Z/release/vellum "$APP/Contents/MacOS/"
 # Die Baunummer steht in der App ganz unten im Fenster. So ist zu sehen, welche Fassung läuft.
 BAU=$(date +%Y%m%d.%H%M)
 sed -e "s/BAUNUMMER/$BAU/g" -e "s/VERSION/$V/g" mac/Info.plist > "$APP/Contents/Info.plist"
+cp mac/Lizenzen.txt LICENSE "$APP/Contents/Resources/"
 # Symbol aus derselben Zeichnung wie die Oberfläche.
 $Z/release/vellum-validate bilder $Z/bilder
 S=$Z/Vellum.iconset; mkdir -p $S

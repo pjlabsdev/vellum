@@ -185,6 +185,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("gross") => mac::gross(&a[1..]),
         #[cfg(target_os = "macos")]
+        Some("holen") if a.len() == 2 => mac::holen(Path::new(&a[1])),
+        #[cfg(target_os = "macos")]
         Some("messen") => mac::messen(&a[1..]),
         #[cfg(target_os = "macos")]
         Some("abgleich") if a.len() >= 2 => mac::abgleich(Path::new(&a[1]), a.get(2).map(Path::new)),
@@ -193,7 +195,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("fenster") if a.len() == 2 => vellum::ui::bilder::echt(Path::new(&a[1])),
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|korrigieren|nachbessern|anfragen|gegenprobe|auswerten …".into()),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|korrigieren|nachbessern|anfragen|gegenprobe|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");
