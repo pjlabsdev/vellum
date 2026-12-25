@@ -145,6 +145,7 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
     f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     let hud = Hud::neu(mtm);
     let (mut langsam, mut ragt, mut zahl, mut anfangs) = (0.0f64, std::collections::BTreeSet::new(), 0usize, 0.0);
+    let mut je_seite = std::collections::BTreeMap::<String, (Vec<f64>, Vec<f64>)>::new();
     for schritt in 0..schritte {
         autoreleasepool(|_| -> Result<(), String> {
             let vorher = format!("Saat {saat}, Schritt {schritt}, Seite {:?}", s.seite);
@@ -195,6 +196,9 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
                 println!("{vorher}: {ms:.0} ms, davon Fenster {fenster:.0}, für {:?}, {} Diktate", s.seite, s.eintraege.as_ref().map_or(0, Vec::len));
             }
             langsam = langsam.max(ms);
+            let (mitte, menue) = je_seite.entry(format!("{:?}", s.seite)).or_insert_with(|| (Vec::new(), Vec::new()));
+            mitte.push(fenster);
+            menue.push(ms - fenster);
             // Seitlich darf nichts über den Rand; nach unten rollt die Seite.
             for (wo, wurzel) in [("Fenster", f.fenster.contentView().ok_or("Fenster leer")?), ("Menüleiste", pop)] {
                 let mut teile = Vec::new();
@@ -217,6 +221,12 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
         if schritt == schritte / 4 {
             anfangs = speicher();
         }
+    }
+    for (seite, (mut fenster, mut menue)) in je_seite {
+        fenster.sort_by(f64::total_cmp);
+        menue.sort_by(f64::total_cmp);
+        let n = fenster.len();
+        println!("{seite}: Fenster {:.1} ms, 90 % {:.1}, höchstens {:.1}; Menüleiste {:.1}, höchstens {:.1}", fenster[n / 2], fenster[n * 9 / 10], fenster[n - 1], menue[n / 2], menue[n - 1]);
     }
     println!("Saat {saat}: {schritte} Schritte, {zahl} Aktionen, langsamster Schritt {langsam:.0} ms, Speicher nach einem Viertel {anfangs:.0} MB, am Ende {:.0} MB, {} Stellen ragen heraus", speicher(), ragt.len());
     Ok(())
