@@ -1,6 +1,7 @@
 //! Hört das Diktat mit Cohere Transcribe 2 noch einmal, auf einem eigenen Faden und auf der Neural Engine. Damit am Ende nur
-//! der Schluss fehlt, hört es volle Stücke schon während der Aufnahme und in jeder Sprechpause alles bis dahin. Der Text des
-//! schnellen Modells dient ihm als Entwurf, das spart die meisten Durchgänge beim Schreiben.
+//! der Schluss fehlt, hört es volle Stücke schon während der Aufnahme und in jeder Sprechpause alles bis dahin. Dazwischen hört es mitten im
+//! Satz mit, für den Live-Text. Der Text des schnellen Modells oder der eigene von eben dient ihm als Entwurf, das spart die meisten
+//! Durchgänge beim Schreiben.
 use crate::cohere::STUECK;
 use crate::cohere_gross::{CohereGross, FENSTER};
 use crate::schnitt::teilen;
@@ -10,7 +11,7 @@ use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 pub const TEILE: [&str; 4] = ["CohereEncoder.mlmodelc", "CohereCrossKV.mlmodelc", "CohereDecoderStep.mlmodelc", "tokenizer.json"];
@@ -21,6 +22,12 @@ const BEHALTEN: Duration = Duration::from_secs(60);
 /// gepasst hätte, im größeren und langsameren Fenster gehört wird. Stattdessen in Stücken von 10 s zu hören, wäre schneller, macht aber mehr
 /// Fehler, weil der Zusammenhang fehlt: 3,86 statt 3,01 % auf den 363 Aufnahmen des Entwicklungssatzes.
 const VOLL: f64 = 0.9;
+
+/// Mindestabstand der Stände mitten im Satz, in Werten zu 16 kHz. Einer kostet bis 10 s Ton rund 50 ms. Etwas weniger als der Takt des
+/// Diktats, sonst fiele jeder zweite aus, sobald der Ton ein paar Millisekunden später eintrifft.
+const MITTEN: usize = 960;
+/// Im größeren Fenster dauert ein Stand länger. Das 1,3-Fache davon bis zum nächsten lässt dem schnellen Modell Luft.
+const LUFT: f64 = 1.3;
 
 type Antwort = Result<String, String>;
 
@@ -87,7 +94,7 @@ impl Genau {
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
         (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
+            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), alles: false }
         })
     }
 }
@@ -115,6 +122,11 @@ pub struct Zuhoeren {
     offen: Vec<Offen>,
     texte: RefCell<Vec<String>>,
     vorgehoert: Option<Vorgehoert>,
+    mitten: Option<Mitten>,
+    /// Ab dieser Länge der Aufnahme lohnt der nächste Stand mitten im Satz.
+    naechstes: usize,
+    /// Der letzte Stand dieses Stücks, Entwurf für den nächsten.
+    eigener: String,
     /// Der Rest nach dem Ende ist schon bestellt.
     alles: bool,
 }
@@ -125,9 +137,26 @@ struct Vorgehoert {
     pegel: f32,
     offen: Offen,
     text: Option<Antwort>,
+    /// Der Text ist als der einer Pause weitergegeben.
+    gemeldet: bool,
+}
+
+/// Ein Stand mitten im Satz.
+struct Mitten {
+    bis: usize,
+    seit: Instant,
+    offen: Offen,
 }
 
 impl Vorgehoert {
+    /// Holt die Antwort ab. Ist sie eben erst gekommen?
+    fn abholen(&mut self) -> bool {
+        self.text.is_none() && {
+            self.text = self.offen.antwort.try_recv().ok();
+            self.text.is_some()
+        }
+    }
+
     fn gilt(&self, samples: &[f32]) -> bool {
         stille::weiter_still(&samples[self.bis..], self.pegel)
     }
@@ -148,22 +177,59 @@ impl Zuhoeren {
             self.vorgehoert = None;
         }
         if self.vorgehoert.is_none() && let Some(pegel) = stille::pause(&samples[self.ab..], stille::VERDACHT) {
-            self.vorgehoert = Some(Vorgehoert { bis: samples.len(), pegel, offen: self.schicken(&stille::verlaengert(&samples[self.ab..]), entwurf), text: None });
+            self.mitten = None;
+            self.vorgehoert = Some(Vorgehoert { bis: samples.len(), pegel, offen: self.schicken(&stille::verlaengert(&samples[self.ab..]), entwurf), text: None, gemeldet: false });
         }
+    }
+
+    /// Hört mitten im Satz mit, sobald genug dazukam und nichts Wichtigeres ansteht.
+    pub fn mitten(&mut self, samples: &[f32], entwurf: &str) {
+        let ton = &samples[self.ab..];
+        let frei = self.vorgehoert.is_none() && self.mitten.is_none() && samples.len() >= self.naechstes;
+        // Beginnt gerade eine Pause, hört `vorab` gleich alles bis dahin.
+        if frei && stille::gesprochen(ton) && stille::pause(ton, stille::VERDACHT).is_none() {
+            let entwurf = if self.eigener.is_empty() { entwurf } else { &self.eigener };
+            self.mitten = Some(Mitten { bis: samples.len(), seit: Instant::now(), offen: self.schicken(ton, entwurf) });
+        }
+    }
+
+    /// Der Stand mitten im Satz, wenn er da ist: wie weit er reicht und der ganze Text bis dahin. Eine Pause auf Verdacht zählt vorerst dazu.
+    pub fn mitgehoert(&mut self) -> Option<(usize, String)> {
+        if let Some(v) = self.vorgehoert.as_mut().filter(|v| !v.gemeldet) {
+            let (neu, bis, text) = (v.abholen(), v.bis, v.text.clone());
+            return self.samt_davor(&text.filter(|_| neu)?.ok()?).map(|t| (bis, t));
+        }
+        let m = self.mitten.as_ref()?;
+        let antwort = match m.offen.antwort.try_recv() {
+            Err(TryRecvError::Empty) => return None,
+            a => a.ok().and_then(Result::ok),
+        };
+        let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT) as usize);
+        self.mitten = None;
+        self.naechstes = bis + dauer.max(MITTEN);
+        self.eigener = antwort?;
+        Some((bis, self.samt_davor(&self.eigener)?))
+    }
+
+    /// Steht ein Stand mitten im Satz noch aus?
+    pub fn hoert_mit(&self) -> bool {
+        self.mitten.is_some() || self.wartet()
     }
 
     /// In einer Pause: Ist die Antwort für alles bis dahin da? Dann wie weit sie reicht und der ganze Text, je Pause einmal. Auf bloßen
     /// Verdacht hin kommt noch nichts, sonst stünde mitten im Satz kurz ein Punkt.
     pub fn in_der_pause(&mut self, laenge: usize) -> Option<(usize, String)> {
-        let v = self.vorgehoert.as_mut().filter(|v| v.text.is_none() && laenge >= v.bis + stille::PAUSE - stille::VERDACHT)?;
-        v.text = v.offen.antwort.try_recv().ok();
-        let (bis, Some(Ok(neu))) = (v.bis, v.text.clone()) else { return None };
-        let mut alle = self.fertig(Duration::ZERO)?.ok()?;
-        if !alle.is_empty() {
-            alle.push(' ');
-        }
-        alle.push_str(neu.trim());
-        Some((bis, alle))
+        let v = self.vorgehoert.as_mut().filter(|v| !v.gemeldet && laenge >= v.bis + stille::PAUSE - stille::VERDACHT)?;
+        v.abholen();
+        let (bis, neu) = (v.bis, v.text.clone()?);
+        v.gemeldet = true;
+        Some((bis, self.samt_davor(&neu.ok()?)?))
+    }
+
+    /// `neu` hinter allen vollen Stücken davor; `None`, solange davon eines fehlt.
+    fn samt_davor(&self, neu: &str) -> Option<String> {
+        let davor = self.fertig(Duration::ZERO)?.ok()?;
+        Some(format!("{davor} {}", neu.trim()).trim().to_string())
     }
 
     /// Wird gerade eine Pause gehört, deren Antwort noch aussteht?
@@ -177,6 +243,8 @@ impl Zuhoeren {
             return;
         }
         self.volle(samples, entwurf);
+        self.mitten = None;
+        let entwurf = if self.eigener.is_empty() { entwurf } else { &self.eigener };
         let offen = match self.vorgehoert.take().filter(|v| v.gilt(samples)) {
             Some(Vorgehoert { text: Some(t), .. }) => {
                 let (an, antwort) = channel();
@@ -193,7 +261,7 @@ impl Zuhoeren {
         let ab = self.ab;
         let teile = teilen(&samples[ab..], STUECK);
         for t in &teile[..teile.len() - 1] {
-            self.vorgehoert = None;
+            (self.vorgehoert, self.mitten, self.eigener) = (None, None, String::new());
             let offen = self.schicken(&samples[ab + t.start..ab + t.end], entwurf);
             self.offen.push(offen);
             self.ab = ab + t.end;
@@ -252,7 +320,9 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
             // Ein Fehler zeigt sich beim Hören noch einmal, dort hat er einen Empfänger.
             Auftrag::Bereit(laengen) => {
                 let uhr = Instant::now();
-                let r = geladen.and_then(|m| laengen.iter().try_for_each(|&l| m.bereithalten(l)));
+                // Nach dem Einrichten kommt das kleinste noch einmal, sonst lädt es erst im nächsten Diktat und hält dessen Ende auf.
+                let zuletzt = (laengen.len() == FENSTER.len()).then_some(FENSTER[0]);
+                let r = geladen.and_then(|m| laengen.iter().copied().chain(zuletzt).try_for_each(|l| m.bereithalten(l)));
                 if r.is_ok() && laengen.len() == FENSTER.len() && let Some(u) = umgebung() {
                     let _ = std::fs::write(ordner.join("eingerichtet"), u);
                 }
@@ -265,7 +335,10 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
             }
             Auftrag::Hoeren(s) => {
                 // Wartet niemand mehr, weil schon das nächste Diktat läuft, ist die Antwort ohne Belang.
-                let _ = s.an.send(geladen.and_then(|m| m.erkennen(&s.ton, &s.entwurf, s.sprache)));
+                let _ = s.an.send(geladen.and_then(|m| {
+                    m.hinfaellig = Some(s.hinfaellig.clone());
+                    m.erkennen(&s.ton, &s.entwurf, s.sprache)
+                }));
             }
         }
     }

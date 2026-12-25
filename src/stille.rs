@@ -32,6 +32,11 @@ pub fn pause(samples: &[f32], dauer: usize) -> Option<f32> {
     (laut > STIMME && jetzt < laut * LEISE).then_some(jetzt.max(RAUSCHEN))
 }
 
+/// Wurde schon gesprochen? Es genügen 100 ms am Stück; ein Klicken der Taste ist kürzer.
+pub fn gesprochen(samples: &[f32]) -> bool {
+    pegel(samples).windows(5).any(|f| f.iter().all(|p| *p > STIMME))
+}
+
 /// Der Ton bis zu einer eben begonnenen Pause, mit ihrem Rauschen verlängert, als hätte sie schon 300 ms gedauert. Bricht der Ton früher ab,
 /// hört das genaue Modell etwas schlechter: 3,03 und 3,04 statt 3,01 und 2,98 % (Entwicklungs- und Prüfsatz).
 pub fn verlaengert(samples: &[f32]) -> Vec<f32> {
@@ -77,5 +82,6 @@ mod tests {
         // Ein leise gemurmeltes Wort ist keine Stille.
         assert!(!weiter_still(&ton(0.05, 0.006), p));
         assert_eq!(pause(&ton(3.0, 0.001), PAUSE), None);
+        assert!(gesprochen(&s) && !gesprochen(&ton(3.0, 0.001)) && !gesprochen(&ton(0.05, 0.1)));
     }
 }

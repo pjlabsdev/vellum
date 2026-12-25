@@ -6,21 +6,31 @@
 ///
 /// Über 27 nachgespielte Diktate erscheint ein Wort mit diesen beiden Werten im Mittel nach 90 statt 47 ms, gelöscht werden 65 statt 248 %.
 pub const FRISCH: f64 = 0.16;
-/// So viele Stände hintereinander müssen dieselbe Änderung weiter vorn im Text wollen. Das letzte Wort ändert sich sofort.
-const BESTAETIGT: usize = 3;
 
-#[derive(Default)]
 pub struct Stabil {
+    /// So viele Stände hintereinander müssen die ersten Wörter hören.
+    anfang: usize,
+    /// So viele hintereinander müssen dieselbe Änderung weiter vorn im Text wollen. Das letzte Wort ändert sich sofort.
+    bestaetigt: usize,
     da: Vec<String>,
-    /// Solange noch nichts dasteht: der letzte Stand.
-    erster: Vec<String>,
+    /// Solange noch nichts dasteht: die letzten Stände.
+    erste: Vec<Vec<String>>,
     /// Gewünschte Änderung und wie oft sie in Folge kam.
     wunsch: (Vec<String>, usize),
     /// Was an dieser Stelle schon stand und ersetzt wurde.
     ersetzt: Vec<(usize, String)>,
 }
 
-fn kern(w: &str) -> String {
+/// Für das schnelle Modell.
+impl Default for Stabil {
+    fn default() -> Self {
+        Self { anfang: 2, bestaetigt: 3, da: Vec::new(), erste: Vec::new(), wunsch: Default::default(), ersetzt: Vec::new() }
+    }
+}
+
+const SATZZEICHEN: [char; 7] = ['.', ',', ';', ':', '?', '!', '…'];
+
+pub fn kern(w: &str) -> String {
     w.chars().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect()
 }
 
@@ -39,6 +49,16 @@ pub fn frisch(enden: &[f64], ende: f64) -> usize {
 }
 
 impl Stabil {
+    /// Für das genaue Modell, das mitten im Satz mithört; `da` steht schon da. Es ändert seltener etwas, rät aber aus den ersten Silben
+    /// gern ein „Tschüss.“: Bei zwei Ständen begannen 18 von 30 Aufnahmen falsch, bei dreien 6.
+    pub fn genau(da: &str) -> Self {
+        Self { anfang: 3, bestaetigt: 2, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
+    }
+
+    pub fn leer(&self) -> bool {
+        self.da.is_empty()
+    }
+
     /// Neuer Text zum Anzeigen, falls sich etwas ändert. `frisch` Wörter am Ende bleiben noch weg. Ohne `vorn` wartet jede
     /// Änderung vor dem letzten Wort, bis sie erlaubt ist. Die ersten Wörter erscheinen, wenn zwei Stände nacheinander sie hören: Ein „Yeah.“ aus
     /// dem Atemholen vor dem Satz ist im nächsten schon wieder weg.
@@ -47,13 +67,22 @@ impl Stabil {
         neu.truncate(neu.len().saturating_sub(frisch));
         // Satzzeichen hinter dem letzten Wort setzt das Modell erst einmal immer.
         if let Some(w) = neu.last_mut() {
-            w.truncate(w.trim_end_matches(['.', ',', ';', ':', '?', '!', '…']).len());
+            w.truncate(w.trim_end_matches(SATZZEICHEN).len());
         }
         neu.retain(|w| !w.is_empty());
         if self.da.is_empty() {
-            let bestaetigt = einig(&self.erster, &neu);
-            self.erster.clone_from(&neu);
+            self.erste.push(neu.clone());
+            let ab = self.erste.len().saturating_sub(self.anfang);
+            self.erste.drain(..ab);
+            let bestaetigt = if self.erste.len() < self.anfang { 0 } else { self.erste.iter().map(|e| einig(e, &neu)).min().unwrap_or(0) };
             neu.truncate(bestaetigt);
+        }
+        // Steht das Satzzeichen hinter dem letzten Wort schon da, bleibt es, bis etwas folgt.
+        if neu.len() == self.da.len()
+            && let (Some(alt), Some(w)) = (self.da.last(), neu.last_mut())
+            && alt.trim_end_matches(SATZZEICHEN) == w
+        {
+            w.clone_from(alt);
         }
         let da = &mut self.da;
         // Das erste Wort springt gern zwischen groß und klein. Einmal groß, bleibt es groß, sonst würde jedes Mal alles neu geschrieben.
@@ -83,7 +112,7 @@ impl Stabil {
         if gleich + 1 < n {
             let wunsch = &neu[..=gleich];
             self.wunsch = (wunsch.to_vec(), if self.wunsch.0 == wunsch { self.wunsch.1 + 1 } else { 1 });
-            if self.wunsch.1 < BESTAETIGT || !vorn {
+            if self.wunsch.1 < self.bestaetigt || !vorn {
                 // Neues am Ende erscheint trotzdem.
                 let dazu = neu.get(n..).unwrap_or_default();
                 da.extend_from_slice(dazu);
@@ -117,6 +146,19 @@ mod tests {
         assert_eq!(s.neu("Das ist als antique benannt, und.", 0, true).as_deref(), Some("Das ist als antique benannt, und"));
         assert_eq!(s.neu("Das ist", 0, true), None);
         assert_eq!(s.neu("", 0, true), None);
+    }
+
+    #[test]
+    fn genaues_schreibt_hinter_dem_festen_weiter() {
+        let mut s = Stabil::genau("Wasser über den Damm.");
+        assert_eq!(s.neu("Wasser über den Damm", 0, true), None);
+        assert_eq!(s.neu("Wasser über den Damm.", 0, true), None);
+        assert_eq!(s.neu("Wasser über den Damm, und.", 0, true).as_deref(), Some("Wasser über den Damm, und"));
+        let mut s = Stabil::genau("");
+        assert!(s.leer());
+        assert_eq!([s.neu("Tschüss.", 0, true), s.neu("Das.", 0, true), s.neu("Das ist", 0, true)], [None, None, None]);
+        assert_eq!(s.neu("Das ist", 0, true).as_deref(), Some("Das"));
+        assert_eq!(s.neu("Das ist so", 0, true).as_deref(), Some("Das ist so"));
     }
 
     #[test]
