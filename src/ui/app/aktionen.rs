@@ -223,6 +223,8 @@ impl Haupt {
                 }
             }
             Aktion::KorrekturWeg(id) => self.aendern(|e| e.korrekturen.retain(|k| k.id != id)),
+            Aktion::WoerterbuchAusgeben => self.woerterbuch_ausgeben(),
+            Aktion::WoerterbuchEinlesen => self.woerterbuch_einlesen(),
         }
     }
 
