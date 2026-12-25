@@ -108,6 +108,17 @@ impl Haupt {
                 }
             }
             Aktion::Seite(seite) => self.fenster_zeigen(seite),
+            Aktion::Zurueck | Aktion::Vor => {
+                if let Some(seite) = self.fenster.get().filter(|_| self.fenster_offen.get()).and_then(|f| f.blaettern(a == Aktion::Vor)) {
+                    self.fenster_zeigen(seite);
+                }
+            }
+            Aktion::Suchen => {
+                self.fenster_zeigen(Seite::Verlauf);
+                if let Some(f) = self.fenster.get() {
+                    f.suchen();
+                }
+            }
             Aktion::Suche(t) => {
                 self.suche.replace(t);
                 self.neu_zeichnen();

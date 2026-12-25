@@ -1,4 +1,4 @@
-//! Die Seiten des Hauptfensters. Sie füllen eine Spalte fester Breite; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
+//! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Glas, Groesse, Modus};
@@ -12,7 +12,7 @@ use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
 
 /// Mehr Einträge auf einmal machen den Aufbau träge; ältere bleiben gespeichert.
 const HOECHSTENS: usize = 200;
-/// Breite der Spalte.
+/// Breite der Spalte im Fenster, wie es zuerst aufgeht.
 pub const SPALTE: f64 = 620.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
@@ -76,9 +76,7 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
         Seite::Allgemein => allgemein(mtm, h, s, tun),
     });
     let teile: Vec<&NSView> = teile.iter().map(|t| &**t).collect();
-    let v = volle_spalte(mtm, &teile, 12.0);
-    breite(&v, SPALTE);
-    Retained::into_super(v)
+    Retained::into_super(volle_spalte(mtm, &teile, 12.0))
 }
 
 /// Kopf einer Seite mit farbiger Symbolkachel.
@@ -135,15 +133,12 @@ fn zeile(mtm: MainThreadMarker, bild: (&str, Farbe), worte: (&str, &str), rechts
     }
     // Beschriftungen von Knöpfen sind verschieden lang, `platz` ist nur das Mindeste.
     let breit = SPALTE - 24.0 - 32.0 - rechts.map_or(0.0, |r| r.1.max(r.0.fittingSize().width) + 12.0);
-    let worte = spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Zeile, true, breit)], 1.0);
-    let links = reihe(mtm, &[&k, &worte], 10.0);
-    let luft = luft(mtm);
-    let mut teile: Vec<&NSView> = vec![&links, &luft];
-    if let Some((r, _)) = rechts {
-        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
-        teile.push(r);
+    let worte = volle_spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Zeile, true, breit)], 1.0);
+    let r = fuellzeile(mtm, &k, &worte, rechts.map(|r| &**r.0), 10.0);
+    if rechts.is_some() {
+        r.setCustomSpacing_afterView(12.0, &worte);
     }
-    Retained::into_super(reihe(mtm, &teile, 0.0))
+    Retained::into_super(r)
 }
 
 fn schalterzeile(mtm: MainThreadMarker, h: &Halter, tun: &Tun, bild: (&str, Farbe), worte: (&str, &str), an: bool, aktion: fn(bool) -> Aktion) -> Retained<NSView> {
