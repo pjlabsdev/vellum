@@ -12,7 +12,8 @@ use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::MainThreadMarker;
+use objc2::runtime::AnyObject;
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
 use objc2_app_kit::*;
 use objc2_foundation::{NSDate, NSIndexSet, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
@@ -336,6 +337,23 @@ pub fn ziehen() -> Result<(), String> {
     Ok(())
 }
 
+define_class!(
+    /// Hält sich immer für das vorderste Fenster. Sonst verschluckt macOS den ersten Klick, weil er das Fenster erst nach vorn holen soll, und
+    /// wirklich nach vorn darf die Prüfung nicht: Dort arbeitet jemand.
+    // SAFETY: NSWindow darf Unterklassen haben, und sie überschreiben nur diese Auskunft.
+    #[unsafe(super(NSWindow))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumVorn"]
+    struct Vorn;
+
+    impl Vorn {
+        #[unsafe(method(isKeyWindow))]
+        fn vorn(&self) -> bool {
+            true
+        }
+    }
+);
+
 /// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
 /// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
 pub fn leiste() -> Result<(), String> {
@@ -352,6 +370,8 @@ pub fn leiste() -> Result<(), String> {
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
     f.zeigen(&s.borrow(), &tun);
+    // SAFETY: `Vorn` bringt keine eigenen Daten mit, und das Fenster ist ein gewöhnliches `NSWindow`.
+    unsafe { AnyObject::set_class(&f.fenster, Vorn::class()) };
     // macOS lässt immer eine Ecke auf dem Bildschirm stehen.
     f.fenster.setAlphaValue(0.0);
     f.fenster.orderFrontRegardless();
@@ -375,18 +395,9 @@ pub fn leiste() -> Result<(), String> {
         let r = liste.rectOfRow(zeile);
         let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
         let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
-        // Nicht über das Fenster: Steht es nicht vorn, nimmt macOS den ersten Klick nur, um es nach vorn zu holen, und das soll die Prüfung nicht tun.
-        // SAFETY: Das Fenster hält beide Ansichten während der ganzen Prüfung.
-        let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(unsafe { v.superview() }.map_or(wo, |o| o.convertPoint_fromView(wo, None))));
-        if let (Some(v), Some(ab), Some(auf)) = (getroffen, maus(NSEventType::LeftMouseDown), maus(NSEventType::LeftMouseUp)) {
-            // Die Liste wartet nach dem Drücken selbst auf das Loslassen, die Flächen bekommen es wie gewohnt danach.
-            app.postEvent_atStart(&auf, false);
-            v.mouseDown(&ab);
-            // SAFETY: Konstante von Foundation.
-            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::LeftMouseUp, None, unsafe { NSDefaultRunLoopMode }, true) {
-                v.mouseUp(&e);
-            }
-        }
+        // Das Loslassen liegt schon bereit, wenn die Liste nach dem Drücken darauf wartet.
+        maus(NSEventType::LeftMouseUp).inspect(|e| app.postEvent_atStart(e, false));
+        maus(NSEventType::LeftMouseDown).inspect(|e| f.fenster.sendEvent(e));
         warten()
     };
     let tippen = |zeichen: &str, code: u16| {
