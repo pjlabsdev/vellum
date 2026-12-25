@@ -7,6 +7,9 @@
 /// Über 27 nachgespielte Diktate erscheint ein Wort mit diesen beiden Werten im Mittel nach 90 statt 47 ms, gelöscht werden 65 statt 248 %.
 pub const FRISCH: f64 = 0.16;
 
+/// Bei so vielen Wörtern am Ende darf sich die Schreibung ohne eigene Bestätigung ändern.
+const NAH: usize = 3;
+
 pub struct Stabil {
     /// So viele Stände hintereinander müssen die ersten Wörter hören.
     anfang: usize,
@@ -17,6 +20,10 @@ pub struct Stabil {
     erste: Vec<Vec<String>>,
     /// Gewünschte Änderung und wie oft sie in Folge kam.
     wunsch: (Vec<String>, usize),
+    /// So viele hintereinander müssen dieselbe andere Schreibung weiter vorn wollen; bei 0 bleibt sie, wie sie dasteht.
+    schreibung: usize,
+    /// Gewünschte Schreibung bis zur ersten geänderten Stelle und wie oft sie in Folge kam.
+    schreibweise: (Vec<String>, usize),
     /// Was an dieser Stelle schon stand und ersetzt wurde.
     ersetzt: Vec<(usize, String)>,
 }
@@ -24,7 +31,7 @@ pub struct Stabil {
 /// Für das schnelle Modell.
 impl Default for Stabil {
     fn default() -> Self {
-        Self { anfang: 2, bestaetigt: 3, da: Vec::new(), erste: Vec::new(), wunsch: Default::default(), ersetzt: Vec::new() }
+        Self { anfang: 2, bestaetigt: 3, da: Vec::new(), erste: Vec::new(), wunsch: Default::default(), schreibung: 3, schreibweise: Default::default(), ersetzt: Vec::new() }
     }
 }
 
@@ -55,10 +62,35 @@ impl Stabil {
         Self { anfang: 2, bestaetigt: 1, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
     }
 
-    /// So viele Stände hintereinander müssen ab jetzt dieselbe Änderung weiter vorn wollen.
-    pub fn bestaetigen(&mut self, n: usize) -> &mut Self {
-        self.bestaetigt = n;
+    /// So viele Stände hintereinander müssen ab jetzt dieselbe Änderung weiter vorn wollen: andere Wörter, andere Schreibung derselben.
+    pub fn bestaetigen(&mut self, woerter: usize, schreibung: usize) -> &mut Self {
+        (self.bestaetigt, self.schreibung) = (woerter, schreibung);
         self
+    }
+
+    /// Lässt vorn stehen, was sich nur in Schreibung oder Satzzeichen unterscheidet, bis genug Stände dasselbe wollen. Sonst schriebe sich
+    /// für einen Doppelpunkt, der kommt und geht, alles dahinter jedes Mal neu.
+    fn schreibung_halten(&mut self, neu: &mut [String], vorn: bool) {
+        // Bei den letzten Wörtern lohnt das Warten nicht, dahinter steht kaum etwas.
+        let bis = einig(&self.da, neu).min(self.da.len().saturating_sub(NAH));
+        let erste = vorn_gleich(&self.da[..bis], &neu[..bis], |a, b| a == b);
+        if erste == bis {
+            if self.schreibung > 0 {
+                self.schreibweise = Default::default();
+            }
+            return;
+        }
+        if self.schreibung > 0 {
+            let wunsch = &neu[..=erste];
+            self.schreibweise = (wunsch.to_vec(), if self.schreibweise.0 == wunsch { self.schreibweise.1 + 1 } else { 1 });
+            if vorn && self.schreibweise.1 >= self.schreibung {
+                self.schreibweise = Default::default();
+                // Schon bestätigt, das soll nicht noch einmal warten.
+                self.wunsch = (wunsch.to_vec(), self.bestaetigt);
+                return;
+            }
+        }
+        neu[..bis].clone_from_slice(&self.da[..bis]);
     }
 
     pub fn leer(&self) -> bool {
@@ -107,6 +139,8 @@ impl Stabil {
                 neu[i - 1].clone_from(&da[i - 1]);
             }
         }
+        self.schreibung_halten(&mut neu, vorn);
+        let da = &mut self.da;
         let mut gleich = vorn_gleich(da, &neu, |a, b| kern(a) == kern(b));
         if gleich == n {
             // Nur Schreibung und Satzzeichen: am Ende sofort, weiter vorn mit Bestätigung.
@@ -166,6 +200,21 @@ mod tests {
         assert_eq!(s.neu("Das ist", 0, true), None);
         assert_eq!(s.neu("Das ist", 0, true).as_deref(), Some("Das ist"));
         assert_eq!(s.neu("Das ist so", 0, true).as_deref(), Some("Das ist so"));
+    }
+
+    #[test]
+    fn satzzeichen_weit_vorn_wechseln_nicht_hin_und_her() {
+        let mut s = Stabil::genau("da sagte Miller, Mike spricht sehr viel");
+        s.bestaetigen(1, 2);
+        // Kommt nur einmal, und hinten geht es trotzdem weiter.
+        assert_eq!(s.neu("da sagte Miller: Mike spricht sehr viel dabei", 0, true).as_deref(), Some("da sagte Miller, Mike spricht sehr viel dabei"));
+        assert_eq!(s.neu("da sagte Miller Mike spricht sehr viel daneben", 0, true).as_deref(), Some("da sagte Miller, Mike spricht sehr viel daneben"));
+        // Dazwischen zählt der schnelle Text nicht mit.
+        assert_eq!(s.neu("da sagte Miller. Mike spricht sehr viel daneben", 0, true), None);
+        assert_eq!(s.bestaetigen(2, 0).neu("da sagte Miller. Mike spricht sehr viel daneben und", 0, true).as_deref(), Some("da sagte Miller, Mike spricht sehr viel daneben und"));
+        assert_eq!(s.bestaetigen(1, 2).neu("da sagte Miller. Mike spricht sehr viel daneben und", 0, true).as_deref(), Some("da sagte Miller. Mike spricht sehr viel daneben und"));
+        // Andere Wörter ändern sich wie bisher.
+        assert_eq!(s.neu("da sagte Müller. Mike spricht sehr viel daneben und", 0, true).as_deref(), Some("da sagte Müller. Mike spricht sehr viel daneben und"));
     }
 
     #[test]

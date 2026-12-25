@@ -2,7 +2,7 @@
 //! seitdem mitschreibt. Ab und zu hört das genaue Modell auch mitten im Satz mit; so weit gilt dann sein Text, und das schnelle hängt an,
 //! was seitdem dazukam. Am Ende hört das genaue Modell trotzdem alles im Zusammenhang; hier geht es nur darum, wann der Text dasteht.
 use crate::fortlaufend::Fortlaufend;
-use crate::stabil::{Stabil, kern};
+use crate::stabil::{Stabil, einig, kern};
 use crate::takt::{ANFANG, STAND};
 
 /// Kürzer ist nach der Pause noch nichts zu verstehen.
@@ -76,7 +76,13 @@ impl Mitschrift {
     /// die steht bereits im Feld. Mit `text` würde dort alles ab dem ersten abweichenden Wort neu geschrieben.
     pub fn am_ende(&self) -> String {
         let davor = self.fest.split_whitespace().count();
-        self.mitgehoert.as_ref().and_then(|(_, t)| anstuecken(t, &self.rest, davor)).unwrap_or_else(|| self.text())
+        let text = self.mitgehoert.as_ref().and_then(|(_, t)| anstuecken(t, &self.rest, davor)).unwrap_or_else(|| self.text());
+        // Wo nur Schreibung oder Satzzeichen abweichen, gilt, was dasteht.
+        let teilen = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let (da, mut neu) = (teilen(&self.gezeigt), teilen(&text));
+        let bis = einig(&da, &neu).min(da.len().saturating_sub(1));
+        neu[..bis].clone_from_slice(&da[..bis]);
+        neu.join(" ")
     }
 
     /// So viele Wörter können in `text` noch fehlen, wenn die Aufnahme inzwischen `laenge` Werte lang ist.
@@ -92,9 +98,9 @@ impl Mitschrift {
             (Some((_, t)), Some(s)) => {
                 let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
                 self.haengt = t.is_none();
-                t.and_then(|t| s.bestaetigen(2).neu(&t, frisch, vorn))
+                t.and_then(|t| s.bestaetigen(2, 0).neu(&t, frisch, vorn))
             }
-            (None, Some(s)) => s.bestaetigen(2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
+            (None, Some(s)) => s.bestaetigen(2, 2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
         self.zeigen(neu)
@@ -105,7 +111,7 @@ impl Mitschrift {
         if bis <= self.bis {
             return None;
         }
-        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1).neu(&text, 0, vorn);
+        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1, 2).neu(&text, 0, vorn);
         self.haengt = false;
         self.mitgehoert = Some((bis, text));
         self.zeigen(neu)
@@ -208,5 +214,8 @@ mod tests {
         m.hoeren(&[0.0; 40_000], 48_000, |_| Ok("Wasser lauft über den Darm und dann".into()), |t| t.into()).unwrap();
         assert_eq!(m.am_ende(), "Wasser läuft über den Darm und dann");
         assert_eq!(m.text(), "Wasser lauft über den Darm und dann");
+        // Ein Satzzeichen, das schon anders dasteht, lohnt am Ende kein Neuschreiben.
+        m.gezeigt = "Wasser, läuft über den Darm und".into();
+        assert_eq!(m.am_ende(), "Wasser, läuft über den Darm und dann");
     }
 }
