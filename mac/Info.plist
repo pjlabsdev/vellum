@@ -13,6 +13,7 @@
   <key>CFBundleDevelopmentRegion</key><string>de</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>CFBundleIconName</key><string>Vellum</string>
+  <key>LSEnvironment</key><dict><key>MallocSpaceEfficient</key><string>1</string></dict>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Vellum wandelt gesprochene Sprache in Text um. Die Aufnahme bleibt auf diesem Mac.</string>
   <key>NSAppleEventsUsageDescription</key><string>Damit schreibt Vellum schon beim Sprechen in dein Word-Dokument. Gelesen und geändert wird nur der diktierte Text.</string>

@@ -122,7 +122,7 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
     for (i, (name, _, soll)) in proben.iter().enumerate() {
         for (wer, roh, zahl) in [("schnell", &entwuerfe[i], &mut a), ("genau", &texte[i], &mut b)] {
             // Am Ende eines Diktats zählt der genaue Text nur, wenn er zum schnellen passt.
-            let roh = &vellum::mac::diktat::genauer(&e, &entwuerfe[i], roh.clone()).unwrap_or_else(|| entwuerfe[i].clone());
+            let roh = &vellum::mac::diktat::genauer(&e, &entwuerfe[i], roh.clone(), 0).unwrap_or_else(|| entwuerfe[i].clone());
             let ist = vellum::mac::diktat::fertig(&e, roh);
             if ist != *soll {
                 *zahl += 1;
@@ -138,7 +138,8 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
 
 /// Ganze Diktate in Echtzeit, wie in der App: mitschreiben, Pausen, das genaue Modell am Ende, alles in ein eigenes Textfeld.
 /// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander,
-/// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste oder `affe=SCHRITTE` für wildes Starten und Abbrechen.
+/// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste, `affe=SCHRITTE` für wildes Starten und Abbrechen oder
+/// `ruhe=SEKUNDEN` für den Speicher nach einer Weile ohne Diktat.
 pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> Result<(), String> {
     let ablage = std::env::temp_dir().join(format!("vellum-diktate-{}", std::process::id()));
     std::fs::create_dir_all(&ablage).map_err(|e| e.to_string())?;
@@ -184,6 +185,12 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
             println!("{} Diktate: {falsch} von {woerter} Wörtern anders ({:.2} %), fertig nach {:.0} ms im Mittel, höchstens {:.0}", ms.len(), 100.0 * falsch as f64 / woerter as f64, ms[ms.len() / 2], ms[ms.len() - 1]);
             continue;
         }
+        if let Some(sekunden) = w.strip_prefix("ruhe=").and_then(|s| s.parse().ok()) {
+            println!("vorher {}", speicher());
+            std::thread::sleep(Duration::from_secs(sekunden));
+            println!("nach {sekunden} s Ruhe {}", speicher());
+            continue;
+        }
         if let Some(schritte) = w.strip_prefix("affe=").and_then(|s| s.parse::<usize>().ok()) {
             affe(&d, &dateien, schritte)?;
             continue;
@@ -200,6 +207,10 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
                 println!("{n}{}: {}: {befund}", if nur_anhaengen { ", nur anhängend" } else { "" }, g.zeiten);
             }
         }
+    }
+    for (name, m) in [("Genau", &vellum::leistung::GENAU), ("Schnell", &vellum::leistung::SCHNELL)] {
+        let (n, s) = m.bisher();
+        println!("{name}: {n} Durchgänge in {s:.1} s");
     }
     println!("Anders als erwartet: {anders}. {}", speicher());
     std::fs::remove_dir_all(&ablage).map_err(|e| e.to_string())
