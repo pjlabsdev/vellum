@@ -207,6 +207,11 @@ impl Haupt {
             Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell und macht mehr Fehler. Neu geladen werden müssen 1,7 GB.", genauordner()),
             Modell::Korrektur => ("Das Korrekturmodell löschen?", "Markierter Text lässt sich dann nicht mehr korrigieren, bis du es wieder lädst (1,1 GB).", korrekturordner()),
         };
+        // Über `VELLUM_MODELL` und `VELLUM_GENAU` benutzt die Entwicklung fremde Ordner, dort hat Vellum nichts zu löschen.
+        if !wo.starts_with(ordner()) {
+            self.meldung.replace(Some(format!("Dieses Modell liegt nicht im Ordner von Vellum und bleibt deshalb stehen: {}", wo.display())));
+            return self.neu_zeichnen();
+        }
         let f = NSAlert::new(self.mtm);
         f.setMessageText(&ns(name));
         f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb. Der Platz wird erst frei, wenn du ihn leerst.")));
