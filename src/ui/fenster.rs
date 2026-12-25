@@ -217,6 +217,8 @@ impl Fenster {
         fenster.setContentMinSize(NSSize::new(GROESSE.width, NIEDRIGSTENS));
         fenster.setContentMaxSize(NSSize::new(GROESSE.width, f64::from(f32::MAX)));
         fenster.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
+        // Sonst stehen im Menü „Darstellung“ Tabs, die es hier nicht gibt.
+        NSWindow::setAllowsAutomaticWindowTabbing(false, mtm);
         fenster.setContentSize(GROESSE);
         fenster.center();
         // Lage und Größe vom letzten Mal, falls es eines gab.
