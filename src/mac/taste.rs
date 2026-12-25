@@ -79,5 +79,5 @@ pub fn horchen(kuerzel: Arc<Mutex<Kuerzel>>, melden: impl Fn(Signal) + Send + 's
             }
         })
         .map_err(|e| e.to_string())?;
-    if warten.recv().unwrap_or(false) { Ok(()) } else { Err("Für die Tastenkombination fehlt die Freigabe. Klick im Vellum-Menü auf „Einfügen“.".into()) }
+    if warten.recv().unwrap_or(false) { Ok(()) } else { Err("Für die Tastenkombination fehlt die Freigabe. Klick im Vellum-Menü auf „Schreiben in Apps“.".into()) }
 }
