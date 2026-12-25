@@ -85,8 +85,7 @@ pub fn bauen(mtm: MainThreadMarker, s: &Stand) -> Teile {
     };
     vec![
         kopf(mtm, ("speedometer", Farbe::Gruen), "Verbrauch von Vellum", "Jede Sekunde neu, die Kurven zeigen die letzten 2 Minuten. Gemessen wird nur, solange diese Seite offen ist, sie selbst braucht dafür einige Prozent Prozessor.", None),
-        Retained::into_super(gleich_breit(mtm, &[&kacheln[0], &kacheln[1]], 8.0)),
-        Retained::into_super(gleich_breit(mtm, &[&kacheln[2], &kacheln[3]], 8.0)),
+        Retained::into_super(volle_spalte(mtm, &[&gleich_breit(mtm, &[&kacheln[0], &kacheln[1]], 8.0), &gleich_breit(mtm, &[&kacheln[2], &kacheln[3]], 8.0)], 8.0)),
         abschnitt(mtm, "Modelle"),
         platte(mtm, &[&modell(mtm, ("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", s.modelle[0], ruht(s.lage.zustand != Zustand::OhneModell, true)), &modell(mtm, ("checkmark.seal.fill", Farbe::Violett), "Genau: Cohere Transcribe 2", s.modelle[1], ruht(s.genaues_modell, s.e.genau))]),
         abschnitt(mtm, "Letztes Diktat"),
