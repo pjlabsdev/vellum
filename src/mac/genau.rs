@@ -4,6 +4,7 @@
 use crate::cohere::STUECK;
 use crate::cohere_gross::{CohereGross, FENSTER};
 use crate::schnitt::teilen;
+use crate::sprache::Sprache;
 use crate::stille;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,7 @@ enum Auftrag {
 struct Stueck {
     ton: Vec<f32>,
     entwurf: String,
+    sprache: Sprache,
     an: Sender<Antwort>,
     /// Gesetzt, wenn die Antwort niemanden mehr interessiert, bevor sie an der Reihe ist.
     hinfaellig: Arc<AtomicBool>,
@@ -74,10 +76,10 @@ impl Genau {
     }
 
     /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt.
-    pub fn zuhoeren(&self) -> Option<Zuhoeren> {
+    pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
         da(&self.ordner).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
+            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
         })
     }
 }
@@ -98,6 +100,7 @@ fn eingerichtet(ordner: &Path) -> bool {
 /// Ein laufendes Diktat aus Sicht des genauen Modells.
 pub struct Zuhoeren {
     los: Sender<Auftrag>,
+    sprache: Sprache,
     ab: usize,
     /// Welches aus `FENSTER` zuletzt bestellt wurde.
     fenster: usize,
@@ -192,7 +195,7 @@ impl Zuhoeren {
     fn schicken(&self, ton: &[f32], entwurf: &str) -> Offen {
         let (an, antwort) = channel();
         let hinfaellig = Arc::<AtomicBool>::default();
-        let _ = self.los.send(Auftrag::Hoeren(Stueck { ton: ton.to_vec(), entwurf: entwurf.into(), an, hinfaellig: hinfaellig.clone() }));
+        let _ = self.los.send(Auftrag::Hoeren(Stueck { ton: ton.to_vec(), entwurf: entwurf.into(), sprache: self.sprache, an, hinfaellig: hinfaellig.clone() }));
         Offen { antwort, hinfaellig }
     }
 
@@ -251,7 +254,7 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path) {
             }
             Auftrag::Hoeren(s) => {
                 // Wartet niemand mehr, weil schon das nächste Diktat läuft, ist die Antwort ohne Belang.
-                let _ = s.an.send(geladen.and_then(|m| m.erkennen(&s.ton, &s.entwurf)));
+                let _ = s.an.send(geladen.and_then(|m| m.erkennen(&s.ton, &s.entwurf, s.sprache)));
             }
         }
     }

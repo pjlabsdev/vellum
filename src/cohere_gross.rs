@@ -1,9 +1,10 @@
 //! Cohere Transcribe 2 (groß), auf Tempo gebaut: Der Klangteil läuft auf der Neural Engine, je nach Länge der Aufnahme in der
 //! passenden Fassung aus `zuschneiden`, und den Wortteil rechnet `schreiber` mit dem schnellen Text als Entwurf.
-use crate::cohere::{DEUTSCH, Dauer, ENDE, STUECK, eingabe};
+use crate::cohere::{Dauer, ENDE, STUECK, eingabe};
 use crate::coreml::{Einheit, Feld, Modell};
 use crate::mel::Mel;
 use crate::schreiber::{Klang, Schreiber};
+use crate::sprache::Sprache;
 use crate::wortschatz::{Wortschatz, Zerleger};
 use crate::zuschneiden::{ordner_fuer, rahmen, zuschneiden};
 use half::slice::HalfFloatSliceExt;
@@ -20,7 +21,8 @@ const GANZ: usize = FENSTER.len() - 1;
 const SCHICHTEN: usize = 8;
 const KOEPFE: usize = 8;
 const KOPF: usize = 128;
-const VORSPANN: [u32; 6] = [13764, 7, 4, 5, 222, DEUTSCH as u32];
+/// Dahinter folgt die Sprache.
+const VORSPANN: [u32; 5] = [13764, 7, 4, 5, 222];
 
 struct Hoerer {
     klang: Modell,
@@ -90,17 +92,17 @@ impl CohereGross {
     }
 
     /// `entwurf` ist der Text eines schnelleren Modells, auch wenn er früher beginnt oder weiter reicht. Er ändert nur die Dauer.
-    pub fn erkennen(&mut self, samples: &[f32], entwurf: &str) -> Result<String, String> {
+    pub fn erkennen(&mut self, samples: &[f32], entwurf: &str, sprache: Sprache) -> Result<String, String> {
         let entwurf = self.zerleger.zerlegen(entwurf);
         let mut texte = Vec::new();
         for teil in crate::schnitt::teilen(samples, STUECK) {
-            texte.push(self.stueck(&samples[teil], &entwurf)?);
+            texte.push(self.stueck(&samples[teil], &entwurf, sprache)?);
         }
         texte.retain(|t| !t.is_empty());
         Ok(texte.join(" "))
     }
 
-    fn stueck(&mut self, samples: &[f32], entwurf: &[u32]) -> Result<String, String> {
+    fn stueck(&mut self, samples: &[f32], entwurf: &[u32], sprache: Sprache) -> Result<String, String> {
         // Ein größeres, schon geladenes Fenster ist schneller als eines, das erst geladen werden muss.
         if self.hoerer.as_ref().is_none_or(|h| FENSTER[h.0] < samples.len()) {
             self.bereithalten(samples.len())?;
@@ -117,7 +119,7 @@ impl CohereGross {
         let klang = auspacken(&k, &v, gueltig);
         self.dauer.quer = ms(uhr);
         let uhr = Instant::now();
-        let (ids, durchgaenge) = self.schreiber.schreiben(&klang, &VORSPANN, entwurf, ENDE)?;
+        let (ids, durchgaenge) = self.schreiber.schreiben(&klang, &[&VORSPANN[..], &[sprache.cohere()]].concat(), entwurf, ENDE)?;
         (self.dauer.wort, self.dauer.schritte) = (ms(uhr), durchgaenge);
         Ok(self.worte.text(ids))
     }

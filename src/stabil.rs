@@ -24,6 +24,11 @@ fn vorn_gleich(a: &[String], b: &[String], gleich: impl Fn(&str, &str) -> bool) 
     a.iter().zip(b).take_while(|(x, y)| gleich(x, y)).count()
 }
 
+/// Wie viele Wörter vorn in beiden Fassungen gleich lauten.
+pub fn einig(a: &[String], b: &[String]) -> usize {
+    vorn_gleich(a, b, |a, b| kern(a) == kern(b))
+}
+
 /// Wie viele der letzten Wörter zu frisch sind, wenn die Aufnahme `ende` Sekunden lang ist.
 pub fn frisch(enden: &[f64], ende: f64) -> usize {
     enden.iter().rev().take_while(|e| **e > ende - FRISCH).count()
@@ -94,6 +99,13 @@ mod tests {
             assert_eq!(s.neu("Das ist antique und", 0, false), None);
         }
         assert_eq!(s.neu("Das ist antique und", 0, true).as_deref(), Some("Das ist antique und"));
+    }
+
+    #[test]
+    fn zaehlt_gleiche() {
+        let w = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        assert_eq!(einig(&w("The mark of the"), &w("dem Markt aus dem")), 0);
+        assert_eq!(einig(&w("Das größte Trick"), &w("das größte, Turnier")), 2);
     }
 
     #[test]

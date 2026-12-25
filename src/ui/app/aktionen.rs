@@ -135,6 +135,7 @@ impl Haupt {
             Aktion::Genau(an) => self.aendern(|e| e.genau = an),
             Aktion::KombinationAufnehmen => self.kombination_aufnehmen(),
             Aktion::Live(an) => self.aendern(|e| e.live = an),
+            Aktion::Sprache(s) => self.aendern(|e| e.sprache = s),
             Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
             Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),

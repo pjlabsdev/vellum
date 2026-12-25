@@ -29,6 +29,7 @@ pub mod platz;
 pub mod schnitt;
 pub mod schreiber;
 pub mod speicher;
+pub mod sprache;
 pub mod stabil;
 pub mod stille;
 pub mod tafel;

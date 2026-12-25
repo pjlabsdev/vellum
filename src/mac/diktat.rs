@@ -11,7 +11,8 @@ use crate::einstellungen::Einstellungen;
 use crate::korrektur;
 use crate::mitschrift::Mitschrift;
 use crate::live::{Ende, Sitzung, Zielfeld};
-use crate::parakeet::{FENSTER, Parakeet};
+use crate::parakeet::{FENSTER, Gehoert, Parakeet};
+use crate::sprache::Sprache;
 use crate::stabil::frisch;
 use crate::stille;
 use std::path::{Path, PathBuf};
@@ -151,14 +152,17 @@ struct Arbeiter {
     anhang: Option<Anhang<Box<dyn Zielfeld>>>,
 }
 
-/// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort.
-fn aufbereiten(eintraege: &[korrektur::Korrektur], text: &str) -> String {
-    korrektur::anwenden(eintraege, &crate::zahlen::schreiben(text)).trim().to_string()
+/// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort. Die Zahlwörter sind deutsche, „elf“ hieße
+/// auf Englisch etwas anderes.
+fn aufbereiten(e: &Einstellungen, text: &str) -> String {
+    let mit_ziffern = if e.sprache == Sprache::Deutsch { &crate::zahlen::schreiben(text) } else { text };
+    korrektur::anwenden(&e.korrekturen, mit_ziffern).trim().to_string()
 }
 
-/// Der gehörte Text, wie er dastehen soll: Sprachbefehle ausgeführt, Füllwörter weg. Mit `offen` wartet ein Befehl ganz am Ende noch ab.
+/// Der gehörte Text, wie er dastehen soll: Sprachbefehle ausgeführt, Füllwörter weg, beides nur auf Deutsch. Mit `offen` wartet ein Befehl ganz am Ende noch ab.
 fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
-    befehle::ausfuehren(gehoert, e.sprachbefehle, e.ohne_fuellwoerter, offen)
+    let deutsch = e.sprache == Sprache::Deutsch;
+    befehle::ausfuehren(gehoert, deutsch && e.sprachbefehle, deutsch && e.ohne_fuellwoerter, offen)
 }
 
 /// Alle Teile des Modells liegen vor.
@@ -218,15 +222,16 @@ impl Arbeiter {
         }
     }
 
-    /// Hört mit dem schnellen Modell weiter. Zurück kommt, wie viele Wörter am Ende noch zu frisch sind.
+    /// Hört mit dem schnellen Modell weiter. Zurück kommt, wie viele Wörter am Ende noch zu unsicher sind.
     fn erkennen(&mut self, m: &mut Mitschrift, samples: &[f32]) -> Result<usize, String> {
         let p = self.erkenner.as_mut().ok_or("Kein Sprachmodell")?;
+        p.sprache_setzen(self.e.sprache);
         let mut neu = 0;
         m.hoeren(samples, FENSTER, |s| {
-            let (text, enden) = p.mit_zeiten(s)?;
-            neu = frisch(&enden, s.len() as f64 / 16_000.0);
+            let Gehoert { text, enden, sicher } = p.mit_zeiten(s)?;
+            neu = frisch(&enden, s.len() as f64 / 16_000.0).max(enden.len().saturating_sub(sicher));
             Ok(text)
-        }, |t| aufbereiten(&self.e.korrekturen, t))?;
+        }, |t| aufbereiten(&self.e, t))?;
         Ok(neu)
     }
 
@@ -251,7 +256,7 @@ impl Arbeiter {
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
         });
-        let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren()).flatten();
+        let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
         let (mut sitzung, mut web) = (None, false);
         self.anhang = None;
         match einfuegen::ziel() {
@@ -334,7 +339,7 @@ impl Arbeiter {
                 let schnell = m.text();
                 z.vorab(&samples, &schnell);
                 if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
-                    let genau = aufbereiten(&self.e.korrekturen, &genau);
+                    let genau = aufbereiten(&self.e, &genau);
                     if abschluss::waehlen(&schnell, &genau) {
                         wartet = false;
                         self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);

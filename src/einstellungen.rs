@@ -1,6 +1,7 @@
 //! Einstellungen als lesbare JSON-Datei im eigenen Ordner von Vellum 2.
 use crate::dateien;
 use crate::korrektur::Korrektur;
+use crate::sprache::Sprache;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -31,6 +32,7 @@ pub const ZUSATZ: u64 = UMSCHALT | STEUERUNG | WAHL | BEFEHL;
 pub struct Einstellungen {
     pub kombination: Kombination,
     pub modus: Modus,
+    pub sprache: Sprache,
     pub live: bool,
     /// Am Ende noch einmal mit dem genauen Modell hören.
     pub genau: bool,
@@ -51,6 +53,7 @@ impl Default for Einstellungen {
         Self {
             kombination: Kombination { taste: 6, zusatz: WAHL },
             modus: Modus::Halten,
+            sprache: Sprache::Deutsch,
             live: true,
             genau: true,
             sprachbefehle: true,
@@ -93,13 +96,13 @@ mod tests {
     fn hin_und_zurueck_und_beschaedigt() {
         let o = dateien::testordner("einstellungen");
         assert_eq!(Einstellungen::laden(&o).unwrap(), Einstellungen::default());
-        let e = Einstellungen { modus: Modus::Umschalten, aufbewahrung: 0, ..Default::default() };
+        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, aufbewahrung: 0, ..Default::default() };
         e.sichern(&o).unwrap();
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12,"auswahl":true}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
         // Schalter früherer Fassungen, hier der für die Korrektur, stören nicht.
-        assert!(!t.live && t.aufbewahrung == 30 && t.anzeige && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
+        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
     }

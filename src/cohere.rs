@@ -15,7 +15,7 @@ pub const FENSTER: [(usize, usize, usize); 3] = [(80_000, 501, 63), (240_000, 15
 pub const STUECK: usize = FENSTER[2].0;
 const SPEICHER: usize = 352;
 pub const ENDE: u32 = 3;
-pub const DEUTSCH: i32 = 76;
+const DEUTSCH: i32 = 76;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Schreibweise {

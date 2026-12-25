@@ -4,6 +4,7 @@ use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
+use crate::sprache::Sprache;
 use crate::verlauf::Eintrag;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
@@ -164,6 +165,12 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let t = tun.clone();
     let modus = wahl(mtm, h, "Auslösen", &["Halten".into(), "Umschalten".into()], (s.e.modus == Modus::Umschalten) as usize, move |i| t(Aktion::Modus(if i == 0 { Modus::Halten } else { Modus::Umschalten })));
     let satz = if s.e.modus == Modus::Halten { "Vellum hört zu, solange du die Tasten hältst" } else { "Einmal drücken startet, noch einmal beendet" };
+    let t = tun.clone();
+    let sprachen = Sprache::ALLE.map(|s| s.name().to_string());
+    let sprache = wahl(mtm, h, "Sprache", &sprachen, Sprache::ALLE.iter().position(|x| *x == s.e.sprache).unwrap_or(0), move |i| t(Aktion::Sprache(Sprache::ALLE[i])));
+    let deutsch = s.e.sprache == Sprache::Deutsch;
+    let satz_sprache = if s.e.sprache == Sprache::Automatisch { "Verwechselt am Anfang manchmal die Sprache" } else { "Fremdwörter und Namen gehen trotzdem" };
+    let nur_deutsch = |satz| if deutsch { satz } else { "Gibt es nur auf Deutsch" };
     let genau = ("checkmark.seal.fill", Farbe::Akzent);
     let genau = match s.laedt_genaues_modell {
         Some(a) => zeile(mtm, genau, ("Genau hören", &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)), None),
@@ -183,10 +190,11 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         platte(
             mtm,
             &[
+                &zeile(mtm, ("globe", Farbe::Tuerkis), ("Sprache", satz_sprache), Some((&sprache, 130.0))),
                 &schalterzeile(mtm, h, tun, ("bolt.fill", Farbe::Blau), ("Beim Sprechen mitschreiben", "Sonst erscheint der Text erst am Ende"), s.e.live, Aktion::Live),
                 &genau,
-                &schalterzeile(mtm, h, tun, ("text.bubble.fill", Farbe::Violett), ("Sprachbefehle", "„Neue Zeile“, „neuer Absatz“ und „lösch das“ mit kurzer Pause davor und danach"), s.e.sprachbefehle, Aktion::Sprachbefehle),
-                &schalterzeile(mtm, h, tun, ("scissors", Farbe::Orange), ("Füllwörter weglassen", "„Äh“ und „ähm“ kommen nicht in den Text"), s.e.ohne_fuellwoerter, Aktion::OhneFuellwoerter),
+                &schalterzeile(mtm, h, tun, ("text.bubble.fill", Farbe::Violett), ("Sprachbefehle", nur_deutsch("„Neue Zeile“, „neuer Absatz“ und „lösch das“ mit kurzer Pause davor und danach")), s.e.sprachbefehle, Aktion::Sprachbefehle),
+                &schalterzeile(mtm, h, tun, ("scissors", Farbe::Orange), ("Füllwörter weglassen", nur_deutsch("„Äh“ und „ähm“ kommen nicht in den Text")), s.e.ohne_fuellwoerter, Aktion::OhneFuellwoerter),
             ],
         ),
         abschnitt(mtm, "Anzeige"),

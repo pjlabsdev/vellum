@@ -12,6 +12,7 @@ pub mod popover;
 pub mod seiten;
 
 use crate::einstellungen::Modus;
+use crate::sprache::Sprache;
 use std::rc::Rc;
 
 /// Alles, was ein Klick auslösen kann. Die Ansichten kennen nur das, nicht den Ablauf dahinter.
@@ -30,6 +31,7 @@ pub enum Aktion {
     Genau(bool),
     GenauesModellHolen,
     Live(bool),
+    Sprache(Sprache),
     Sprachbefehle(bool),
     OhneFuellwoerter(bool),
     Anzeige(bool),

@@ -25,6 +25,22 @@ impl Wortschatz {
         Ok(Self(v))
     }
 
+    pub fn stueck(&self, id: usize) -> &str {
+        self.0.get(id).map_or("", String::as_str)
+    }
+
+    /// Zerlegt Text von vorn in die jeweils längsten Stücke. Das Modell selbst zerlegt feiner; um ihm eine Sprache vorzugeben, reicht es.
+    pub fn grob_zerlegen(&self, text: &str) -> Vec<u32> {
+        let ganz = format!("▁{}", text.replace(' ', "▁"));
+        let (mut rest, mut ids) = (ganz.as_str(), Vec::new());
+        while let Some(c) = rest.chars().next() {
+            let laengstes = self.0.iter().enumerate().filter(|(_, s)| !s.is_empty() && rest.starts_with(s.as_str())).max_by_key(|(_, s)| s.len());
+            ids.extend(laengstes.map(|(i, _)| i as u32));
+            rest = &rest[laengstes.map_or(c.len_utf8(), |(_, s)| s.len())..];
+        }
+        ids
+    }
+
     pub fn beginnt_wort(&self, id: u32) -> bool {
         self.0.get(id as usize).is_some_and(|s| s.starts_with(['▁', ' ']))
     }
@@ -114,5 +130,6 @@ mod tests {
         let w = Wortschatz(["<unk>", "▁Gr", "<0xC3>", "<0xBC>", "ße", ".", "<|de|>", "<"].map(String::from).to_vec());
         assert_eq!(w.text([6, 1, 2, 3, 4, 5, 99]), "Grüße.");
         assert_eq!(w.text([7]), "<");
+        assert_eq!(w.grob_zerlegen("Größe."), [1, 4, 5]);
     }
 }
