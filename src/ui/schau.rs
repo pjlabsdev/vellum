@@ -92,6 +92,9 @@ impl Lauf {
 struct Daten {
     gross: RefCell<Lauf>,
     klein: RefCell<Vec<Lauf>>,
+    /// Sind die kleinen im nächsten Bild an der Reihe, und wie lange stehen sie schon.
+    klein_dran: Cell<bool>,
+    klein_seit: Cell<f64>,
     /// Form, Mattheit und Größe der großen Pille.
     wie: Cell<(Form, u8, Groesse)>,
     zuletzt: Cell<Instant>,
@@ -106,7 +109,13 @@ impl Daten {
         // Verdeckt oder im Dock kostet sie nichts.
         if f.occlusionState().contains(NSWindowOcclusionState::Visible) {
             self.gross.borrow_mut().weiter(dt);
-            self.klein.borrow_mut().iter_mut().for_each(|l| l.weiter(dt));
+            // Den kleinen genügt jedes zweite Bild, das spart fast die halbe Arbeit.
+            let seit = self.klein_seit.get() + dt;
+            let dran = self.klein_dran.replace(!self.klein_dran.get());
+            self.klein_seit.set(if dran { 0.0 } else { seit });
+            if dran {
+                self.klein.borrow_mut().iter_mut().for_each(|l| l.weiter(seit));
+            }
         }
         true
     }
@@ -195,6 +204,6 @@ impl Daten {
             let mass = 0.75;
             Lauf::neu(platz(NSView::new(mtm), HOCH_KACHEL, f.breit() * mass), Pille::ohne_glas(mtm, f, mass))
         });
-        Self { gross: RefCell::new(gross), klein: RefCell::new(klein.into()), wie: Cell::new(wie), zuletzt: Cell::new(Instant::now()), takt: Cell::new(false) }
+        Self { gross: RefCell::new(gross), klein: RefCell::new(klein.into()), klein_dran: Cell::new(true), klein_seit: Cell::new(0.0), wie: Cell::new(wie), zuletzt: Cell::new(Instant::now()), takt: Cell::new(false) }
     }
 }
