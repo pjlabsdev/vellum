@@ -15,6 +15,9 @@ const SCHRITTE: [&str; 6] = [
     "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz",
 ];
 
+/// Was die Probe als zweites Diktat hinter das erste schreibt.
+const ANSCHLUSS: &str = "Und noch ein Satz.";
+
 pub fn laufen(kennung: &str, datei: &str) {
     let mut b = String::new();
     let r = proben(kennung, &mut b);
@@ -74,6 +77,14 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
             s.zuruecknehmen().map_err(|e| format!("Zurücknehmen {e:?}"))?;
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+    // Ein zweites Diktat gleich dahinter muss mit einem Leerzeichen anschließen.
+    std::thread::sleep(Duration::from_millis(200));
+    let z = einfuegen::ziel().map_err(|e| format!("Anschluss: kein Ziel: {e:?}"))?;
+    let mut s = Sitzung::beginnen(z.feld).map_err(|e| format!("Anschluss: Beginn {e:?}"))?;
+    if let Err(e) = s.setzen(ANSCHLUSS) {
+        let schon = s.verschluckt().filter(|_| z.nur_hinten).ok_or_else(|| format!("Anschluss: {e:?}"))?;
+        let _ = writeln!(b, "{kennung}: Anschluss verschluckt, „{schon}“ ist getippt");
     }
     Ok(())
 }
