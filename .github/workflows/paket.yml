@@ -51,6 +51,8 @@ jobs:
           targets: aarch64-apple-darwin
           components: clippy
       - uses: Swatinem/rust-cache@v2
+        with:
+          cache-on-failure: true
       - name: Clippy
         if: env.TAG == ''
         run: cargo clippy --target aarch64-apple-darwin --all-targets --locked -- -D warnings
@@ -79,7 +81,6 @@ jobs:
           security set-key-partition-list -S apple-tool:,apple: -s -k "$W" "$K" > /dev/null
           security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
           rm -rf "$O"
-          echo "SCHLUESSELBUND=$K" >> "$GITHUB_ENV"
       - name: App und .dmg bauen
         run: |
           export BAU=$(TZ=Europe/Vienna git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)
