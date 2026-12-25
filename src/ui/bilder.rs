@@ -5,6 +5,7 @@ use super::fenster::Fenster;
 use super::{Seite, Stand, Tun, popover, seiten};
 use crate::einstellungen::Einstellungen;
 use crate::korrektur::Korrektur;
+use crate::leistung::{Bilanz, Modelllage, PROBEN, Probe, Speicher, Verbrauch};
 use crate::mac::aufnahme::{Freigabe, Ton};
 use crate::mac::diktat::{Lage, Zustand};
 use crate::verlauf::{Eintrag, jetzt};
@@ -17,7 +18,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 pub(super) fn stand(zustand: Zustand) -> Stand {
-    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None, versuche: 0 };
+    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: None, seit: None, versuche: 0 };
     Stand {
         seite: Seite::Uebersicht,
         fassung: concat!(env!("CARGO_PKG_VERSION"), " (Muster)").into(),
@@ -34,6 +35,8 @@ pub(super) fn stand(zustand: Zustand) -> Stand {
         laedt_modell: None,
         genaues_modell: true,
         laedt_genaues_modell: None,
+        proben: Vec::new(),
+        modelle: Default::default(),
         meldung: None,
     }
 }
@@ -76,7 +79,23 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
     dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));
+    dazu("seite-leistung", Seite::Leistung, &|s| {
+        s.e.entwickler = true;
+        s.proben = proben();
+        s.modelle = [Modelllage { fenster: Some(9), laedt: false, ms: Some(14.2) }, Modelllage { fenster: Some(10), laedt: false, ms: Some(52.0) }];
+        s.lage.bilanz = Some(Bilanz { ton: 8.4, fertig_ms: 118.0, verbrauch: Some(Verbrauch { rechenzeit: 2.31, joule: Some(6.4) }) });
+    });
+    dazu("seite-leistung-anfang", Seite::Leistung, &|s| (s.e.entwickler, s.modelle[1].laedt) = (true, true));
     alle
+}
+
+/// Zwei Minuten mit einem Diktat in der Mitte.
+fn proben() -> Vec<Probe> {
+    (0..PROBEN).map(|i| {
+        let (an, zappelt) = ((50..75).contains(&i), (i as f64 * 1.7).sin());
+        let speicher = Speicher { belegt: if an { 614 << 20 } else { 290 << 20 }, spitze: 1900 << 20, neural: if (50..110).contains(&i) { 2553 << 20 } else { 600 << 20 } };
+        Probe { speicher, prozessor: (i > 0).then_some(if an { 38.0 + 9.0 * zappelt } else { 1.2 }), watt: (i > 0).then_some(if an { 1.4 + 0.3 * zappelt } else { 0.03 }) }
+    }).collect()
 }
 
 fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<NSView>)> {

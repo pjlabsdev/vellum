@@ -351,6 +351,8 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
         let aus = String::from_utf8_lossy(&aus.stdout).into_owned();
         let zeile = |n: &str| aus.lines().find(|z| z.contains(n)).map(|z| z.trim().to_string()).unwrap_or_default();
         println!("{lage:<44}{} | {} | {} | {}", zeile("phys_footprint:"), zeile("Malloc Large"), zeile("Malloc Small"), zeile("(neural)"));
+        // Dieselben Werte, wie die Seite „Leistung“ sie zeigt.
+        println!("{:<44}{:.1?}, {:.2?}", "", vellum::leistung::speicher().map(|s| [s.belegt, s.spitze, s.neural].map(|b| b as f64 / 1048576.0)), vellum::leistung::verbrauch());
         Ok::<_, String>(())
     };
     let toene = wavs.iter().map(|w| vellum::wav::lesen(Path::new(w))).collect::<Result<Vec<_>, _>>()?;

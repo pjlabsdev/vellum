@@ -10,6 +10,7 @@ use crate::{abschluss, befehle};
 use crate::coreml::Einheit;
 use crate::einstellungen::Einstellungen;
 use crate::korrektur;
+use crate::leistung::{self, Bilanz, SCHNELL, Verbrauch};
 use crate::mitschrift::Mitschrift;
 use crate::live::{Ende, Sitzung, Zielfeld};
 use crate::parakeet::{FENSTER, Gehoert, Parakeet};
@@ -64,6 +65,8 @@ pub struct Lage {
     /// Der Text ist sicher im Zielfeld. Merkt Vellum keine Diktate, wird er dann nirgends mehr gebraucht.
     pub erledigt: bool,
     pub erkennung_ms: Option<f64>,
+    /// Was das letzte Diktat gekostet hat.
+    pub bilanz: Option<Bilanz>,
     pub ton: Option<Ton>,
     pub seit: Option<Instant>,
     /// Wie viele Versuche zu diktieren schon zu Ende sind. Einen, der gleich scheitert, sähe die Oberfläche am Zustand allein nicht.
@@ -87,7 +90,7 @@ pub struct Diktat {
 impl Lage {
     /// Ohne „Diktate merken“ bleibt von einem fertigen Diktat nichts stehen, auch nicht in der Anzeige.
     fn vergessen(&mut self) {
-        (self.text, self.nicht_eingefuegt, self.erkennung_ms) = (String::new(), false, None);
+        (self.text, self.nicht_eingefuegt, self.erkennung_ms, self.bilanz) = (String::new(), false, None, None);
     }
 }
 
@@ -99,11 +102,11 @@ impl Diktat {
     /// `geaendert` läuft auf dem Faden des Diktats, sobald sich die Lage ändert.
     pub fn starten(ordner: PathBuf, modell: PathBuf, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
         let (befehle, kommt) = channel();
-        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None, versuche: 0 };
+        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: None, seit: None, versuche: 0 };
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
-        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0, anhang: None }.laufen();
+        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0, anhang: None, davor: None }.laufen();
         std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
@@ -169,6 +172,8 @@ struct Arbeiter {
     ziel_pid: i32,
     /// Statt einer Sitzung, wo sich nichts zurücknehmen lässt.
     anhang: Option<Anhang<Box<dyn Zielfeld>>>,
+    /// Verbrauch, als das laufende Diktat begann.
+    davor: Option<Verbrauch>,
 }
 
 /// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort. Die Zahlwörter sind deutsche, „elf“ hieße
@@ -236,12 +241,18 @@ impl Arbeiter {
     /// Wartet auf den nächsten Befehl und gibt dabei nach und nach Speicher frei.
     fn naechster(&mut self) -> Option<Befehl> {
         while self.erkenner.as_mut().is_some_and(|p| !p.ruhen()) {
+            self.fenster_melden();
             match self.kommt.recv_timeout(RUHE_PRUEFEN) {
                 Err(RecvTimeoutError::Timeout) => {}
                 r => return r.ok(),
             }
         }
+        self.fenster_melden();
         self.kommt.recv().ok()
+    }
+
+    fn fenster_melden(&self) {
+        SCHNELL.geladen(self.erkenner.as_ref().and_then(Parakeet::fenster));
     }
 
     fn laden(&mut self) {
@@ -254,6 +265,7 @@ impl Arbeiter {
             return;
         }
         self.zeigen(|l| l.zustand = Zustand::Laedt);
+        SCHNELL.laedt();
         // Einmal warmlaufen, damit nicht das erste Diktat das Einrichten bezahlt.
         let geladen = Parakeet::laden(&self.modell, Einheit::CpuUndNeuralEngine).and_then(|mut p| p.erkennen(&[0.0; 16_000]).map(|_| p));
         match geladen {
@@ -290,12 +302,14 @@ impl Arbeiter {
     fn erkennen(&mut self, m: &mut Mitschrift, samples: &[f32]) -> Result<usize, String> {
         let p = self.erkenner.as_mut().ok_or("Kein Sprachmodell")?;
         p.sprache_setzen(self.e.sprache);
-        let mut neu = 0;
+        let (mut neu, uhr) = (0, Instant::now());
         m.hoeren(samples, FENSTER, |s| {
             let Gehoert { text, enden, sicher } = p.mit_zeiten(s)?;
             neu = frisch(&enden, s.len() as f64 / 16_000.0).max(enden.len().saturating_sub(sicher));
             Ok(text)
         }, |t| aufbereiten(&self.e, t))?;
+        SCHNELL.gehoert(uhr);
+        self.fenster_melden();
         Ok(neu)
     }
 
@@ -310,6 +324,7 @@ impl Arbeiter {
                 return self.nichts_geworden(Some("Vellum darf das Mikrofon nicht benutzen. Freigeben kannst du es in den Systemeinstellungen unter Datenschutz.".into()));
             }
         }
+        self.davor = leistung::verbrauch();
         // Zuerst das Mikrofon, dann das Zielfeld suchen, damit die erste Silbe nicht fehlt.
         let mut aufnahme = match Aufnahme::starten() {
             Ok(a) => a,
@@ -320,7 +335,7 @@ impl Arbeiter {
             p.bereitstellen();
         }
         self.zeigen(|l| {
-            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
+            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
         let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
         let (mut sitzung, mut web) = (None, false);

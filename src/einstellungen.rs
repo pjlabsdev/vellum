@@ -89,6 +89,8 @@ pub struct Einstellungen {
     pub groesse: Groesse,
     /// Symbol im Dock auch dann, wenn das Hauptfenster zu ist.
     pub dock: bool,
+    /// Zeigt in der Seitenleiste zusätzlich die Seite „Leistung“.
+    pub entwickler: bool,
     pub verlauf: bool,
     pub aufbewahrung: u32,
     pub korrekturen: Vec<Korrektur>,
@@ -109,6 +111,7 @@ impl Default for Einstellungen {
             frost: 100,
             groesse: Groesse::Mittel,
             dock: true,
+            entwickler: false,
             verlauf: true,
             aufbewahrung: 30,
             korrekturen: Vec::new(),
@@ -168,7 +171,7 @@ mod tests {
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12,"auswahl":true}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
         // Schalter früherer Fassungen, hier der für die Korrektur, stören nicht.
-        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.form == Form::Linie && t.frost == 100 && t.groesse == Groesse::Mittel && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
+        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.form == Form::Linie && t.frost == 100 && t.groesse == Groesse::Mittel && t.dock && !t.entwickler && t.sprachbefehle && t.ohne_fuellwoerter);
         for (alt, frost) in [("\"klar\"", 0), ("\"milch\"", 100)] {
             std::fs::write(datei(&o), format!(r#"{{"glas":{alt}}}"#)).unwrap();
             assert_eq!(Einstellungen::laden(&o).unwrap().frost, frost);

@@ -5,6 +5,7 @@ use super::fenster::Fenster;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{Einstellungen, Form, Groesse, Kombination, ZUSATZ};
 use crate::korrektur;
+use crate::leistung::{self, Messer};
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
 use crate::mac::diktat::{Diktat, Zustand};
@@ -105,6 +106,9 @@ pub struct Haupt {
     horcher: RefCell<Option<Retained<AnyObject>>>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
     takt: RefCell<Option<Retained<NSTimer>>>,
+    /// Misst jede Sekunde, solange die Seite „Leistung“ offen ist.
+    messer: RefCell<Messer>,
+    messtakt: RefCell<Option<Retained<NSTimer>>>,
     hud_bis: Cell<Option<Instant>>,
     vorher: Cell<Zustand>,
     versuche: Cell<u64>,
@@ -140,6 +144,8 @@ impl Haupt {
             laedt_modell: self.laedt_modell.get(),
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
+            proben: self.messer.borrow().proben.clone(),
+            modelle: [&leistung::SCHNELL, &leistung::GENAU].map(leistung::Modellstand::lage),
             meldung: self.meldung.borrow().clone(),
             e,
         }
@@ -212,6 +218,7 @@ impl Haupt {
         self.fenster_offen.set(true);
         let app = NSApplication::sharedApplication(self.mtm);
         app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        self.messen();
         self.neu_zeichnen();
         if f.fenster.isMiniaturized() {
             f.fenster.deminiaturize(None);
@@ -238,6 +245,7 @@ impl Haupt {
             return;
         }
         self.fenster_offen.set(false);
+        self.messen();
         if let Some(f) = self.fenster.get() {
             f.leeren();
         }
@@ -375,6 +383,29 @@ impl Haupt {
         // SAFETY: Konstante von Foundation.
         unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes) };
         *self.takt.borrow_mut() = Some(t);
+    }
+
+    /// Startet oder beendet das Messen, je nachdem, ob die Seite „Leistung“ offen ist. Sonst soll es nichts kosten.
+    fn messen(&'static self) {
+        let soll = self.fenster_offen.get() && self.seite.get() == Seite::Leistung;
+        if soll == self.messtakt.borrow().is_some() {
+            return;
+        }
+        if let Some(t) = self.messtakt.take() {
+            t.invalidate();
+            self.messer.take();
+            return;
+        }
+        self.messer.borrow_mut().messen();
+        let block = RcBlock::new(move |_: NonNull<NSTimer>| {
+            self.messer.borrow_mut().messen();
+            self.neu_zeichnen();
+        });
+        // SAFETY: Zeitgeber und Block laufen auf dem Hauptfaden.
+        let t = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0, true, &block) };
+        // SAFETY: Konstante von Foundation.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes) };
+        *self.messtakt.borrow_mut() = Some(t);
     }
 
     /// Setzt den Abgriff der Tasten, sobald die Bedienungshilfen freigegeben sind.
