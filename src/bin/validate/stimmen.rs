@@ -208,6 +208,10 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
             }
         }
     }
+    for (name, m) in [("Genau", &vellum::leistung::GENAU), ("Schnell", &vellum::leistung::SCHNELL)] {
+        let (n, s) = m.bisher();
+        println!("{name}: {n} Durchgänge in {s:.1} s");
+    }
     println!("Anders als erwartet: {anders}. {}", speicher());
     std::fs::remove_dir_all(&ablage).map_err(|e| e.to_string())
 }
