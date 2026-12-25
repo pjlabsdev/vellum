@@ -38,6 +38,7 @@ pub mod tdt;
 #[cfg(target_os = "macos")]
 pub mod ui;
 pub mod umtasten;
+pub mod update;
 pub mod verlauf;
 pub mod vorgriff;
 pub mod vorrang;

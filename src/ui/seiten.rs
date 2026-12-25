@@ -6,6 +6,7 @@ use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::sprache::Sprache;
+use crate::update::Update;
 use crate::verlauf::Eintrag;
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
@@ -310,6 +311,14 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
                 &schalterzeile(mtm, h, tun, ("dock.rectangle", Farbe::Blau), ("Immer im Dock zeigen", if s.e.dock { "Ein Klick auf das Symbol öffnet dieses Fenster" } else { "Das Symbol ist nur da, solange dieses Fenster offen ist" }), s.e.dock, Aktion::Dock),
             ],
         ),
+        abschnitt(mtm, "Updates"),
+        platte(
+            mtm,
+            &[
+                &schalterzeile(mtm, h, tun, ("arrow.triangle.2.circlepath", Farbe::Tuerkis), ("Automatisch aktualisieren", "Sieht täglich bei GitHub nach und erneuert sich in einer Pause"), s.e.updates, Aktion::Updates),
+                &update(mtm, h, s, tun),
+            ],
+        ),
         abschnitt(mtm, "Freigaben"),
         platte(
             mtm,
@@ -323,6 +332,26 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         abschnitt(mtm, "Entwicklung"),
         platte(mtm, &[&schalterzeile(mtm, h, tun, ("hammer.fill", Farbe::Grau), ("Entwicklermodus", "Zeigt links die Seite „Leistung“ mit Arbeitsspeicher, Prozessor und Modellen"), s.e.entwickler, Aktion::Entwickler)]),
     ]
+}
+
+/// Wie weit das Update ist, mit dem Knopf für den nächsten Schritt.
+fn update(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
+    let suchen = Some(("Jetzt suchen", Aktion::UpdateSuchen));
+    let (farbe, titel, satz, k) = match &s.update {
+        Update::Ruhe => (Farbe::Grau, "Neue Version".into(), format!("Installiert ist {}", s.fassung), suchen),
+        Update::Sucht => (Farbe::Blau, "Neue Version".into(), "Vellum fragt bei GitHub nach …".into(), None),
+        Update::Aktuell => (Farbe::Gruen, "Vellum ist aktuell".into(), format!("Installiert ist {}", s.fassung), suchen),
+        Update::Kommt(v) => (Farbe::Blau, format!("Vellum {v} kommt gleich"), "GitHub baut die App noch. Versuch es in einer halben Stunde wieder.".into(), suchen),
+        Update::Neu(v, satz) => (Farbe::Orange, format!("Vellum {v} ist da"), satz.clone(), Some(("Aktualisieren", Aktion::UpdateEinsetzen))),
+        Update::Laedt(v, a) => (Farbe::Blau, format!("Vellum {v} wird geladen"), format!("{:.0} %", a.min(1.0) * 100.0), None),
+        Update::Bereit(v) => (Farbe::Orange, format!("Vellum {v} ist bereit"), "Kommt in der nächsten Pause, sobald dieses Fenster zu ist".into(), Some(("Jetzt neu starten", Aktion::UpdateEinsetzen))),
+        Update::Fehler(f) => (Farbe::Rot, "Das Update hat nicht geklappt".into(), f.clone(), suchen),
+    };
+    let bild = ("arrow.down.circle.fill", farbe);
+    match k {
+        Some((name, a)) => knopfzeile(mtm, h, tun, bild, (&titel, &satz), name, a),
+        None => zeile(mtm, bild, (&titel, &satz), None),
+    }
 }
 
 fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
