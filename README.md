@@ -4,6 +4,8 @@ Local dictation for macOS (Apple Silicon), written in Rust. Hold the shortcut, s
 
 Spoken numbers become digits: "null Komma eins neun null" is written as 0,190, while "ein Haus" stays words.
 
+Text appears while you speak. In Microsoft Word, Vellum uses Word's own scripting interface to read and replace only the passage it wrote itself; macOS asks once whether Vellum may control Word (later under Privacy & Security, Automation). In apps that reveal nothing about their text, such as remote desktops, Vellum only appends and never deletes.
+
 Spoken commands work when you pause briefly before and after them: "neue Zeile" and "neuer Absatz" break the line, "lösch das" removes the last sentence of the same dictation. In terminals and single-line fields a break becomes a space, so nothing is ever sent. Fillers ("äh", "ähm") are left out. Both can be switched off.
 
 Text shows up while you speak and is then replaced by the more accurate version:
