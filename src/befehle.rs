@@ -1,0 +1,357 @@
+//! Sprachbefehle und Füllwörter. Bis hierher bleibt der Text, wie das Modell ihn hörte; erst was angezeigt und geschrieben wird, geht durch
+//! `ausfuehren`. So erreicht „lösch das“ auch Sätze, die in einer früheren Pause schon festgelegt wurden, und die beiden Modelle
+//! werden weiter Wort für Wort verglichen.
+//!
+//! Ein Befehl steht für sich: davor und dahinter ein Satzzeichen, das Ende des Diktats oder ein weiterer Befehl. Die Modelle setzen die
+//! Zeichen dort, wo der Sprecher absetzt. „Ich habe eine neue Zeile eingefügt“ bleibt deshalb stehen.
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Befehl {
+    Zeile,
+    Absatz,
+    Loeschen,
+}
+
+/// Auch so, wie sich die Modelle in 78 gesprochenen Proben verhört haben: Aus „lösch das“ wurde oft „löscht das“, aus dem Absatz ein Aufsatz.
+const BEFEHLE: [(&str, &str, Befehl); 10] = [
+    ("neue", "zeile", Befehl::Zeile),
+    ("neuer", "absatz", Befehl::Absatz),
+    ("lösch", "das", Befehl::Loeschen),
+    ("lösche", "das", Befehl::Loeschen),
+    ("neuer", "aufsatz", Befehl::Absatz),
+    ("löscht", "das", Befehl::Loeschen),
+    ("lösch", "dass", Befehl::Loeschen),
+    ("lösch", "es", Befehl::Loeschen),
+    ("lösche", "es", Befehl::Loeschen),
+    ("löscht", "es", Befehl::Loeschen),
+];
+
+/// Danach gehört „neue Zeile“ oder „neuer Absatz“ zum Satz, auch wenn der Sprecher dazwischen gestockt hat.
+const ARTIKEL: [&str; 22] = [
+    "ein", "eine", "der", "die", "das", "dieser", "diese", "jeder", "jede", "kein", "keine", "mein", "meine", "dein", "deine", "sein", "seine", "ihr", "ihre", "unser", "unsere", "als",
+];
+/// Davor steht im Deutschen immer ein Komma.
+const NEBENSATZ: [&str; 15] = ["dass", "weil", "wenn", "ob", "aber", "sondern", "denn", "obwohl", "damit", "sodass", "nachdem", "bevor", "während", "falls", "sobald"];
+/// So beginnt eine Anrede. Dahinter kommen nur Namen und die Wörter aus `IN_DER_ANREDE`: „Liebe Anna“, aber nicht „Liebe ist schön“.
+const ANREDE: [&str; 13] = ["liebe", "lieber", "liebes", "hallo", "hi", "hey", "sehr", "guten", "servus", "moin", "grüß", "werte", "werter"];
+const IN_DER_ANREDE: [&str; 9] = ["geehrte", "geehrter", "geehrtes", "liebe", "lieber", "und", "zusammen", "alle", "ihr"];
+/// Nach der Anrede geht es klein weiter. Bei anderen Wörtern ist offen, ob sie auch dann groß sind.
+const KLEIN: [&str; 20] = ["ich", "wir", "vielen", "danke", "anbei", "hiermit", "wie", "es", "mit", "für", "das", "der", "die", "ein", "eine", "heute", "hier", "bitte", "kannst", "könnten"];
+const KURZ: [&str; 18] = ["dr", "prof", "nr", "ca", "bzw", "str", "st", "mio", "mrd", "evtl", "inkl", "exkl", "ggf", "vgl", "abs", "art", "min", "max"];
+const ORDNUNG: [&str; 14] = ["der", "die", "das", "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ein", "bis"];
+
+const ZEICHEN: [char; 7] = ['.', ',', ';', ':', '?', '!', '…'];
+
+/// Das Wort und die Satzzeichen dahinter.
+fn trennen(w: &str) -> (&str, &str) {
+    w.split_at(w.trim_end_matches(ZEICHEN).len())
+}
+
+fn kern(w: &str) -> String {
+    trennen(w).0.to_lowercase()
+}
+
+fn gross(w: &str) -> String {
+    let mut z = w.chars();
+    z.next().map_or_else(String::new, |c| c.to_uppercase().chain(z).collect())
+}
+
+fn ist_gross(w: &str) -> bool {
+    w.chars().next().is_some_and(char::is_uppercase)
+}
+
+/// „äh“, „ähm“, „öhm“, auch gedehnt. „eh“ ist in Österreich ein richtiges Wort und „hm“ oft eine Antwort, beide bleiben.
+fn fuellwort(w: &str) -> bool {
+    let k = kern(w);
+    if k == "ehm" {
+        return true;
+    }
+    let rest = k.trim_start_matches(['ä', 'ö']);
+    rest.len() < k.len() && !rest.is_empty() && rest.trim_start_matches('h').trim_start_matches('m').is_empty()
+}
+
+fn satzende(w: &str) -> bool {
+    w.trim_end_matches(['“', '”', '"', '»', '«', ')']).ends_with(['.', '?', '!', '…'])
+}
+
+/// Nimmt Füllwörter samt den Kommas heraus, die nur ihretwegen dastehen.
+fn ohne_fuellwoerter(woerter: Vec<String>) -> Vec<String> {
+    let mut aus: Vec<String> = Vec::with_capacity(woerter.len());
+    // Am Satzanfang fehlt nach dem Weglassen der große Buchstabe, mitten im Satz ist offen, ob das Komma bleibt.
+    let (mut anfang, mut komma) = (false, false);
+    let mut woerter = woerter.into_iter().peekable();
+    while let Some(w) = woerter.next() {
+        if !fuellwort(&w) {
+            if std::mem::take(&mut komma) && let Some(v) = aus.last_mut() {
+                let vor_befehl = woerter.peek().is_some_and(|n| befehl(&w, n).is_some());
+                if vor_befehl || NEBENSATZ.contains(&kern(&w).as_str()) || ist_gross(v) && ist_gross(&w) {
+                    v.push(',');
+                }
+            }
+            aus.push(if std::mem::take(&mut anfang) { gross(&w) } else { w });
+            continue;
+        }
+        let Some(v) = aus.last_mut().filter(|v| !satzende(v)) else {
+            anfang = true;
+            continue;
+        };
+        let satz = trennen(&w).1;
+        let vorher = v.ends_with(',');
+        if matches!(satz, "." | "?" | "!") {
+            v.truncate(v.trim_end_matches([',', ';', ':']).len());
+            v.push_str(satz);
+            komma = false;
+        } else if vorher || !satz.is_empty() {
+            v.truncate(v.trim_end_matches(',').len());
+            komma = true;
+        }
+    }
+    aus
+}
+
+fn befehl(a: &str, b: &str) -> Option<Befehl> {
+    let (a, b) = (a.to_lowercase(), kern(b));
+    BEFEHLE.iter().find(|x| x.0 == a && x.1 == b).map(|x| x.2)
+}
+
+enum Teil {
+    Wort(String),
+    Umbruch(usize),
+}
+
+/// Endet mit `w` ein Satz? Punkte hinter Abkürzungen und Ordnungszahlen zählen nicht.
+fn trennt(vorher: Option<&Teil>, w: &str) -> bool {
+    if !satzende(w) {
+        return false;
+    }
+    let k = kern(w);
+    if !w.ends_with('.') {
+        return true;
+    }
+    let ordnung = k.len() <= 2 && k.bytes().all(|b| b.is_ascii_digit()) && matches!(vorher, Some(Teil::Wort(v)) if ORDNUNG.contains(&v.to_lowercase().as_str()));
+    !(ordnung || k.chars().count() == 1 && k.chars().all(char::is_alphabetic) || k.contains('.') || KURZ.contains(&k.as_str()))
+}
+
+/// Löscht den letzten Satz oder, wenn zuletzt einer kam, den Umbruch.
+fn loeschen(aus: &mut Vec<Teil>) {
+    if matches!(aus.pop(), None | Some(Teil::Umbruch(_))) {
+        return;
+    }
+    while let Some(Teil::Wort(w)) = aus.last() {
+        if trennt(aus.len().checked_sub(2).map(|i| &aus[i]), w) {
+            break;
+        }
+        aus.pop();
+    }
+}
+
+fn anrede(zeile: &[Teil]) -> bool {
+    let w: Vec<&str> = zeile.iter().filter_map(|t| if let Teil::Wort(w) = t { Some(w.as_str()) } else { None }).collect();
+    let Some((erstes, rest)) = w.split_first().filter(|w| w.1.len() < 8) else { return false };
+    ANREDE.contains(&kern(erstes).as_str()) && rest.iter().all(|w| ist_gross(w) || IN_DER_ANREDE.contains(&kern(w).as_str()))
+}
+
+/// Bringt Satzzeichen und Großschreibung um die Umbrüche in Ordnung. Ein Komma davor hört das Modell nur, weil der Sprecher absetzt. Nach
+/// einer Anrede gehört es hin, auch statt eines Punkts, und dahinter geht es klein weiter. Das geschieht zuletzt, denn „lösch das“ kann
+/// einen Umbruch zurücknehmen.
+fn glaetten(aus: &mut [Teil]) {
+    let mut ab = 0;
+    for i in 0..aus.len() {
+        if !matches!(aus[i], Teil::Umbruch(_)) {
+            continue;
+        }
+        let anrede = anrede(&aus[ab..i]);
+        if let Some(Teil::Wort(w)) = aus[ab..i].last_mut() {
+            if anrede && w.ends_with('.') {
+                w.pop();
+                w.push(',');
+            } else if !anrede {
+                w.truncate(w.trim_end_matches(',').len());
+            }
+        }
+        if let Some(Teil::Wort(w)) = aus.get_mut(i + 1) {
+            if !anrede {
+                *w = gross(w);
+            } else if KLEIN.contains(&kern(w).as_str()) {
+                *w = w.to_lowercase();
+            }
+        }
+        ab = i + 1;
+    }
+}
+
+fn umbrechen(aus: &mut Vec<Teil>, n: usize) {
+    match aus.last_mut() {
+        Some(Teil::Umbruch(da)) => *da += n,
+        _ => aus.push(Teil::Umbruch(n)),
+    }
+}
+
+fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
+    let mut aus: Vec<Teil> = Vec::with_capacity(w.len());
+    let (mut i, mut nach_befehl) = (0, false);
+    while i < w.len() {
+        let frei = nach_befehl || i == 0 || w[i - 1].ends_with(ZEICHEN) && !w[i - 1].strip_suffix(',').is_some_and(|v| ARTIKEL.contains(&v.to_lowercase().as_str()));
+        if frei {
+            let letztes = i + 1 == w.len() && BEFEHLE.iter().any(|b| b.0 == w[i].to_lowercase());
+            let b = w.get(i + 1).and_then(|n| befehl(&w[i], n));
+            let ende = i + 2 == w.len();
+            // Beim Mitschreiben kann noch etwas folgen, das den Befehl zum gewöhnlichen Satz macht. So lange bleibt er unsichtbar.
+            if offen && (letztes || b.is_some() && ende && !w[i + 1].ends_with(ZEICHEN)) {
+                break;
+            }
+            let weiterer = || w.get(i + 2).zip(w.get(i + 3)).is_some_and(|(a, b)| befehl(a, b).is_some());
+            if let Some(b) = b.filter(|_| ende || w[i + 1].ends_with(ZEICHEN) || weiterer()) {
+                match b {
+                    Befehl::Zeile => umbrechen(&mut aus, 1),
+                    Befehl::Absatz => umbrechen(&mut aus, 2),
+                    Befehl::Loeschen => loeschen(&mut aus),
+                }
+                (i, nach_befehl) = (i + 2, true);
+                continue;
+            }
+        }
+        // Nach „lösch das“ beginnt ein neuer Satz.
+        let satz = nach_befehl && !matches!(aus.last(), Some(Teil::Umbruch(_)));
+        aus.push(Teil::Wort(if satz { gross(&w[i]) } else { w[i].clone() }));
+        (i, nach_befehl) = (i + 1, false);
+    }
+    glaetten(&mut aus);
+    aus
+}
+
+/// Der Text, wie er dastehen soll. `offen` heißt, der Sprecher ist mitten im Satz und das Ende kann sich noch ändern.
+pub fn ausfuehren(text: &str, sprachbefehle: bool, fuellwoerter_weg: bool, offen: bool) -> String {
+    if !sprachbefehle && !fuellwoerter_weg {
+        return text.into();
+    }
+    let mut w: Vec<String> = text.split_whitespace().map(String::from).collect();
+    if fuellwoerter_weg {
+        w = ohne_fuellwoerter(w);
+    }
+    if !sprachbefehle {
+        return w.join(" ");
+    }
+    let (mut aus, mut wort) = (String::with_capacity(text.len()), false);
+    for t in befehle(&w, offen) {
+        match t {
+            Teil::Wort(w) => {
+                if std::mem::replace(&mut wort, true) {
+                    aus.push(' ');
+                }
+                aus += &w;
+            }
+            Teil::Umbruch(n) => {
+                aus.extend(std::iter::repeat_n('\n', n));
+                wort = false;
+            }
+        }
+    }
+    aus
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn alle(faelle: &[(&str, &str)], offen: bool) {
+        for (von, nach) in faelle {
+            assert_eq!(ausfuehren(von, true, true, offen), *nach, "{von}");
+        }
+    }
+
+    #[test]
+    fn umbrueche() {
+        alle(
+            &[
+                ("Liebe Anna, neue Zeile, vielen Dank für alles.", "Liebe Anna,\nvielen Dank für alles."),
+                ("Das war gut. Neuer Absatz. Jetzt weiter.", "Das war gut.\n\nJetzt weiter."),
+                ("Milch, neue Zeile, Eier, neue Zeile, zwei Brote", "Milch\nEier\nZwei Brote"),
+                ("Fertig. Neue Zeile. Neue Zeile. Und los", "Fertig.\n\nUnd los"),
+                ("Fertig. Neue Zeile neue Zeile, und los", "Fertig.\n\nUnd los"),
+                ("Neue Zeile. Hallo", "\nHallo"),
+                ("Fertig. Neue Zeile.", "Fertig.\n"),
+                // So schrieben die Modelle gesprochene Proben.
+                ("Sehr geehrter Herr Müller. Neuer Aufsatz. Ich melde mich wegen der Rechnung. Neue Zeile: Mit freundlichen Grüßen.", "Sehr geehrter Herr Müller,\n\nich melde mich wegen der Rechnung.\nMit freundlichen Grüßen."),
+                ("Sehr geehrter Herr Müller, neuer Absatz: Ich melde mich.", "Sehr geehrter Herr Müller,\n\nich melde mich."),
+                ("Liebe ist schön. Neue Zeile. Ich weiß.", "Liebe ist schön.\nIch weiß."),
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn loescht_nur_den_letzten_satz() {
+        alle(
+            &[
+                ("Hallo Tom. Wir kommen um drei. Lösch das. Wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
+                ("Hallo Tom. Wir kommen um drei, lösch das, wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
+                ("Hallo Tom. Wir kommen um drei. Lösch das? Wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
+                ("Der Termin ist am Dienstag, löscht das, der Termin ist am Mittwoch.", "Der Termin ist am Mittwoch."),
+                ("Eins. Zwei. Drei. Lösch das. Lösche das.", "Eins."),
+                ("Hallo. Neue Zeile. Wie geht es? Lösch das. Bis bald.", "Hallo,\nBis bald."),
+                ("Hallo. Neue Zeile. Lösch das. Bis bald.", "Hallo. Bis bald."),
+                ("Gut. Dr. Meier kommt am 3. Mai, z. B. um 9. Lösch das.", "Gut."),
+                ("Nur das. Lösch das.", ""),
+                ("Lösch das. Lösch das. Hallo.", "Hallo."),
+            ],
+            false,
+        );
+    }
+
+    #[test]
+    fn im_satz_bleibt_alles_stehen() {
+        for t in [
+            "Ich habe eine neue Zeile eingefügt.",
+            "Hier beginnt ein neuer Absatz.",
+            "Hier beginnt ein, neuer Absatz.",
+            "Kannst du mal schauen? Lösch das Bild bitte.",
+            "Bitte lösch das.",
+            "Bitte lösch das nicht, ich brauche es noch.",
+            "Dann, neue Zeile einfügen und speichern.",
+            "Neue Zeilen sind gut. Neue Autos auch.",
+            "",
+        ] {
+            assert_eq!(ausfuehren(t, true, true, false), t);
+            assert_eq!(ausfuehren(t, true, true, true), t);
+        }
+        assert_eq!(ausfuehren("Äh, gut. Neue Zeile. Ja", false, false, false), "Äh, gut. Neue Zeile. Ja");
+        assert_eq!(ausfuehren("Äh, gut. Neue Zeile. Ja", false, true, false), "Gut. Neue Zeile. Ja");
+        assert_eq!(ausfuehren("Äh, gut. Neue Zeile. Ja", true, false, false), "Äh, gut.\nJa");
+    }
+
+    #[test]
+    fn beim_mitschreiben_wartet_der_befehl() {
+        alle(
+            &[
+                ("Wir kommen. Lösch", "Wir kommen."),
+                ("Wir kommen. Lösch das", "Wir kommen."),
+                ("Wir kommen. Lösch das Bild", "Wir kommen. Lösch das Bild"),
+                ("Wir kommen. Lösch das.", ""),
+                ("Wir kommen. Neue Zeile, dann", "Wir kommen.\nDann"),
+                ("Er hat neue", "Er hat neue"),
+            ],
+            true,
+        );
+    }
+
+    #[test]
+    fn fuellwoerter() {
+        alle(
+            &[
+                ("Ähm, ich komme später.", "Ich komme später."),
+                ("Ich, äh, komme äh später.", "Ich komme später."),
+                ("Ich komme, ähm, wenn es geht.", "Ich komme, wenn es geht."),
+                ("Ich komme äh, aber spät.", "Ich komme, aber spät."),
+                ("Wir kaufen Birnen, äh, Bananen.", "Wir kaufen Birnen, Bananen."),
+                ("Das war gut, äh. Ähm, ja, öhm... gut.", "Das war gut. Ja gut."),
+                ("Das war gut. Äh.", "Das war gut."),
+                ("Das ist eh gut, hm, und ähnlich. Ehm, ja.", "Das ist eh gut, hm, und ähnlich. Ja."),
+                ("Hallo Anna, äh, neue Zeile, wie geht es?", "Hallo Anna,\nwie geht es?"),
+                ("Hier beginnt ein, äh, neuer Absatz.", "Hier beginnt ein, neuer Absatz."),
+                ("Äh", ""),
+            ],
+            false,
+        );
+    }
+}

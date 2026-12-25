@@ -87,12 +87,12 @@ fn auswerten(tsv: &Path, dateien: &[String]) -> Result<(), String> {
 #[cfg(target_os = "macos")]
 mod mac;
 
-/// Schreibt die Zahlen in einem Ergebnis um und zeigt jede geänderte Zeile.
-fn zahlen(von: &Path, nach: &Path) -> Result<(), String> {
+/// Schreibt die Texte in einem Ergebnis um und zeigt jede geänderte Zeile.
+fn umschreiben(von: &Path, nach: &Path, wie: impl Fn(&str) -> String) -> Result<(), String> {
     let mut aus = String::new();
     for z in std::fs::read_to_string(von).map_err(|e| e.to_string())?.lines() {
         let mut z: Zeile = serde_json::from_str(z).map_err(|e| e.to_string())?;
-        let neu = vellum::zahlen::schreiben(&z.text);
+        let neu = wie(&z.text);
         if neu != z.text {
             println!("- {}\n+ {neu}", z.text);
         }
@@ -107,7 +107,8 @@ fn main() {
     let ergebnis = match a.first().map(String::as_str) {
         Some("auswerten") if a.len() > 2 => auswerten(Path::new(&a[1]), &a[2..]),
         Some("zuschneiden") if a.len() == 3 => a[2].parse().map_err(|_| "Sekunden fehlen".to_string()).and_then(|n| vellum::zuschneiden::zuschneiden(Path::new(&a[1]), n)).map(|p| println!("{}", p.display())),
-        Some("zahlen") if a.len() == 3 => zahlen(Path::new(&a[1]), Path::new(&a[2])),
+        Some("zahlen") if a.len() == 3 => umschreiben(Path::new(&a[1]), Path::new(&a[2]), vellum::zahlen::schreiben),
+        Some("befehle") if a.len() == 3 => umschreiben(Path::new(&a[1]), Path::new(&a[2]), |t| vellum::befehle::ausfuehren(t, true, true, false)),
         Some("packen") if a.len() == 4 => vellum::packen::packen(Path::new(&a[1]), Path::new(&a[2]), a[3].parse().unwrap_or(0)).map(|f| println!("Mittlerer Fehler {:.2} %", 100.0 * f)),
         #[cfg(target_os = "macos")]
         Some("ruhe") if a.len() > 3 => mac::ruhe(&a[1], &a[2], &a[3..]),

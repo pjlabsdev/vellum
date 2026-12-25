@@ -29,6 +29,8 @@ pub enum Aktion {
     Genau(bool),
     GenauesModellHolen,
     Live(bool),
+    Sprachbefehle(bool),
+    OhneFuellwoerter(bool),
     Anzeige(bool),
     Anmeldung(bool),
     VerlaufFuehren(bool),

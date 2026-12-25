@@ -41,7 +41,7 @@ pub fn ziel() -> Result<Ziel, KeinFeld> {
     if geheime_eingabe() {
         return Err(KeinFeld::Kennwort);
     }
-    Ok(Ziel { feld: Box::new(Tasten::neu(v.pid, live, "")), app: v.name, pid: v.pid, nur_hinten: true, am_ende: !live })
+    Ok(Ziel { feld: Box::new(Tasten::neu(v.pid, live, "").in_app(&v.kennung)), app: v.name, pid: v.pid, nur_hinten: true, am_ende: !live })
 }
 
 /// Was die App vorn über ihr Feld verrät, ohne dessen Inhalt. Für die Schreibprobe.

@@ -4,7 +4,7 @@ use super::aufnahme::{self, Aufnahme, Freigabe, Ton};
 use super::einfuegen::{self, KeinFeld};
 use super::tasten::Tasten;
 use super::genau::{Genau, Zuhoeren};
-use crate::abschluss;
+use crate::{abschluss, befehle};
 use crate::coreml::Einheit;
 use crate::einstellungen::Einstellungen;
 use crate::korrektur;
@@ -151,6 +151,11 @@ fn aufbereiten(eintraege: &[korrektur::Korrektur], text: &str) -> String {
     korrektur::anwenden(eintraege, &crate::zahlen::schreiben(text)).trim().to_string()
 }
 
+/// Der gehörte Text, wie er dastehen soll: Sprachbefehle ausgeführt, Füllwörter weg. Mit `offen` wartet ein Befehl ganz am Ende noch ab.
+fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
+    befehle::ausfuehren(gehoert, e.sprachbefehle, e.ohne_fuellwoerter, offen)
+}
+
 /// Alle Teile des Modells liegen vor.
 pub fn modell_da(ordner: &Path) -> bool {
     ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
@@ -277,6 +282,8 @@ impl Arbeiter {
         let (mut naechster, mut gehoert, mut fehler) = (Instant::now() + TAKT, 0, 0);
         // Beginn und Pegel der laufenden Sprechpause und wie oft sie schon gehört wurde.
         let mut pause: Option<(usize, f32, usize)> = None;
+        // Der zuletzt gehörte Text und ob ein Befehl an seinem Ende noch wartet.
+        let (mut gezeigt, mut wartet) = (String::new(), false);
         loop {
             match self.kommt.recv_timeout(naechster.saturating_duration_since(Instant::now())) {
                 Ok(Befehl::Stopp) => return true,
@@ -303,11 +310,18 @@ impl Arbeiter {
                         (gehoert, fehler) = (laenge, 0);
                         // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
                         if let Some(t) = m.anzeige(frisch, !web || pause.is_some()) {
-                            self.mitschrift_setzen(sitzung, web, &t);
+                            wartet = pause.is_none();
+                            self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet));
+                            gezeigt = t;
                         }
                     }
                     Err(_) => fehler += 1,
                 }
+            }
+            // In der Pause ist klar, dass hinter dem Befehl nichts mehr kommt.
+            if wartet && pause.is_some() {
+                wartet = false;
+                self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false));
             }
             // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
@@ -316,7 +330,8 @@ impl Arbeiter {
                 if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
                     let genau = aufbereiten(&self.e.korrekturen, &genau);
                     if abschluss::waehlen(&schnell, &genau) {
-                        self.mitschrift_setzen(sitzung, web, &genau);
+                        wartet = false;
+                        self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false));
                         m.festlegen(bis, genau);
                     }
                 }
@@ -330,17 +345,18 @@ impl Arbeiter {
         self.zeigen(|l| l.text = t.into());
         // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.
         let Some(s) = sitzung.as_mut().filter(|s| !(web && s.aufwand(t) > ZURUECK_IM_WEB)) else { return };
-        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web) {
+        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) {
             self.zeigen(|l| l.hinweis = Some("Live-Eingabe angehalten. Der Text bleibt in der Vorschau.".into()));
         }
     }
 
     /// Ein Webfeld, das Getipptes nur weiterreicht (etwa ein Terminal im Browser), bleibt leer. Dann geht es blind mit Tasten weiter.
-    fn weitertippen(&self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool) -> bool {
+    fn weitertippen(&self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str) -> bool {
         let Some(schon) = sitzung.as_mut().filter(|_| web).and_then(Sitzung::verschluckt) else { return false };
         let feld: Box<dyn Zielfeld> = Box::new(Tasten::neu(self.ziel_pid, true, &schon));
         *sitzung = Sitzung::fortsetzen(feld, &schon);
-        sitzung.is_some()
+        // Kam erst die erste Zeile an, folgt hier der Rest.
+        sitzung.as_mut().is_some_and(|s| s.setzen(t).is_ok())
     }
 
     fn fertig(&self, aendern: impl FnOnce(&mut Lage)) {
