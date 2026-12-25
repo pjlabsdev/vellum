@@ -1,7 +1,8 @@
 //! Hält alles zusammen: Menüleiste, Fenster, Diktat und Einstellungen. Läuft nur auf dem Hauptfaden.
 use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
-use super::{Aktion, Seite, Stand, Tun, Wofuer, popover};
+use super::fenster::Fenster;
+use super::{Aktion, Modell, Seite, Stand, Tun, Wofuer, popover};
 use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
@@ -10,7 +11,7 @@ use crate::mac::diktat::{Diktat, Zustand};
 use crate::auswahl::Ausgang;
 use crate::mac::nachbessern::{self, Nachbessern};
 use crate::mac::{einfuegen, genau, holen, taste};
-use crate::verlauf::{Verlauf, jetzt};
+use crate::verlauf::{Eintrag, Verlauf, jetzt};
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
@@ -20,7 +21,7 @@ use objc2_core_graphics::CGEvent;
 use objc2_foundation::*;
 use objc2_quartz_core::{CAMediaTiming, CATransition};
 use objc2_service_management::{SMAppService, SMAppServiceStatus};
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::path::PathBuf;
 use std::ptr::NonNull;
 use std::rc::Rc;
@@ -73,13 +74,24 @@ fn genauordner() -> PathBuf {
     std::env::var_os("VELLUM_GENAU").map_or_else(|| ordner().join("Modelle/cohere-2"), PathBuf::from)
 }
 
+/// Der zuletzt entschlüsselte Verlauf mit Änderungszeit der Datei und Aufbewahrung. Nur vorhanden, solange die Seite „Verlauf“ offen ist.
+struct Gelesen {
+    stand: (Option<std::time::SystemTime>, u32),
+    eintraege: Result<Vec<Eintrag>, String>,
+}
+
 pub struct Haupt {
     mtm: MainThreadMarker,
     status: Retained<NSStatusItem>,
     pop: Retained<NSPopover>,
     pop_halter: RefCell<Halter>,
     pop_inhalt: Retained<NSViewController>,
+    /// Das Hauptfenster; es entsteht beim ersten Öffnen.
+    fenster: OnceCell<Fenster>,
+    fenster_offen: Cell<bool>,
     seite: Cell<Seite>,
+    suche: RefCell<String>,
+    gelesen: RefCell<Option<Gelesen>>,
     menue_halter: Halter,
     hud: Hud,
     diktat: Diktat,
@@ -108,10 +120,12 @@ impl Haupt {
     fn stand(&self) -> Stand {
         let e = self.e.borrow().clone();
         let seite = self.seite.get();
+        let korrekturmodell = nachbessern::modellordner(&korrekturordner());
         Stand {
             seite,
             fassung: fassung(),
-            eintraege: if seite == Seite::Verlauf { self.speicher().laden(jetzt()) } else { Ok(Vec::new()) },
+            suche: self.suche.borrow().clone(),
+            eintraege: self.eintraege(),
             lage: self.diktat.lage(),
             aktiv: self.aktiv.get(),
             kombination: anzeige(e.kombination, &aktionen::tastenname(e.kombination.taste)),
@@ -122,13 +136,31 @@ impl Haupt {
             // SAFETY: reine Abfrage.
             anmeldung: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
             laedt_modell: self.laedt_modell.get(),
-            korrekturmodell: nachbessern::modellordner(&korrekturordner()).is_some(),
+            korrekturmodell: korrekturmodell.is_some(),
+            korrekturmodell_eigen: korrekturmodell == Some(korrekturordner()),
             laedt_korrekturmodell: self.laedt_korrektur.get(),
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
             meldung: self.meldung.borrow().clone(),
             e,
         }
+    }
+
+    /// Entschlüsselt den Verlauf nur, wenn er zu sehen ist und sich seit dem letzten Mal geändert hat.
+    fn eintraege(&self) -> Result<Vec<Eintrag>, String> {
+        if !self.fenster_offen.get() || self.seite.get() != Seite::Verlauf {
+            self.gelesen.take();
+            return Ok(Vec::new());
+        }
+        let v = self.speicher();
+        let stand = (v.geaendert(), v.tage);
+        let mut da = self.gelesen.borrow_mut();
+        if da.as_ref().is_none_or(|g| g.stand != stand) {
+            let eintraege = v.laden(jetzt());
+            // Fielen beim Laden alte Einträge heraus, ist die Datei jetzt neuer.
+            *da = Some(Gelesen { stand: (v.geaendert(), v.tage), eintraege });
+        }
+        da.as_ref().map_or_else(|| Ok(Vec::new()), |g| g.eintraege.clone())
     }
 
     fn tun(&'static self) -> Tun {
@@ -154,6 +186,52 @@ impl Haupt {
             self.pop_inhalt.setView(&NSView::new(self.mtm));
             self.pop_halter.take();
         }
+        if self.fenster_offen.get() && let Some(f) = self.fenster.get() {
+            f.zeigen(&s, &self.tun());
+        }
+    }
+
+    // ---------------------------------------------------------------- Hauptfenster
+
+    fn fenster_zeigen(&'static self, seite: Seite) {
+        self.popover_schliessen();
+        if self.seite.replace(seite) != seite {
+            self.meldung.take();
+        }
+        let f = self.fenster.get_or_init(|| Fenster::neu(self.mtm, &self.tun(), || haupt(|h| h.fenster_zu())));
+        self.fenster_offen.set(true);
+        let app = NSApplication::sharedApplication(self.mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        self.neu_zeichnen();
+        if f.fenster.isMiniaturized() {
+            f.fenster.deminiaturize(None);
+        }
+        f.fenster.makeKeyAndOrderFront(None);
+        app.activate();
+    }
+
+    fn fenster_zu(&'static self) {
+        // Wieder geöffnet, bevor das Schließen verarbeitet war.
+        if self.fenster.get().is_none_or(|f| f.fenster.isVisible()) {
+            return;
+        }
+        self.fenster_offen.set(false);
+        if let Some(f) = self.fenster.get() {
+            f.leeren();
+        }
+        self.suche.take();
+        self.gelesen.take();
+        if self.horcher.borrow().is_some() {
+            self.kombination_fertig(None);
+        }
+        self.dock_richten();
+    }
+
+    /// Das Symbol im Dock bleibt, oder es geht mit dem Hauptfenster.
+    fn dock_richten(&self) {
+        let da = self.e.borrow().dock || self.fenster_offen.get();
+        let art = if da { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+        NSApplication::sharedApplication(self.mtm).setActivationPolicy(art);
     }
 
     fn popover_bauen(&'static self, s: &Stand) {
@@ -183,12 +261,11 @@ impl Haupt {
         } else if self.pop.isShown() {
             self.popover_schliessen();
         } else {
-            self.popover_zeigen(Seite::Uebersicht);
+            self.popover_zeigen();
         }
     }
 
-    fn popover_zeigen(&'static self, seite: Seite) {
-        self.seite.set(seite);
+    fn popover_zeigen(&'static self) {
         let Some(k) = self.status.button(self.mtm) else { return };
         // Schließt sich das Fenster von selbst, horcht der alte Klickwächter noch.
         self.popover_schliessen();

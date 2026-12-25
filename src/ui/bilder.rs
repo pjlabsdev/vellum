@@ -1,7 +1,8 @@
 //! Zeichnet jede Ansicht hell und dunkel in PNG-Dateien, damit man sie prüfen kann, ohne Zustände von Hand herzustellen.
 use super::bausteine::*;
 use super::hud::{Bild, Hud};
-use super::{Seite, Stand, Tun, popover};
+use super::fenster::Fenster;
+use super::{Seite, Stand, Tun, popover, seiten};
 use crate::einstellungen::Einstellungen;
 use crate::korrektur::Korrektur;
 use crate::mac::aufnahme::Freigabe;
@@ -20,6 +21,7 @@ fn stand(zustand: Zustand) -> Stand {
     Stand {
         seite: Seite::Uebersicht,
         fassung: "2.1.1 (20261224.2120)".into(),
+        suche: String::new(),
         eintraege: Ok(Vec::new()),
         lage,
         e: Einstellungen::default(),
@@ -32,6 +34,7 @@ fn stand(zustand: Zustand) -> Stand {
         anmeldung: false,
         laedt_modell: None,
         korrekturmodell: true,
+        korrekturmodell_eigen: true,
         laedt_korrekturmodell: None,
         genaues_modell: true,
         laedt_genaues_modell: None,
@@ -39,10 +42,44 @@ fn stand(zustand: Zustand) -> Stand {
     }
 }
 
+const BEISPIEL: &str = "Das ist ein Beispieltext, der gerade gesprochen wurde und über mehr als eine Zeile läuft, damit man den Umbruch sieht.";
+
+/// Die Seiten des Hauptfensters mit erfundenen Daten.
+fn seitenstaende() -> Vec<(&'static str, Stand)> {
+    let mut alle = Vec::new();
+    let mut dazu = |name, seite, aendern: &dyn Fn(&mut Stand)| {
+        let mut s = stand(Zustand::Bereit);
+        s.seite = seite;
+        aendern(&mut s);
+        alle.push((name, s));
+    };
+    let j = jetzt();
+    let eintraege = [
+        Eintrag { id: "1".into(), text: "Ein kurzer Satz.".into(), zeit: j - 90_000.0 },
+        Eintrag { id: "2".into(), text: BEISPIEL.into(), zeit: j - 300.0 },
+    ];
+    let wort = |id: &str, von: &str, nach: &str| Korrektur { id: id.into(), von: von.into(), nach: nach.into() };
+    dazu("seite-uebersicht", Seite::Uebersicht, &|s| (s.lage.text, s.lage.erkennung_ms) = (BEISPIEL.into(), Some(48.0)));
+    dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
+    dazu("seite-diktat", Seite::Diktat, &|_| {});
+    dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (Some(super::Wofuer::Diktat), false));
+    dazu("seite-verlauf", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.to_vec()));
+    dazu("seite-verlauf-lang", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect()));
+    dazu("seite-verlauf-suche", Seite::Verlauf, &|s| (s.eintraege, s.suche) = (Ok(eintraege.to_vec()), "Birne".into()));
+    dazu("seite-verlauf-ohne-merken", Seite::Verlauf, &|s| s.e.verlauf = false);
+    dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
+    dazu("seite-korrektur", Seite::Korrektur, &|_| {});
+    dazu("seite-modelle", Seite::Modelle, &|_| {});
+    dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell, s.korrekturmodell) = (false, Some(0.42), false));
+    dazu("seite-allgemein", Seite::Allgemein, &|_| {});
+    dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));
+    alle
+}
+
 fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<NSView>)> {
     let tun: Tun = Rc::new(|_| {});
 
-    let beispiel = "Das ist ein Beispieltext, der gerade gesprochen wurde und über mehr als eine Zeile läuft, damit man den Umbruch sieht.";
+    let beispiel = BEISPIEL;
     let mut erster = stand(Zustand::OhneModell);
     (erster.mikrofon, erster.bedienungshilfen) = (Freigabe::Offen, false);
     let mut laden = stand(Zustand::OhneModell);
@@ -62,32 +99,6 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
     for (name, s) in [("popover-erster-start", &erster), ("popover-laden", &laden), ("popover-aufnahme", &nimmt), ("popover-bereit", &fertig), ("popover-hinweis", &warnt), ("popover-wartet", &wartet), ("popover-aus", &aus)] {
         ansichten.push((name, popover::bauen(mtm, h, s, &tun)));
     }
-    let mut e = stand(Zustand::Bereit);
-    e.e.korrekturen = vec![Korrektur { id: "1".into(), von: "welum".into(), nach: "Vellum".into() }];
-    for (name, seite) in [("seite-einstellungen", Seite::Einstellungen), ("seite-korrektur", Seite::Korrektur), ("seite-woerterbuch", Seite::Woerterbuch)] {
-        e.seite = seite;
-        ansichten.push((name, popover::bauen(mtm, h, &e, &tun)));
-    }
-    e.e.verlauf = false;
-    e.seite = Seite::Einstellungen;
-    ansichten.push(("seite-einstellungen-ohne-merken", popover::bauen(mtm, h, &e, &tun)));
-    let mut ohne = stand(Zustand::Bereit);
-    (ohne.korrekturmodell, ohne.genaues_modell) = (false, false);
-    ohne.nimmt_kombination_auf = Some(super::Wofuer::Auswahl);
-    ohne.seite = Seite::Korrektur;
-    ansichten.push(("seite-korrektur-ohne-modell", popover::bauen(mtm, h, &ohne, &tun)));
-    let j = jetzt();
-    let eintraege = vec![
-        Eintrag { id: "1".into(), text: "Ein kurzer Satz.".into(), zeit: j - 90_000.0 },
-        Eintrag { id: "2".into(), text: beispiel.into(), zeit: j - 300.0 },
-    ];
-    let mut v = stand(Zustand::Bereit);
-    v.seite = Seite::Verlauf;
-    ansichten.push(("seite-verlauf-leer", popover::bauen(mtm, h, &v, &tun)));
-    v.eintraege = Ok(eintraege.clone());
-    ansichten.push(("seite-verlauf", popover::bauen(mtm, h, &v, &tun)));
-    v.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect());
-    ansichten.push(("seite-verlauf-lang", popover::bauen(mtm, h, &v, &tun)));
     for (name, b) in [("anzeige-hoert", Bild::Hoert), ("anzeige-erkennt", Bild::Erkennt), ("anzeige-fertig", Bild::Fertig), ("anzeige-hinweis", Bild::Hinweis)] {
         ansichten.push((name, Hud::zum_pruefen(mtm, b)));
     }
@@ -98,7 +109,6 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
 /// `alle`: Das Glas mischt sie mit dem Hintergrund, und auf einem deckenden Grund werden sie schwarz (siehe `popover::ohne_glas`).
 pub fn echt(ordner: &Path) -> Result<(), String> {
     use objc2_app_kit::*;
-    use objc2_core_graphics::{CGWindowID, CGWindowImageOption, CGWindowListOption};
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
@@ -109,11 +119,15 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
     let k = status.button(mtm).ok_or("kein Platz in der Menüleiste")?;
     k.setTitle(&ns("V"));
     warten(0.5);
+    let datei = |name: &str, dunkel: bool| ordner.join(format!("{name}-{}.png", if dunkel { "dunkel" } else { "hell" }));
+    let erscheinung = |dunkel: bool| {
+        // SAFETY: Name ist eine Konstante von AppKit.
+        app.setAppearance(NSAppearance::appearanceNamed(unsafe { if dunkel { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
+    };
     let h = Halter::default();
     for (name, v) in ansichten(mtm, &h).into_iter().filter(|a| !a.0.starts_with("anzeige")) {
         for dunkel in [false, true] {
-            // SAFETY: Name ist eine Konstante von AppKit.
-            app.setAppearance(NSAppearance::appearanceNamed(unsafe { if dunkel { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
+            erscheinung(dunkel);
             let (pop, inhalt) = (NSPopover::new(mtm), NSViewController::new(mtm));
             pop.setAppearance(popover::ohne_glas(&v).as_deref());
             v.layoutSubtreeIfNeeded();
@@ -124,18 +138,40 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
             pop.showRelativeToRect_ofView_preferredEdge(k.bounds(), &k, objc2_foundation::NSRectEdge::MinY);
             warten(0.35);
             let w = v.window().ok_or("Fenster fehlt")?;
-            // Das eigene Fenster darf jedes Programm aufnehmen, ohne Freigabe.
-            #[allow(deprecated)]
-            let bild = objc2_core_graphics::CGWindowListCreateImage(objc2_core_foundation::CGRect::new(objc2_core_foundation::CGPoint::new(f64::INFINITY, f64::INFINITY), objc2_core_foundation::CGSize::new(0.0, 0.0)), CGWindowListOption::OptionIncludingWindow, w.windowNumber() as CGWindowID, CGWindowImageOption::BoundsIgnoreFraming).ok_or("kein Bild")?;
-            let b = NSBitmapImageRep::initWithCGImage(<NSBitmapImageRep as objc2::AnyThread>::alloc(), &bild);
-            // SAFETY: leere Eigenschaften sind erlaubt.
-            let png = unsafe { b.representationUsingType_properties(NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) }.ok_or("kein PNG")?;
-            std::fs::write(ordner.join(format!("{name}-{}.png", if dunkel { "dunkel" } else { "hell" })), png.to_vec()).map_err(|e| e.to_string())?;
+            aufnehmen(&w, &datei(name, dunkel))?;
             pop.close();
             warten(0.05);
         }
     }
+    // Das Hauptfenster, jede Seite wie in der App.
+    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    let tun: Tun = Rc::new(|_| {});
+    let f = Fenster::neu(mtm, &tun, || {});
+    f.fenster.makeKeyAndOrderFront(None);
+    app.activate();
+    for dunkel in [false, true] {
+        erscheinung(dunkel);
+        for (name, s) in seitenstaende() {
+            f.zeigen(&s, &tun);
+            warten(0.35);
+            aufnehmen(&f.fenster, &datei(&format!("haupt-{name}"), dunkel))?;
+        }
+    }
+    f.fenster.close();
     Ok(())
+}
+
+/// Das eigene Fenster darf jedes Programm aufnehmen, ohne Freigabe.
+fn aufnehmen(w: &NSWindow, datei: &Path) -> Result<(), String> {
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_core_graphics::{CGWindowID, CGWindowImageOption, CGWindowListOption};
+    let ganz = CGRect::new(CGPoint::new(f64::INFINITY, f64::INFINITY), CGSize::new(0.0, 0.0));
+    #[allow(deprecated)]
+    let bild = objc2_core_graphics::CGWindowListCreateImage(ganz, CGWindowListOption::OptionIncludingWindow, w.windowNumber() as CGWindowID, CGWindowImageOption::BoundsIgnoreFraming).ok_or("kein Bild")?;
+    let b = objc2_app_kit::NSBitmapImageRep::initWithCGImage(<objc2_app_kit::NSBitmapImageRep as objc2::AnyThread>::alloc(), &bild);
+    // SAFETY: leere Eigenschaften sind erlaubt.
+    let png = unsafe { b.representationUsingType_properties(objc2_app_kit::NSBitmapImageFileType::PNG, &objc2_foundation::NSDictionary::new()) }.ok_or("kein PNG")?;
+    std::fs::write(datei, png.to_vec()).map_err(|e| e.to_string())
 }
 
 pub fn alle(ordner: &Path) -> Result<(), String> {
@@ -143,7 +179,11 @@ pub fn alle(ordner: &Path) -> Result<(), String> {
     NSApplication::sharedApplication(mtm);
     std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     let h = Halter::default();
-    for (name, v) in ansichten(mtm, &h) {
+    let (tun, felder): (Tun, _) = (Rc::new(|_| {}), seiten::Felder::neu(mtm));
+    let mut alle = ansichten(mtm, &h);
+    // Das Wörterbuch hat nur ein Paar Eingabefelder, deshalb steht es in genau einer Ansicht.
+    alle.extend(seitenstaende().iter().map(|(name, s)| (*name, seiten::bauen(mtm, &h, s, &tun, &felder))));
+    for (name, v) in alle {
         for dunkel in [false, true] {
             // Erst in einem Fenster zeichnen Schalter und Knöpfe vollständig; es wird nie gezeigt.
             v.layoutSubtreeIfNeeded();
@@ -165,7 +205,5 @@ pub fn alle(ordner: &Path) -> Result<(), String> {
             als_png(&grund, dunkel, r.size, &ordner.join(format!("{name}-{}.png", if dunkel { "dunkel" } else { "hell" })))?;
         }
     }
-    let logo = zeichen(mtm, "waveform", Farbe::Akzent, 824.0, 186.0, 400.0);
-    let zeichenflaeche = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&logo, 100.0, 100.0, 100.0);
-    als_png(&zeichenflaeche, false, NSSize::new(1024.0, 1024.0), &ordner.join("symbol.png"))
+    Ok(())
 }

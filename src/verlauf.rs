@@ -35,6 +35,11 @@ impl Verlauf {
         Self { datei: ordner.join("verlauf.bin"), schluessel: ordner.join("verlauf.key"), tage }
     }
 
+    /// Wann die Datei zuletzt geschrieben wurde; `None`, wenn es sie nicht gibt.
+    pub fn geaendert(&self) -> Option<std::time::SystemTime> {
+        std::fs::metadata(&self.datei).and_then(|m| m.modified()).ok()
+    }
+
     fn schluessel_lesen(&self) -> Result<Option<Aes256Gcm>, String> {
         match dateien::lesen(&self.schluessel)? {
             None => Ok(None),

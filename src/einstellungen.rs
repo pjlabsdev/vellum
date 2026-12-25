@@ -35,6 +35,8 @@ pub struct Einstellungen {
     /// Am Ende noch einmal mit dem genauen Modell hören.
     pub genau: bool,
     pub anzeige: bool,
+    /// Symbol im Dock auch dann, wenn das Hauptfenster zu ist.
+    pub dock: bool,
     pub verlauf: bool,
     pub aufbewahrung: u32,
     pub korrekturen: Vec<Korrektur>,
@@ -51,6 +53,7 @@ impl Default for Einstellungen {
             live: true,
             genau: true,
             anzeige: true,
+            dock: true,
             verlauf: true,
             aufbewahrung: 30,
             korrekturen: Vec::new(),
@@ -102,7 +105,7 @@ mod tests {
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
-        assert!(!t.live && t.aufbewahrung == 30 && t.anzeige);
+        assert!(!t.live && t.aufbewahrung == 30 && t.anzeige && t.dock);
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
     }

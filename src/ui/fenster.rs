@@ -1,0 +1,270 @@
+//! Das Hauptfenster: Seitenleiste, Werkzeugleiste mit Suche und rechts die gewählte Seite. Es entsteht erst beim ersten Öffnen.
+use super::bausteine::*;
+use super::seiten::{self, Felder, SPALTE};
+use super::{Aktion, Seite, Stand, Tun};
+use crate::mac::diktat::Zustand;
+use objc2::rc::Retained;
+use objc2::runtime::{NSObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2_app_kit::*;
+use objc2_foundation::{NSArray, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize};
+use std::cell::{Cell, RefCell};
+use std::hash::{DefaultHasher, Hash, Hasher};
+
+const LEISTE: f64 = 200.0;
+const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 660.0);
+
+define_class!(
+    // SAFETY: Es wird nur die Zeichenrichtung geändert.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumBlatt"]
+    struct Blatt;
+
+    impl Blatt {
+        /// Von oben nach unten, damit langer Inhalt oben beginnt.
+        #[unsafe(method(isFlipped))]
+        fn von_oben(&self) -> bool {
+            true
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Blatt {}
+);
+
+struct WaechterDaten {
+    suche: Retained<NSSearchToolbarItem>,
+    zu: Box<dyn Fn()>,
+}
+
+define_class!(
+    // SAFETY: NSObject stellt keine Bedingungen an Unterklassen.
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = WaechterDaten]
+    #[name = "VellumFensterwaechter"]
+    struct Waechter;
+
+    unsafe impl NSObjectProtocol for Waechter {}
+
+    unsafe impl NSWindowDelegate for Waechter {
+        #[unsafe(method(windowWillClose:))]
+        fn schliesst(&self, _: &NSNotification) {
+            (self.ivars().zu)();
+        }
+    }
+
+    unsafe impl NSToolbarDelegate for Waechter {
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn stueck(&self, _: &NSToolbar, name: &NSToolbarItemIdentifier, _: bool) -> Option<Retained<NSToolbarItem>> {
+            let s = &self.ivars().suche;
+            (*s.itemIdentifier() == *name).then(|| Retained::into_super(s.clone()))
+        }
+
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn vorgabe(&self, _: &NSToolbar) -> Retained<NSArray<NSToolbarItemIdentifier>> {
+            self.stuecke()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn erlaubt(&self, _: &NSToolbar) -> Retained<NSArray<NSToolbarItemIdentifier>> {
+            self.stuecke()
+        }
+    }
+);
+
+impl Waechter {
+    fn stuecke(&self) -> Retained<NSArray<NSToolbarItemIdentifier>> {
+        // SAFETY: Konstanten von AppKit.
+        let (trenner, luft) = unsafe { (NSToolbarSidebarTrackingSeparatorItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier) };
+        NSArray::from_slice(&[trenner, luft, &self.ivars().suche.itemIdentifier()])
+    }
+}
+
+pub struct Fenster {
+    mtm: MainThreadMarker,
+    pub fenster: Retained<NSWindow>,
+    leiste: Retained<Blatt>,
+    blatt: Retained<Blatt>,
+    rollen: Retained<NSScrollView>,
+    suche: Retained<NSSearchToolbarItem>,
+    felder: Felder,
+    _waechter: Retained<Waechter>,
+    _fest: Halter,
+    halter: RefCell<Halter>,
+    /// Seite und Prüfwert dessen, was gerade zu sehen ist.
+    zeigt: Cell<Option<(Seite, u64)>>,
+}
+
+fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
+    // SAFETY: gewöhnliches `init`.
+    unsafe { msg_send![Blatt::alloc(mtm), init] }
+}
+
+/// Ändert sich dieser Wert nicht, bleibt die Seite stehen, wie sie ist: samt Auswahl, Rollstand und offenen Menüs.
+/// Es ist nur ein Prüfwert, damit kein diktierter Text liegen bleibt.
+fn pruefwert(s: &Stand) -> u64 {
+    let mut h = DefaultHasher::new();
+    format!("{:?}", (&s.fassung, &s.e, s.aktiv, &s.kombination, &s.auswahl_kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
+    format!("{:?}", (s.laedt_modell, s.korrekturmodell, s.korrekturmodell_eigen, s.laedt_korrekturmodell, s.genaues_modell, s.laedt_genaues_modell, &s.meldung)).hash(&mut h);
+    match s.seite {
+        Seite::Uebersicht => {
+            let l = &s.lage;
+            format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms)).hash(&mut h);
+        }
+        Seite::Verlauf => format!("{:?}", (&s.suche, &s.eintraege)).hash(&mut h),
+        Seite::Modelle => (s.lage.zustand == Zustand::OhneModell).hash(&mut h),
+        _ => {}
+    }
+    h.finish()
+}
+
+impl Fenster {
+    /// `zu` läuft, wenn das Fenster geschlossen wird.
+    pub fn neu(mtm: MainThreadMarker, tun: &Tun, zu: impl Fn() + 'static) -> Self {
+        let stil = NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::Resizable | NSWindowStyleMask::FullSizeContentView;
+        // SAFETY: Das Fenster gehört uns und gibt sich beim Schließen nicht selbst frei.
+        let fenster = unsafe {
+            let f = NSWindow::initWithContentRect_styleMask_backing_defer(NSWindow::alloc(mtm), NSRect::new(NSPoint::ZERO, GROESSE), stil, NSBackingStoreType::Buffered, true);
+            f.setReleasedWhenClosed(false);
+            f
+        };
+
+        let suche = NSSearchToolbarItem::initWithItemIdentifier(NSSearchToolbarItem::alloc(mtm), &ns("suche"));
+        suche.setPreferredWidthForSearchField(200.0);
+        let feld = suche.searchField();
+        feld.setPlaceholderString(Some(&ns("Diktate durchsuchen")));
+        // Was hier gesucht wird, merkt sich macOS sonst in den Einstellungen des Programms.
+        feld.setMaximumRecents(0);
+        let fest = Halter::default();
+        let (t, da) = (tun.clone(), feld.clone());
+        fest.verbinden(&feld, move |_| t(Aktion::Suche(da.stringValue().to_string())));
+
+        let w = Waechter::alloc(mtm).set_ivars(WaechterDaten { suche: suche.clone(), zu: Box::new(zu) });
+        // SAFETY: gewöhnliches `init`.
+        let waechter: Retained<Waechter> = unsafe { msg_send![super(w), init] };
+        let werkzeuge = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &ns("haupt"));
+        werkzeuge.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
+        werkzeuge.setAllowsUserCustomization(false);
+        werkzeuge.setDisplayMode(NSToolbarDisplayMode::IconOnly);
+
+        let leiste = blatt(mtm);
+        let rechts = blatt(mtm);
+        rechts.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let rollen = NSScrollView::new(mtm);
+        rollen.setHasVerticalScroller(true);
+        rollen.setDrawsBackground(false);
+        rollen.setDocumentView(Some(&rechts));
+        let sicht = rollen.contentView();
+        an(&rechts.topAnchor().constraintEqualToAnchor(&sicht.topAnchor()));
+        an(&rechts.leadingAnchor().constraintEqualToAnchor(&sicht.leadingAnchor()));
+        an(&rechts.widthAnchor().constraintEqualToAnchor(&sicht.widthAnchor()));
+
+        let (links_c, rechts_c) = (NSViewController::new(mtm), NSViewController::new(mtm));
+        links_c.setView(&leiste);
+        rechts_c.setView(&rollen);
+        let teilung = NSSplitViewController::new(mtm);
+        let links = NSSplitViewItem::sidebarWithViewController(&links_c);
+        links.setMinimumThickness(LEISTE);
+        links.setMaximumThickness(LEISTE);
+        links.setCanCollapse(false);
+        let inhalt = NSSplitViewItem::splitViewItemWithViewController(&rechts_c);
+        inhalt.setMinimumThickness(SPALTE + 40.0);
+        teilung.addSplitViewItem(&links);
+        teilung.addSplitViewItem(&inhalt);
+
+        fenster.setContentViewController(Some(&teilung));
+        fenster.setToolbar(Some(&werkzeuge));
+        fenster.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        fenster.setContentMinSize(NSSize::new(LEISTE + SPALTE + 41.0, 420.0));
+        fenster.setContentSize(GROESSE);
+        fenster.center();
+        // Lage und Größe vom letzten Mal, falls es eines gab.
+        fenster.setFrameAutosaveName(&ns("haupt"));
+        fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
+        Self { mtm, fenster, leiste, blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
+    }
+
+    /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
+    pub fn zeigen(&self, s: &Stand, tun: &Tun) {
+        let neu = (s.seite, pruefwert(s));
+        let vorher = self.zeigt.get();
+        // Während der Aufnahme bewegt sich in der Übersicht auch die Kurve.
+        let lebt = s.seite == Seite::Uebersicht && s.lage.zustand == Zustand::Aufnahme;
+        if vorher == Some(neu) && !lebt {
+            return;
+        }
+        self.zeigt.set(Some(neu));
+        let gleiche_seite = vorher.is_some_and(|v| v.0 == s.seite);
+        let h = Halter::default();
+        let ort = self.rollen.contentView().bounds().origin;
+        let tippt = [&self.felder.von, &self.felder.nach].into_iter().find(|f| f.currentEditor().is_some());
+
+        let spalte = seiten::bauen(self.mtm, &h, s, tun, &self.felder);
+        ersetzen(&self.blatt, &spalte);
+        an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 16.0));
+        an(&spalte.centerXAnchor().constraintEqualToAnchor(&self.blatt.centerXAnchor()));
+        an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -24.0));
+        self.fenster.layoutIfNeeded();
+        if !gleiche_seite {
+            self.fenster.setTitle(&ns(seiten::name(s.seite)));
+            self.suche.setHidden(s.seite != Seite::Verlauf);
+            self.leiste_bauen(s, tun);
+            // Unter der durchsichtigen Titelleiste beginnt der Inhalt um deren Höhe versetzt.
+            let oben = self.rollen.contentInsets().top;
+            self.rollen.contentView().scrollToPoint(NSPoint::new(0.0, -oben));
+        } else {
+            self.rollen.contentView().scrollToPoint(ort);
+        }
+        self.rollen.reflectScrolledClipView(&self.rollen.contentView());
+        if let Some(f) = tippt.filter(|_| gleiche_seite) {
+            self.fenster.makeFirstResponder(Some(f));
+            if let Some(e) = f.currentEditor() {
+                e.setSelectedRange(objc2_foundation::NSRange::new(f.stringValue().length(), 0));
+            }
+        }
+        self.halter.replace(h);
+    }
+
+    fn leiste_bauen(&self, s: &Stand, tun: &Tun) {
+        let mtm = self.mtm;
+        let zeilen: Vec<Retained<Flaeche>> = seiten::ALLE.iter().map(|&(seite, name, sym, farbe)| {
+            let t = tun.clone();
+            leistenzeile(mtm, name, (sym, farbe), seite == s.seite, move || t(Aktion::Seite(seite)))
+        }).collect();
+        let zeilen: Vec<&NSView> = zeilen.iter().map(|z| &***z).collect();
+        let liste = volle_spalte(mtm, &zeilen, 2.0);
+        let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Winzig, true);
+        ersetzen(&self.leiste, &liste);
+        self.leiste.addSubview(&fassung);
+        fassung.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let frei = self.leiste.safeAreaLayoutGuide();
+        an(&liste.topAnchor().constraintEqualToAnchor_constant(&frei.topAnchor(), 6.0));
+        an(&fassung.bottomAnchor().constraintEqualToAnchor_constant(&frei.bottomAnchor(), -12.0));
+        for (v, rand) in [(&**liste, 10.0), (&***fassung, 16.0)] {
+            an(&v.leadingAnchor().constraintEqualToAnchor_constant(&frei.leadingAnchor(), rand));
+            an(&v.trailingAnchor().constraintEqualToAnchor_constant(&frei.trailingAnchor(), -rand));
+        }
+    }
+
+    /// Das Wort ist aufgenommen, die Felder sind wieder frei.
+    pub fn felder_leeren(&self) {
+        self.felder.von.setStringValue(&ns(""));
+        self.felder.nach.setStringValue(&ns(""));
+        self.fenster.makeFirstResponder(Some(&self.felder.von));
+    }
+
+    /// Nach dem Schließen bleibt nichts von dem übrig, was zu sehen war.
+    pub fn leeren(&self) {
+        self.blatt.setSubviews(&NSArray::new());
+        self.suche.searchField().setStringValue(&ns(""));
+        self.halter.take();
+        self.zeigt.set(None);
+    }
+}
+
+fn ersetzen(in_: &NSView, v: &NSView) {
+    in_.setSubviews(&NSArray::new());
+    v.setTranslatesAutoresizingMaskIntoConstraints(false);
+    in_.addSubview(v);
+}

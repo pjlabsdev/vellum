@@ -120,12 +120,21 @@ impl Haupt {
                     self.neu_zeichnen();
                 }
             }
-            Aktion::Seite(seite) if self.pop.isShown() => {
-                self.meldung.take();
-                self.seite.set(seite);
+            Aktion::Seite(seite) => self.fenster_zeigen(seite),
+            Aktion::Suche(t) => {
+                self.suche.replace(t);
                 self.neu_zeichnen();
             }
-            Aktion::Seite(seite) => self.popover_zeigen(seite),
+            Aktion::Dock(an) => {
+                self.aendern(|e| e.dock = an);
+                self.dock_richten();
+            }
+            Aktion::ModellLoeschen(m) => self.modell_loeschen(m),
+            Aktion::OrdnerZeigen => {
+                let _ = crate::dateien::ordner(&ordner());
+                let u = NSURL::fileURLWithPath(&ns(&ordner().to_string_lossy()));
+                NSWorkspace::sharedWorkspace().openURL(&u);
+            }
             Aktion::Beenden => NSApplication::sharedApplication(self.mtm).terminate(None),
             Aktion::Mikrofon if aufnahme::freigabe() == Freigabe::Offen => aufnahme::erbitten(|_| haupt(|h| h.neu_zeichnen())),
             Aktion::Mikrofon => self.systemeinstellungen("Privacy_Microphone"),
@@ -171,6 +180,8 @@ impl Haupt {
                 if let Some(f) = fehler {
                     self.meldung.replace(Some(f.into()));
                     self.neu_zeichnen();
+                } else if let Some(f) = self.fenster.get() {
+                    f.felder_leeren();
                 }
             }
             Aktion::KorrekturWeg(id) => self.aendern(|e| e.korrekturen.retain(|k| k.id != id)),
@@ -185,6 +196,24 @@ impl Haupt {
         f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
         if f.runModal() == NSAlertSecondButtonReturn {
             self.meldung.replace(self.speicher().alles_loeschen().err());
+            self.neu_zeichnen();
+        }
+    }
+
+    fn modell_loeschen(&'static self, m: Modell) {
+        let (name, folge, wo) = match m {
+            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell.", genauordner()),
+            Modell::Korrektur => ("Das Korrekturmodell löschen?", "Markierter Text lässt sich dann nicht mehr korrigieren.", korrekturordner()),
+        };
+        let f = NSAlert::new(self.mtm);
+        f.setMessageText(&ns(name));
+        f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb und lässt sich hier jederzeit neu laden.")));
+        f.addButtonWithTitle(&ns("Abbrechen"));
+        f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
+        if f.runModal() == NSAlertSecondButtonReturn {
+            let u = NSURL::fileURLWithPath(&ns(&wo.to_string_lossy()));
+            let r = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&u, None);
+            self.meldung.replace(r.err().map(|f| format!("Das Modell ließ sich nicht löschen: {}", f.localizedDescription())));
             self.neu_zeichnen();
         }
     }

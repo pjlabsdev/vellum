@@ -14,7 +14,7 @@ cp $Z/$ZIEL/release/vellum "$APP/Contents/MacOS/"
 # Die Baunummer steht in der App ganz unten im Fenster. So ist zu sehen, welche Fassung läuft.
 BAU=${BAU:-$(date +%Y%m%d.%H%M)}
 sed -e "s/BAUNUMMER/$BAU/g" -e "s/VERSION/$V/g" mac/Info.plist > "$APP/Contents/Info.plist"
-cp mac/Lizenzen.txt mac/Vellum.icns LICENSE "$APP/Contents/Resources/"
+cp mac/Lizenzen.txt mac/Vellum.icns mac/Assets.car LICENSE "$APP/Contents/Resources/"
 # Eine feste Signatur, sonst vergisst macOS die Freigaben nach jedem Bau.
 ID=${1:-$(security find-identity -v -p codesigning | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)}
 codesign --force --options runtime --entitlements mac/Vellum.entitlements -s "${ID:--}" "$APP"
