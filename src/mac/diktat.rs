@@ -4,6 +4,7 @@ use super::aufnahme::{self, Aufnahme, Freigabe, Ton};
 use super::einfuegen::{self, KeinFeld};
 use super::tasten::Tasten;
 use super::genau::{Genau, Zuhoeren};
+use crate::anhang::Anhang;
 use crate::{abschluss, befehle};
 use crate::coreml::Einheit;
 use crate::einstellungen::Einstellungen;
@@ -85,8 +86,10 @@ impl Diktat {
         let (befehle, kommt) = channel();
         let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
         let lage = Arc::new(Mutex::new(lage));
-        let mut arbeiter = Arbeiter { kommt, lage: lage.clone(), geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0 };
-        std::thread::Builder::new().name("diktat".into()).spawn(move || arbeiter.laufen()).map_err(|e| e.to_string())?;
+        let fuer_faden = lage.clone();
+        // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
+        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0, anhang: None }.laufen();
+        std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
 
@@ -140,6 +143,8 @@ struct Arbeiter {
     erkenner: Option<Parakeet>,
     /// Die App, in die das laufende Diktat schreibt.
     ziel_pid: i32,
+    /// Statt einer Sitzung, wo sich nichts zurücknehmen lässt.
+    anhang: Option<Anhang<Box<dyn Zielfeld>>>,
 }
 
 /// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort.
@@ -239,13 +244,14 @@ impl Arbeiter {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
         });
         let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren()).flatten();
-        let (mut sitzung, mut web, mut am_ende) = (None, false, None);
+        let (mut sitzung, mut web) = (None, false);
+        self.anhang = None;
         match einfuegen::ziel() {
             Ok(z) => {
                 (web, self.ziel_pid) = (z.nur_hinten, z.pid);
                 sitzung = Sitzung::beginnen(z.feld).ok();
-                if z.am_ende {
-                    am_ende = sitzung.take();
+                if z.nur_anhaengen {
+                    self.anhang = sitzung.take().map(Anhang::neu);
                 }
                 self.zeigen(|l| l.ziel = Some(z.app));
             }
@@ -258,13 +264,13 @@ impl Arbeiter {
         }
         let mut mitschrift = Mitschrift::default();
         if self.mitschreiben(&ton, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
-            self.abschliessen(aufnahme.stoppen(), mitschrift, sitzung, web, am_ende, zuhoeren);
+            self.abschliessen(aufnahme.stoppen(), mitschrift, sitzung, web, zuhoeren);
         } else {
             aufnahme.stoppen();
-            let zurueck = sitzung.map_or(Ok(()), |mut s| s.zuruecknehmen());
+            let steht = self.anhang.take().is_some_and(|a| a.hat_text()) || sitzung.is_some_and(|mut s| s.zuruecknehmen().is_err());
             self.fertig(|l| {
                 l.text.clear();
-                l.hinweis = zurueck.is_err().then(|| "Abgebrochen. Der bisherige Text steht noch im Zielfeld.".into());
+                l.hinweis = steht.then(|| "Abgebrochen. Der bisherige Text steht noch im Zielfeld.".into());
             });
         }
     }
@@ -303,7 +309,7 @@ impl Arbeiter {
                         // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
                         if let Some(t) = m.anzeige(frisch, !web || pause.is_some()) {
                             wartet = pause.is_none();
-                            self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet));
+                            self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet), pause.is_some() && zuhoeren.is_none());
                             gezeigt = t;
                         }
                     }
@@ -313,7 +319,7 @@ impl Arbeiter {
             // In der Pause ist klar, dass hinter dem Befehl nichts mehr kommt.
             if wartet && pause.is_some() {
                 wartet = false;
-                self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false));
+                self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false), zuhoeren.is_none());
             }
             // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
@@ -323,7 +329,7 @@ impl Arbeiter {
                     let genau = aufbereiten(&self.e.korrekturen, &genau);
                     if abschluss::waehlen(&schnell, &genau) {
                         wartet = false;
-                        self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false));
+                        self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
                         m.festlegen(bis, genau);
                     }
                 }
@@ -333,8 +339,14 @@ impl Arbeiter {
         }
     }
 
-    fn mitschrift_setzen(&self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str) {
+    /// `fest`: In einer Pause bestätigt, daran ändert sich höchstens am Ende des Diktats noch etwas.
+    fn mitschrift_setzen(&mut self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str, fest: bool) {
         self.zeigen(|l| l.text = t.into());
+        if let Some(a) = self.anhang.as_mut() {
+            // Scheitert es, bleibt der Text in der Vorschau, und am Ende steht dort, dass er nicht ganz eingefügt ist.
+            let _ = a.mitschreiben(t, fest);
+            return;
+        }
         // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.
         let Some(s) = sitzung.as_mut().filter(|s| !(web && s.aufwand(t) > ZURUECK_IM_WEB)) else { return };
         if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) {
@@ -358,5 +370,6 @@ impl Arbeiter {
             (l.zustand, l.ton, l.seit) = (zustand, None, None);
             aendern(l);
         });
+        super::word::nachfragen();
     }
 }

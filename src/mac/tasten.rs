@@ -7,7 +7,7 @@ use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGEventFlags;
 
 /// Hier landet jede Taste sicher im Text, die Rücktaste also auch. Nur dann wird live geschrieben und nachgebessert.
-/// Anderswo könnte sie etwas löschen, das nicht Vellum gehört, etwa eine markierte Mail; dort kommt der Text am Ende in einem Stück.
+/// Anderswo könnte sie etwas löschen, das nicht Vellum gehört, etwa eine markierte Mail; dort wird nur angehängt, siehe `anhang`.
 const LIVE: [&str; 11] = [
     "com.apple.Terminal",
     "com.googlecode.iterm2",

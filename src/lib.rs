@@ -1,5 +1,6 @@
 pub mod abschluss;
 pub mod algebra;
+pub mod anhang;
 pub mod auswahl;
 pub mod befehle;
 pub mod bewegung;
@@ -10,6 +11,7 @@ pub mod cohere_gross;
 #[cfg(target_os = "macos")]
 pub mod coreml;
 pub mod dateien;
+pub mod dokument;
 pub mod echtzeit;
 pub mod einstellungen;
 pub mod fortlaufend;
