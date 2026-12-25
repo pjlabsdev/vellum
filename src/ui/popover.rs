@@ -266,7 +266,7 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, gross: bool) -> Vec<Reta
         };
         paare.push([
             k("globe", Farbe::Tuerkis, "Sprache", s.e.sprache.name(), true, Aktion::Seite(Seite::Diktat)),
-            k("capsule.fill", Farbe::Violett, "Pille", groesse, s.e.anzeige, Aktion::Seite(Seite::Diktat)),
+            k("capsule.fill", Farbe::Violett, "Pille", groesse, s.e.anzeige, Aktion::Seite(Seite::Pille)),
         ]);
     }
     let alle: Vec<&NSView> = paare.iter().flatten().map(|k| &***k).collect();

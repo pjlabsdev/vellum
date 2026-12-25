@@ -26,9 +26,10 @@ const fn fund(titel: &'static str, seite: Seite, abschnitt: Option<&'static str>
     Fund { titel, seite, abschnitt, worte }
 }
 
-static FUNDE: [Fund; 32] = [
+static FUNDE: [Fund; 35] = [
     fund("Übersicht", Seite::Uebersicht, None, ""),
     fund("Diktat", Seite::Diktat, None, "diktieren sprechen aufnahme"),
+    fund("Pille", Seite::Pille, None, "anzeige vorschau"),
     fund("Verlauf", Seite::Verlauf, None, ""),
     fund("Wörterbuch", Seite::Woerterbuch, None, "ersetzen korrektur"),
     fund("Modelle", Seite::Modelle, None, "sprachmodell"),
@@ -43,14 +44,16 @@ static FUNDE: [Fund; 32] = [
     fund("Genau hören", Seite::Diktat, Some("Text"), "genauigkeit cohere"),
     fund("Sprachbefehle", Seite::Diktat, Some("Text"), "neue zeile absatz lösch das"),
     fund("Füllwörter weglassen", Seite::Diktat, Some("Text"), "äh ähm"),
-    fund("Aufnahme anzeigen", Seite::Diktat, Some("Anzeige"), "pille ausblenden"),
-    fund("Animation der Pille", Seite::Diktat, Some("Anzeige"), "linie balken mikrofon kreis welle anzeige"),
-    fund("Glas der Pille", Seite::Diktat, Some("Anzeige"), "milchglas frost durchsichtig klar anzeige"),
-    fund("Größe der Pille", Seite::Diktat, Some("Anzeige"), "klein mittel groß anzeige"),
+    fund("Pille ausblenden", Seite::Pille, None, "aus an anzeigen aufnahme"),
+    fund("Animation der Pille", Seite::Pille, Some("Animation"), "linie balken mikrofon kreis welle anzeige"),
+    fund("Glas der Pille", Seite::Pille, Some("Aussehen"), "milchglas frost durchsichtig klar anzeige"),
+    fund("Größe der Pille", Seite::Pille, Some("Aussehen"), "klein mittel groß anzeige"),
     fund("Diktate merken", Seite::Verlauf, None, "speichern verschlüsselt datenschutz"),
     fund("Diktate aufbewahren", Seite::Verlauf, None, "tage dauer"),
     fund("Alle Diktate löschen", Seite::Verlauf, None, "leeren entfernen"),
     fund("Eigennamen", Seite::Woerterbuch, None, "wörter namen schreibweise hinzufügen"),
+    fund("Wörterbuch importieren", Seite::Woerterbuch, None, "csv tabelle einlesen datei"),
+    fund("Wörterbuch exportieren", Seite::Woerterbuch, None, "csv tabelle sichern datei"),
     fund("Schnelles Modell", Seite::Modelle, None, "parakeet laden löschen speicherplatz"),
     fund("Genaues Modell", Seite::Modelle, None, "cohere transcribe laden löschen speicherplatz"),
     fund("Beim Anmelden starten", Seite::Allgemein, None, "autostart login"),

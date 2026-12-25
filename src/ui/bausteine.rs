@@ -405,8 +405,9 @@ pub fn regler(mtm: MainThreadMarker, h: &Halter, name: &str, wert: u8, tat: impl
     s.setAccessibilityLabel(Some(&ns(name)));
     let da = s.clone();
     h.verbinden(&s, move |_| {
-        let los = NSApplication::sharedApplication(da.mtm()).currentEvent().is_some_and(|e| e.r#type() == NSEventType::LeftMouseUp);
-        tat(da.doubleValue().round() as u8, los);
+        // Alles außer dem Ziehen gilt sofort: Loslassen, Pfeiltasten, VoiceOver.
+        let zieht = NSApplication::sharedApplication(da.mtm()).currentEvent().is_some_and(|e| matches!(e.r#type(), NSEventType::LeftMouseDown | NSEventType::LeftMouseDragged));
+        tat(da.doubleValue().round() as u8, !zieht);
     });
     s
 }

@@ -1,5 +1,6 @@
 //! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
+use super::schau::Schau;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
@@ -17,9 +18,10 @@ const HOECHSTENS: usize = 50;
 pub const SPALTE: f64 = 585.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
-pub const ALLE: [(Seite, &str, &str); 6] = [
+pub const ALLE: [(Seite, &str, &str); 7] = [
     (Seite::Uebersicht, "Übersicht", "square.grid.2x2.fill"),
     (Seite::Diktat, "Diktat", "mic.fill"),
+    (Seite::Pille, "Pille", "capsule.fill"),
     (Seite::Verlauf, "Verlauf", "clock.fill"),
     (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill"),
     (Seite::Modelle, "Modelle", "cpu"),
@@ -27,13 +29,14 @@ pub const ALLE: [(Seite, &str, &str); 6] = [
 ];
 
 /// Wie viele Seiten in der Seitenleiste jeweils beieinander stehen.
-pub const GRUPPEN: [usize; 3] = [3, 2, 1];
+pub const GRUPPEN: [usize; 3] = [4, 2, 1];
 
 /// Farbe der Symbolkachel in der Seitenleiste.
 pub fn farbe(seite: Seite) -> Farbe {
     match seite {
         Seite::Uebersicht => Farbe::Blau,
         Seite::Diktat => Farbe::Gruen,
+        Seite::Pille => Farbe::Violett,
         Seite::Verlauf => Farbe::Orange,
         Seite::Woerterbuch => Farbe::Tuerkis,
         Seite::Modelle => Farbe::Indigo,
@@ -49,6 +52,8 @@ pub fn name(seite: Seite) -> &'static str {
 pub struct Felder {
     pub von: Retained<NSTextField>,
     pub nach: Retained<NSTextField>,
+    /// Die Vorschau der Pille bewegt sich über jeden Neuaufbau hinweg weiter.
+    pub schau: Schau,
 }
 
 impl Felder {
@@ -59,7 +64,7 @@ impl Felder {
             f.setAccessibilityLabel(Some(&ns(platzhalter)));
             f
         };
-        Self { von: feld("Was Vellum versteht"), nach: feld("So soll es geschrieben sein") }
+        Self { von: feld("Was Vellum versteht"), nach: feld("So soll es geschrieben sein"), schau: Schau::neu(mtm) }
     }
 }
 
@@ -74,6 +79,7 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
     teile.extend(match s.seite {
         Seite::Uebersicht => uebersicht(mtm, h, s, tun),
         Seite::Diktat => diktat(mtm, h, s, tun),
+        Seite::Pille => pille(mtm, h, s, tun, &felder.schau),
         Seite::Verlauf => verlauf(mtm, h, s, tun),
         Seite::Woerterbuch => woerterbuch(mtm, h, s, tun, felder),
         Seite::Modelle => modelle(mtm, h, s, tun),
@@ -183,17 +189,6 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let modus = wahl(mtm, h, "Auslösen", &["Halten".into(), "Umschalten".into()], (s.e.modus == Modus::Umschalten) as usize, move |i| t(Aktion::Modus(if i == 0 { Modus::Halten } else { Modus::Umschalten })));
     let satz = if s.e.modus == Modus::Halten { "Vellum hört zu, solange du die Tasten hältst" } else { "Einmal drücken startet, noch einmal beendet" };
     let t = tun.clone();
-    let jetzt = Form::ALLE.iter().position(|f| *f == s.e.form).unwrap_or(0);
-    let form = wahl(mtm, h, "Animation der Anzeige", &["Fließende Linie".into(), "Feine Balken".into(), "Mikrofon und Zeit".into(), "Leuchtender Kreis".into()], jetzt, move |i| t(Aktion::Form(Form::ALLE[i.min(3)])));
-    let t = tun.clone();
-    let frost = regler(mtm, h, "Glas der Anzeige, von klar bis frostig", s.e.frost, move |w, los| t(Aktion::Frost(w, los)));
-    breite(&frost, 170.0);
-    let t = tun.clone();
-    let jetzt = Groesse::ALLE.iter().position(|g| *g == s.e.groesse).unwrap_or(1);
-    let groesse = wahl(mtm, h, "Größe der Anzeige", &["Klein".into(), "Mittel".into(), "Groß".into()], jetzt, move |i| t(Aktion::Groesse(Groesse::ALLE[i.min(2)])));
-    let waehler: [&NSControl; 3] = [&form, &frost, &groesse];
-    waehler.iter().for_each(|w| w.setEnabled(s.e.anzeige));
-    let t = tun.clone();
     let sprachen = Sprache::ALLE.map(|s| s.name().to_string());
     let sprache = wahl(mtm, h, "Sprache", &sprachen, Sprache::ALLE.iter().position(|x| *x == s.e.sprache).unwrap_or(0), move |i| t(Aktion::Sprache(Sprache::ALLE[i])));
     let deutsch = s.e.sprache == Sprache::Deutsch;
@@ -229,14 +224,58 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
                 &schalterzeile(mtm, h, tun, ("scissors", Farbe::Orange), ("Füllwörter weglassen", nur_deutsch("„Äh“ und „ähm“ kommen nicht in den Text")), s.e.ohne_fuellwoerter, Aktion::OhneFuellwoerter),
             ],
         ),
-        abschnitt(mtm, "Anzeige"),
+    ]
+}
+
+/// Name einer Animation, wie er auf ihrer Kachel steht.
+fn formname(f: Form) -> &'static str {
+    match f {
+        Form::Linie => "Fließende Linie",
+        Form::Balken => "Feine Balken",
+        Form::Mikrofon => "Mikrofon und Zeit",
+        Form::Kreis => "Leuchtender Kreis",
+    }
+}
+
+fn pille(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, schau: &Schau) -> Teile {
+    let (gross, muster) = schau.zeigen(&s.e);
+    let kacheln: Vec<Retained<Flaeche>> = Form::ALLE
+        .into_iter()
+        .zip(&muster)
+        .map(|(form, m)| {
+            let (gewaehlt, name) = (form == s.e.form, formname(form));
+            let worte = text(mtm, name, if gewaehlt { Schrift::UnterzeileMittel } else { Schrift::Unterzeile }, !gewaehlt);
+            worte.setAlignment(NSTextAlignment::Center);
+            let k = Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[m, &worte], 0.0), 4.0, 4.0, 10.0);
+            if gewaehlt {
+                k.rahmen(Farbe::Akzent);
+            }
+            let t = tun.clone();
+            k.knopf(name, Some(gewaehlt), move || t(Aktion::Form(form)));
+            k
+        })
+        .collect();
+    let kacheln: Vec<&NSView> = kacheln.iter().map(|k| &***k).collect();
+    let t = tun.clone();
+    let frost = regler(mtm, h, "Glas der Pille, von klar bis frostig", s.e.frost, move |w, fertig| t(Aktion::Frost(w, fertig)));
+    breite(&frost, 240.0);
+    let t = tun.clone();
+    let jetzt = Groesse::ALLE.iter().position(|g| *g == s.e.groesse).unwrap_or(1);
+    let groesse = wahl(mtm, h, "Größe der Pille", &["Klein".into(), "Mittel".into(), "Groß".into()], jetzt, move |i| t(Aktion::Groesse(Groesse::ALLE[i.min(2)])));
+    let t = tun.clone();
+    let an = schalter(mtm, h, "Pille beim Diktieren zeigen", s.e.anzeige, move |an| t(Aktion::Anzeige(an)));
+    let (farbe, titel, satz) = if s.e.anzeige { (Farbe::Violett, "So sieht deine Pille aus", "Sie steht beim Diktieren am Rand des Textfelds.") } else { (Farbe::Grau, "Die Pille ist ausgeschaltet", "Beim Diktieren erscheint keine Anzeige.") };
+    vec![
+        kopf(mtm, ("capsule.fill", farbe), titel, satz, Some(&an)),
+        gross,
+        abschnitt(mtm, "Animation"),
+        Retained::into_super(gleich_breit(mtm, &kacheln, 8.0)),
+        abschnitt(mtm, "Aussehen"),
         platte(
             mtm,
             &[
-                &schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige),
-                &zeile(mtm, ("sparkles", Farbe::Orange), ("Animation", "Jede wird am Ende zum grünen Haken"), Some((&form, 150.0))),
-                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas", "Links klar, rechts frostig"), Some((&frost, 170.0))),
-                &zeile(mtm, ("arrow.up.left.and.arrow.down.right", Farbe::Violett), ("Größe", "Beim Ändern erscheint die Anzeige kurz zur Probe"), Some((&groesse, 120.0))),
+                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas", "Links klar, rechts frostig"), Some((&frost, 240.0))),
+                &zeile(mtm, ("arrow.up.left.and.arrow.down.right", Farbe::Violett), ("Größe", "Gilt ab dem nächsten Diktat"), Some((&groesse, 120.0))),
             ],
         ),
     ]
