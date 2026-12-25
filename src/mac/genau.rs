@@ -29,6 +29,10 @@ const MITTEN: usize = 960;
 /// Im größeren Fenster dauert ein Stand länger. Das 1,3-Fache davon bis zum nächsten lässt dem schnellen Modell Luft.
 const LUFT: f64 = 1.3;
 
+pub fn versuch(name: &str, sonst: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(sonst)
+}
+
 type Antwort = Result<String, String>;
 
 enum Auftrag {
@@ -94,7 +98,7 @@ impl Genau {
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
         (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), alles: false }
+            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), gesendet: String::new(), alles: false }
         })
     }
 }
@@ -127,6 +131,7 @@ pub struct Zuhoeren {
     naechstes: usize,
     /// Der letzte Stand dieses Stücks, Entwurf für den nächsten.
     eigener: String,
+    gesendet: String,
     /// Der Rest nach dem Ende ist schon bestellt.
     alles: bool,
 }
@@ -185,9 +190,14 @@ impl Zuhoeren {
     /// Hört mitten im Satz mit, sobald genug dazukam und nichts Wichtigeres ansteht.
     pub fn mitten(&mut self, samples: &[f32], entwurf: &str) {
         let ton = &samples[self.ab..];
+        let e = versuch("VELLUM_EREIGNIS", 0) * 16;
+        if e > 0 && self.gesendet == entwurf && samples.len() < self.naechstes + e {
+            return;
+        }
         let frei = self.vorgehoert.is_none() && self.mitten.is_none() && samples.len() >= self.naechstes;
         // Beginnt gerade eine Pause, hört `vorab` gleich alles bis dahin.
         if frei && stille::gesprochen(ton) && stille::pause(ton, stille::VERDACHT).is_none() {
+            self.gesendet = entwurf.into();
             let entwurf = if self.eigener.is_empty() { entwurf } else { &self.eigener };
             self.mitten = Some(Mitten { bis: samples.len(), seit: Instant::now(), offen: self.schicken(ton, entwurf) });
         }
@@ -206,7 +216,7 @@ impl Zuhoeren {
         };
         let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT) as usize);
         self.mitten = None;
-        self.naechstes = bis + dauer.max(MITTEN);
+        self.naechstes = bis + dauer.max(versuch("VELLUM_MITTEN", MITTEN / 16) * 16);
         self.eigener = antwort?;
         Some((bis, self.samt_davor(&self.eigener)?))
     }

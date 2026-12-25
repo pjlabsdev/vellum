@@ -8,7 +8,9 @@ use crate::stabil::{Stabil, kern};
 const ZU_KURZ: usize = 4800;
 
 /// Ist der letzte genaue Stand älter, etwa weil gerade das größere Fenster geladen wird, geht es solange mit dem schnellen Text weiter.
-pub const VERALTET: usize = 16_000 * 3 / 10;
+pub fn veraltet() -> usize {
+    crate::versuch("VELLUM_VERALTET", 300) * 16
+}
 /// So viele Wörter am Ende dürfen beide Modelle verschieden hören, und die Stelle zum Anhängen findet sich noch.
 const SUCHEN: usize = 6;
 
@@ -65,7 +67,7 @@ impl Mitschrift {
     /// Neuer Text zum Anzeigen, siehe `Stabil::neu`.
     pub fn anzeige(&mut self, laenge: usize, frisch: usize, vorn: bool) -> Option<String> {
         let neu = match (&self.mitgehoert, &mut self.genau) {
-            (Some((bis, _)), _) if laenge < bis + VERALTET => None,
+            (Some((bis, _)), _) if laenge < bis + veraltet() => None,
             (Some((_, t)), Some(s)) => anstuecken(t, &self.rest).and_then(|t| s.neu(&t, frisch, false)),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
@@ -84,7 +86,7 @@ impl Mitschrift {
 
     /// Schreibt das genaue Modell gerade selbst mit? Dann genügt das schnelle ab und zu.
     pub fn genau_dabei(&self, laenge: usize) -> bool {
-        self.mitgehoert.as_ref().is_some_and(|m| laenge < m.0 + VERALTET)
+        self.mitgehoert.as_ref().is_some_and(|m| laenge < m.0 + veraltet())
     }
 
     fn zeigen(&mut self, neu: Option<String>) -> Option<String> {

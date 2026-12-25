@@ -424,7 +424,7 @@ impl Arbeiter {
             if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
                 z.mitten(&samples, &m.text());
             }
-            let nebenbei = m.genau_dabei(laenge) && laenge < gehoert + NEBENBEI;
+            let nebenbei = m.genau_dabei(laenge) && laenge < gehoert + super::genau::versuch("VELLUM_NEBENBEI", NEBENBEI / 16) * 16;
             if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && !nebenbei {
                 match self.erkennen(m, &samples) {
                     Ok(frisch) => {

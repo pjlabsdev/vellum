@@ -48,3 +48,6 @@ pub mod zuschneiden;
 
 #[global_allocator]
 static SPEICHER: speicher::Speicher = speicher::Speicher;
+pub fn versuch(name: &str, sonst: usize) -> usize {
+    std::env::var(name).ok().and_then(|v| v.parse().ok()).unwrap_or(sonst)
+}
