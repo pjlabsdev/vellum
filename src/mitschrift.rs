@@ -60,6 +60,10 @@ impl Mitschrift {
         Ok(())
     }
 
+    pub fn leer(&self) -> bool {
+        self.gezeigt.is_empty()
+    }
+
     pub fn text(&self) -> String {
         verbinden(&self.fest, &self.rest)
     }
