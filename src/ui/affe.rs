@@ -350,6 +350,17 @@ pub fn ziehen() -> Result<(), String> {
     Ok(())
 }
 
+/// Sonst nimmt die Liste keinen Klick an, und wirklich nach vorn darf eine Prüfung nicht: Dort arbeitet jemand.
+pub(super) fn als_waere_es_vorn() {
+    extern "C-unwind" fn vorn(_: &NSWindow, _: Sel) -> Bool {
+        Bool::YES
+    }
+    if let Some(m) = NSWindow::class().instance_method(sel!(isKeyWindow)) {
+        // SAFETY: Dieselbe Signatur wie das Original, und es gilt nur in diesem Prüfprogramm.
+        unsafe { m.set_implementation(std::mem::transmute::<extern "C-unwind" fn(&NSWindow, Sel) -> Bool, Imp>(vorn)) };
+    }
+}
+
 /// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
 /// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
 pub fn leiste() -> Result<(), String> {
@@ -366,14 +377,7 @@ pub fn leiste() -> Result<(), String> {
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
     f.zeigen(&s.borrow(), &tun);
-    // Sonst nimmt die Liste keinen Klick an, und wirklich nach vorn darf die Prüfung nicht: Dort arbeitet jemand.
-    extern "C-unwind" fn vorn(_: &NSWindow, _: Sel) -> Bool {
-        Bool::YES
-    }
-    if let Some(m) = NSWindow::class().instance_method(sel!(isKeyWindow)) {
-        // SAFETY: Dieselbe Signatur wie das Original, und es gilt nur in diesem Prüfprogramm.
-        unsafe { m.set_implementation(std::mem::transmute::<extern "C-unwind" fn(&NSWindow, Sel) -> Bool, Imp>(vorn)) };
-    }
+    als_waere_es_vorn();
     // macOS lässt immer eine Ecke auf dem Bildschirm stehen.
     f.fenster.setAlphaValue(0.0);
     f.fenster.orderFrontRegardless();

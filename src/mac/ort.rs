@@ -1,6 +1,6 @@
 //! Findet heraus, wo auf dem Bildschirm das Textfeld und die Schreibmarke stehen, damit die Diktatanzeige daneben Platz nimmt.
 //! Liest nur. Gefragt wird auf einem eigenen Faden, denn eine hängende App darf weder Anzeige noch Diktat aufhalten.
-use super::einfuegen::{als, freigegeben, vorn};
+use super::einfuegen::{als, freigegeben, vorn, zugreifen};
 use crate::platz::Kasten;
 use objc2::rc::autoreleasepool;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
@@ -44,7 +44,7 @@ fn zeichen(e: &AXUIElement, ab: isize, laenge: isize) -> Option<Kasten> {
     // SAFETY: Zeiger und Typangabe passen zusammen; bei Erfolg gehört uns der Verweis in `aus`.
     let v = unsafe {
         let r = AXValue::new(AXValueType::CFRange, NonNull::from(&mut r).cast())?;
-        let f = e.copy_parameterized_attribute_value(&CFString::from_str("AXBoundsForRange"), &r, NonNull::from(&mut aus));
+        let f = zugreifen(e, || e.copy_parameterized_attribute_value(&CFString::from_str("AXBoundsForRange"), &r, NonNull::from(&mut aus)))?;
         (f == AXError::Success).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p))).flatten()?
     };
     // Manche Apps melden für eine leere Auswahl einen leeren Rahmen.
