@@ -45,7 +45,7 @@ pub fn drehen(ordner: &Path) -> Result<(), String> {
             while t < bis - 1e-9 {
                 let breite = buehne.weiter(1.0 / JE_SEKUNDE, if b == Bild::Hoert { stimme(t) } else { 0.0 });
                 let (deckkraft, y) = if t > dauer { auftritt(t - dauer, true, false) } else { auftritt(t, false, false) };
-                als_png(&buehne, true, NSSize::new(BREIT * MASSSTAB, HOCH * MASSSTAB), &ordner.join(format!("{n:04}.png")))?;
+                als_png(&buehne, false, NSSize::new(BREIT * MASSSTAB, HOCH * MASSSTAB), &ordner.join(format!("{n:04}.png")))?;
                 let _ = writeln!(liste, "{b:?} {breite:.3} {deckkraft:.3} {y:.3}");
                 (n, t) = (n + 1, t + 1.0 / JE_SEKUNDE);
             }

@@ -4,6 +4,7 @@ use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
 use crate::mac::aufnahme::Ton;
 use crate::mac::ort::{Beobachter, Fund};
 use crate::platz::{self, Kasten, Platz, Umgebung};
+use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
@@ -47,14 +48,9 @@ impl Bild {
         }
     }
 
-    /// Farbe des Zeichens. Es ist nur ein dünner Strich, darum auf Hell dunkler als die Systemfarben.
-    fn farbe(self, dunkel: bool) -> Retained<NSColor> {
-        match (self, dunkel) {
-            (Bild::Hinweis, true) => rgb(0xffa640),
-            (Bild::Hinweis, false) => rgb(0xd9770a),
-            (_, true) => rgb(0x3ddc6a),
-            (_, false) => rgb(0x1fa84a),
-        }
+    /// Farbe des Zeichens. Es ist nur ein dünner Strich, darum dunkler als die Systemfarben.
+    fn farbe(self) -> Retained<NSColor> {
+        rgb(if self == Bild::Hinweis { 0xd9770a } else { 0x1fa84a })
     }
 
     fn ansage(self) -> &'static str {
@@ -65,11 +61,6 @@ impl Bild {
             Bild::Hinweis => "Hinweis in Vellum",
         }
     }
-}
-
-/// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab.
-fn linienfarben(dunkel: bool) -> [Retained<NSColor>; 2] {
-    if dunkel { [0xcbb5ff, 0x9268f2] } else { [0x9a6bea, 0x6a3bb4] }.map(rgb)
 }
 
 fn rgb(w: u32) -> Retained<NSColor> {
@@ -127,22 +118,20 @@ define_class!(
             let a = self.ivars().borrow();
             let Some(b) = a.bild() else { return };
             let Some(c) = NSGraphicsContext::currentContext().map(|c| c.CGContext()) else { return };
-            // SAFETY: Die Namen sind Konstanten von AppKit.
-            let (hell, dunkel) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
-            let dunkel = self.effectiveAppearance().bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[hell, dunkel])).is_some_and(|n| &*n == dunkel);
             // Gerechnet wird in Punkten um die Mitte. Der Film zeichnet dieselbe Ansicht größer.
             let r = self.bounds().size;
             let t = NSAffineTransform::transform();
             t.translateXBy_yBy(r.width / 2.0, r.height / 2.0);
             t.scaleBy(r.height / HOCH);
             t.concat();
-            let [mitte, seite] = linienfarben(dunkel);
-            let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
+            // Mitte und Seiten der Linie: das Violett der App.
+            let [mitte, seite] = [0x9a6bea, 0x6a3bb4].map(rgb);
+            let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe();
             for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
                 faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
             }
             if b.licht.1 > 0.01 {
-                licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
+                licht(b.licht, &mitte, &seite);
             }
             if b.tupfer > 0.01 {
                 farbe.setFill();
@@ -250,6 +239,9 @@ impl Hud {
         f.setOpaque(false);
         f.setBackgroundColor(Some(&NSColor::clearColor()));
         f.setHasShadow(true);
+        // Milchglas ist hell, auch wenn der Mac dunkel eingestellt ist: So hebt es sich überall gleich ab.
+        // SAFETY: Der Name ist eine Konstante von AppKit.
+        f.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }).as_deref());
         // Die Anzeige liegt nur darüber und nimmt nie Klicks oder den Fokus an sich.
         f.setIgnoresMouseEvents(true);
         // SAFETY: Das Fenster gehört uns bis zum Programmende.
@@ -359,6 +351,18 @@ impl Hud {
         format!("{:?}\n{:?}\nsteht bei {:.0} {:.0}, {:.0} breit", self.fund.get(), self.platz.get(), f.origin.x, f.origin.y, f.size.width)
     }
 
+    /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
+    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, mitte: NSPoint) -> Retained<NSPanel> {
+        let h = Self::neu(mtm);
+        h.buehne.wechseln(b);
+        let mut breite = 0.0;
+        for _ in 0..90 {
+            breite = h.buehne.weiter(1.0 / 60.0, 0.7);
+        }
+        h.fenster.setFrame_display(NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - HOCH / 2.0), NSSize::new(breite, HOCH)), true);
+        h.fenster
+    }
+
     /// Inhalt der Anzeige für die Prüfbilder, ohne sie auf den Bildschirm zu holen. Das Glas dahinter malt nur das System
     /// auf dem Bildschirm, deshalb steht hier eine schlichte Fläche.
     pub fn zum_pruefen(mtm: MainThreadMarker, b: Bild) -> Retained<NSView> {
@@ -375,6 +379,8 @@ impl Hud {
         g.setCornerRadius(HOCH / 2.0);
         g.setFillColor(&NSColor::underPageBackgroundColor());
         let aussen = NSView::new(mtm);
+        // SAFETY: Der Name ist eine Konstante von AppKit.
+        aussen.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }).as_deref());
         an(&aussen.widthAnchor().constraintEqualToConstant(BREIT + 48.0));
         an(&aussen.heightAnchor().constraintEqualToConstant(HOCH + 48.0));
         for v in [&**g, &**buehne] {
@@ -414,12 +420,80 @@ fn platz_fuer(fund: Option<Fund>) -> Option<Platz> {
     Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT, HOCH)))
 }
 
-/// Glas ab macOS 26, davor das Material der Systemanzeigen.
+define_class!(
+    // SAFETY: Überschrieben wird nur das Zeichnen.
+    #[unsafe(super(NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumReif"]
+    struct Reif;
+
+    impl Reif {
+        #[unsafe(method(drawRect:))]
+        fn zeichnen(&self, _: NSRect) {
+            reif(self.bounds());
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Reif {}
+);
+
+/// Der Reif auf dem Glas: ein kühler Schleier, der den Untergrund nur noch als Schimmer durchlässt, feines Korn und oben eine
+/// Lichtkante. Er ist eine Spur dunkler als Weiß, sonst verschwände die Anzeige auf einer weißen Seite.
+fn reif(r: NSRect) {
+    let form = |ein: f64| {
+        let k = NSRect::new(NSPoint::new(r.origin.x + ein, r.origin.y + ein), NSSize::new(r.size.width - 2.0 * ein, r.size.height - 2.0 * ein));
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(k, k.size.height / 2.0, k.size.height / 2.0)
+    };
+    let verlauf = |unten: (u32, f64), oben: (u32, f64), f: &NSBezierPath| {
+        let farbe = |(w, a): (u32, f64)| rgb(w).colorWithAlphaComponent(a);
+        if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &farbe(unten), &farbe(oben)) {
+            g.drawInBezierPath_angle(f, 90.0);
+        }
+    };
+    // Die Ecken schneidet das Glas.
+    let ganz = NSBezierPath::bezierPathWithRect(r);
+    verlauf((0xdde1ee, 0.80), (0xf6f8fd, 0.80), &ganz);
+    korn().setFill();
+    ganz.fill();
+    let ring = form(1.0);
+    ring.appendBezierPath(&form(2.0));
+    ring.setWindingRule(NSWindingRule::EvenOdd);
+    verlauf((0xffffff, 0.15), (0xffffff, 0.95), &ring);
+}
+
+/// Korn wie auf geätztem Glas: eine Kachel aus hellen und dunklen Punkten, jeder ein halber Punkt groß.
+fn korn() -> Retained<NSColor> {
+    thread_local!(static KORN: Retained<NSColor> = {
+        const SEITE: u32 = 96;
+        let malen = RcBlock::new(|_: NSRect| {
+            // Xorshift: immer dasselbe Muster.
+            let mut z = 0x9e37_79b9_u32;
+            for i in 0..SEITE * SEITE {
+                z ^= z << 13;
+                z ^= z >> 17;
+                z ^= z << 5;
+                NSColor::colorWithWhite_alpha(f64::from(z & 1), 0.055 * f64::from(z >> 24) / 255.0).setFill();
+                NSBezierPath::fillRect(NSRect::new(NSPoint::new(f64::from(i % SEITE) / 2.0, f64::from(i / SEITE) / 2.0), NSSize::new(0.5, 0.5)));
+            }
+            true.into()
+        });
+        let seite = f64::from(SEITE) / 2.0;
+        NSColor::colorWithPatternImage(&NSImage::imageWithSize_flipped_drawingHandler(NSSize::new(seite, seite), false, &malen))
+    });
+    KORN.with(Clone::clone)
+}
+
+/// Milchglas: das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
+/// die Farbe des Untergrunds an, auf Weiß wird es ein trübes Grau.
 fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> {
+    // SAFETY: vorgesehener Initialisierer von NSView.
+    let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(())), initWithFrame: r] };
+    reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+    reif.addSubview(inhalt);
     if AnyClass::get(c"NSGlassEffectView").is_some() {
         let g = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), r);
         g.setCornerRadius(HOCH / 2.0);
-        g.setContentView(Some(inhalt));
+        g.setContentView(Some(&reif));
         return Retained::into_super(g);
     }
     let g = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), r);
@@ -430,7 +504,7 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> 
         l.setCornerRadius(HOCH / 2.0);
         l.setMasksToBounds(true);
     }
-    g.addSubview(inhalt);
+    g.addSubview(&reif);
     Retained::into_super(g)
 }
 

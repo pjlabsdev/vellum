@@ -12,6 +12,7 @@
 //!   vellum-validate bilder ORDNER
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate film ORDNER                                           (die Diktatanzeige Bild für Bild)
+//!   vellum-validate glas ORDNER                                           (die Diktatanzeige über Weiß, Dunkel und Bunt)
 //!   vellum-validate auswerten SATZ.tsv ERGEBNIS.jsonl...
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -130,7 +131,9 @@ fn main() {
         Some("fenster") if a.len() == 2 => vellum::ui::bilder::echt(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|zahlen|auswerten …".into()),
+        #[cfg(target_os = "macos")]
+        Some("glas") if a.len() == 2 => vellum::ui::glasprobe::aufnehmen(Path::new(&a[1])),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|glas|zahlen|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");
