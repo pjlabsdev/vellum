@@ -190,7 +190,7 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             ],
         ),
         abschnitt(mtm, "Anzeige"),
-        platte(mtm, &[&schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am unteren Bildschirmrand"), s.e.anzeige, Aktion::Anzeige)]),
+        platte(mtm, &[&schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige)]),
     ]
 }
 

@@ -1,7 +1,9 @@
-//! Kleine Anzeige am unteren Bildschirmrand: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
+//! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
 use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
 use crate::mac::aufnahme::Ton;
+use crate::mac::ort::{Beobachter, Fund};
+use crate::platz::{self, Kasten, Platz, Umgebung};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
@@ -9,12 +11,14 @@ use objc2_app_kit::*;
 use objc2_core_graphics::{CGContext, CGLineCap, CGLineJoin};
 use objc2_foundation::{NSAffineTransform, NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// So viel Ton zählt für die Lautstärke: 60 ms.
 const FENSTER: usize = 960;
-/// Abstand zum unteren Bildschirmrand.
-const UNTEN: f64 = 28.0;
+/// So lange wartet das Erscheinen auf die Lage des Textfelds. Die meisten Apps antworten in wenigen Millisekunden.
+const GEDULD: Duration = Duration::from_millis(150);
+/// So träge gleitet die Anzeige an einen neuen Platz.
+const TRAEGE: f64 = 0.07;
 
 /// Lautstärke auf 0 bis 1: von −55 dB (Raumruhe) bis −15 dB (nahe, laute Stimme).
 fn laut(stueck: &[f32]) -> f64 {
@@ -240,7 +244,11 @@ pub struct Hud {
     auftritt: Cell<Instant>,
     geht: Cell<bool>,
     zuletzt: Cell<Instant>,
-    /// Mitte unten auf dem Bildschirm.
+    /// Sieht nach dem Textfeld, solange die Anzeige steht.
+    beobachter: RefCell<Option<Beobachter>>,
+    fund: Cell<Option<Fund>>,
+    platz: Cell<Option<Platz>>,
+    /// Unten in der Mitte, wo sie gerade steht; beim Umziehen gleitet sie zum neuen Platz.
     ort: Cell<NSPoint>,
 }
 
@@ -263,7 +271,7 @@ impl Hud {
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         f.setContentView(Some(&grund(mtm, &buehne, r)));
         let jetzt = Instant::now();
-        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
     pub fn zeigen(&self, b: Bild) {
@@ -281,9 +289,13 @@ impl Hud {
         }
         self.buehne.setAccessibilityLabel(Some(&ns(b.ansage())));
         if !sichtbar {
-            if let Some(s) = NSScreen::mainScreen(self.fenster.mtm()) {
-                let s = s.visibleFrame();
-                self.ort.set(NSPoint::new(s.origin.x + s.size.width / 2.0, s.origin.y + UNTEN));
+            let b = Beobachter::starten();
+            let fund = b.fund(GEDULD);
+            self.beobachter.replace(Some(b));
+            self.fund.set(fund);
+            self.platz.set(platz_fuer(fund));
+            if let Some(p) = self.platz.get() {
+                self.ort.set(unten(&p.kasten));
             }
             self.geht.set(false);
             self.auftritt.set(Instant::now());
@@ -308,11 +320,31 @@ impl Hud {
         if self.geht.get() && self.auftritt.get().elapsed().as_secs_f64() > 0.2 {
             self.geht.set(false);
             self.fenster.orderOut(None);
+            self.beobachter.take();
             return false;
         }
+        self.umziehen(dt);
         self.setzen();
         self.buehne.setNeedsDisplay(true);
         true
+    }
+
+    /// Die Anzeige bleibt stehen, auch wenn die Maus wandert. Sie weicht nur, wenn das Feld in sie hineinwächst, das Fenster umzieht
+    /// oder die App ihr Feld erst jetzt verrät.
+    fn umziehen(&self, dt: f64) {
+        let fund = self.beobachter.borrow().as_ref().and_then(|b| b.fund(Duration::ZERO));
+        if fund != self.fund.get() && !self.geht.get() {
+            let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
+            let u = umgebung(fund, self.fenster.mtm());
+            if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
+                self.platz.set(platz_fuer(fund));
+            }
+        }
+        let Some(p) = self.platz.get() else { return };
+        let (o, ziel) = (self.ort.get(), unten(&p.kasten));
+        let ruhig = self.buehne.ivars().borrow().ruhig;
+        let k = if ruhig || (o.x - ziel.x).hypot(o.y - ziel.y) < 0.3 { 1.0 } else { 1.0 - (-dt / TRAEGE).exp() };
+        self.ort.set(NSPoint::new(o.x + (ziel.x - o.x) * k, o.y + (ziel.y - o.y) * k));
     }
 
     fn setzen(&self) {
@@ -320,6 +352,8 @@ impl Hud {
         let breite = a.bild().map_or(BREIT, |b| b.breite);
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
+        // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
+        let y = if self.platz.get().is_some_and(|p| p.oben) { -y } else { y };
         let o = self.ort.get();
         let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH));
         // Das Fenster nur anfassen, wenn sich etwas bewegt: Das ist der teure Teil.
@@ -329,6 +363,12 @@ impl Hud {
         if self.fenster.alphaValue() != deckkraft {
             self.fenster.setAlphaValue(deckkraft);
         }
+    }
+
+    /// Fund und Platz in Worten, für die Platzprobe.
+    pub fn befund(&self) -> String {
+        let f = self.fenster.frame();
+        format!("{:?}\n{:?}\nsteht bei {:.0} {:.0}, {:.0} breit", self.fund.get(), self.platz.get(), f.origin.x, f.origin.y, f.size.width)
     }
 
     /// Inhalt der Anzeige für die Prüfbilder, ohne sie auf den Bildschirm zu holen. Das Glas dahinter malt nur das System
@@ -359,6 +399,31 @@ impl Hud {
         }
         aussen
     }
+}
+
+fn unten(k: &Kasten) -> NSPoint {
+    NSPoint::new(k.mitte().0, k.y)
+}
+
+fn als_kasten(r: NSRect) -> Kasten {
+    Kasten::neu(r.origin.x, r.origin.y, r.size.width, r.size.height)
+}
+
+/// Rechnet den Fund in die Lage um, in der AppKit misst: vom unteren Rand des Hauptbildschirms nach oben.
+fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
+    let hoehe = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
+    let drehen = |k: Kasten| Kasten { y: hoehe - k.y - k.h, ..k };
+    let f = fund.unwrap_or_default();
+    let m = NSEvent::mouseLocation();
+    Umgebung { feld: f.feld.map(drehen), marke: f.marke.map(drehen), maus: (m.x, m.y) }
+}
+
+/// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
+fn platz_fuer(fund: Option<Fund>) -> Option<Platz> {
+    let mtm = MainThreadMarker::new()?;
+    let u = umgebung(fund, mtm);
+    let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
+    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT, HOCH)))
 }
 
 /// Glas ab macOS 26, davor das Material der Systemanzeigen.

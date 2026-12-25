@@ -24,6 +24,7 @@ pub mod onnx;
 pub mod packen;
 #[cfg(target_os = "macos")]
 pub mod parakeet;
+pub mod platz;
 pub mod rechtschreibung;
 pub mod schnitt;
 pub mod schreiber;

@@ -7,6 +7,7 @@ pub mod film;
 pub mod flaeche;
 pub mod hud;
 pub mod kurve;
+pub mod platzprobe;
 pub mod popover;
 pub mod seiten;
 
