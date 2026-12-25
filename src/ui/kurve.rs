@@ -1,4 +1,5 @@
-//! Der Pegel der letzten Sekunden als violette Fläche, wie die kleinen Verläufe im Studio Monitor.
+//! Werte der letzten Zeit als farbige Fläche, wie die kleinen Verläufe im Studio Monitor: der Pegel in Violett, die Leistung in ihrer Farbe.
+use super::flaeche::Farbe;
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -24,14 +25,17 @@ define_class!(
     // SAFETY: Überschrieben wird nur das Zeichnen.
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[ivars = Vec<f64>]
+    #[ivars = (Vec<f64>, Farbe)]
     #[name = "VellumKurve"]
     pub struct Kurve;
 
     impl Kurve {
         #[unsafe(method(drawRect:))]
         fn zeichnen(&self, _: NSRect) {
-            let (r, h) = (self.bounds().size, self.ivars());
+            let (r, (h, farbe)) = (self.bounds().size, self.ivars());
+            if h.len() < 2 {
+                return;
+            }
             let ort = |i: usize| NSPoint::new(r.width * i as f64 / (h.len() - 1) as f64, 1.0 + h[i] * (r.height - 3.0));
             let linie = NSBezierPath::bezierPath();
             linie.moveToPoint(ort(0));
@@ -40,16 +44,16 @@ define_class!(
                 let m = (a.x + b.x) / 2.0;
                 linie.curveToPoint_controlPoint1_controlPoint2(b, NSPoint::new(m, a.y), NSPoint::new(m, b.y));
             }
-            let violett = NSColor::systemPurpleColor();
+            let farbe = farbe.ns();
             let voll = NSBezierPath::bezierPath();
             voll.appendBezierPath(&linie);
             voll.lineToPoint(NSPoint::new(r.width, 0.0));
             voll.lineToPoint(NSPoint::new(0.0, 0.0));
             voll.closePath();
-            if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &violett.colorWithAlphaComponent(0.03), &violett.colorWithAlphaComponent(0.4)) {
+            if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &farbe.colorWithAlphaComponent(0.03), &farbe.colorWithAlphaComponent(0.4)) {
                 g.drawInBezierPath_angle(&voll, 90.0);
             }
-            violett.setStroke();
+            farbe.setStroke();
             linie.setLineWidth(1.5);
             linie.stroke();
         }
@@ -60,7 +64,12 @@ define_class!(
 
 impl Kurve {
     pub fn neu(mtm: MainThreadMarker, ton: &[f32]) -> Retained<Self> {
-        let v = Self::alloc(mtm).set_ivars(hoehen(ton));
+        Self::aus(mtm, hoehen(ton), Farbe::Violett)
+    }
+
+    /// Aus fertigen Höhen von 0 bis 1.
+    pub fn aus(mtm: MainThreadMarker, hoehen: Vec<f64>, farbe: Farbe) -> Retained<Self> {
+        let v = Self::alloc(mtm).set_ivars((hoehen, farbe));
         // SAFETY: vorgesehener Initialisierer von NSView.
         let v: Retained<Self> = unsafe { msg_send![super(v), initWithFrame: NSRect::ZERO] };
         v.setTranslatesAutoresizingMaskIntoConstraints(false);

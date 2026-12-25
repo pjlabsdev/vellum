@@ -4,6 +4,7 @@
 //! Durchgänge beim Schreiben.
 use crate::cohere::STUECK;
 use crate::cohere_gross::{CohereGross, FENSTER};
+use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
 use crate::stille;
@@ -301,11 +302,15 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
             Ok(a) => a,
             Err(RecvTimeoutError::Timeout) => {
                 modell = None;
+                GENAU.geladen(None);
                 crate::speicher::zurueckgeben();
                 continue;
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        if modell.is_none() || matches!(a, Auftrag::Bereit(_)) {
+            GENAU.laedt();
+        }
         let uhr = Instant::now();
         let geladen = match modell.as_mut() {
             Some(m) => Ok(m),
@@ -337,9 +342,11 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
                 // Wartet niemand mehr, weil schon das nächste Diktat läuft, ist die Antwort ohne Belang.
                 let _ = s.an.send(geladen.and_then(|m| {
                     m.hinfaellig = Some(s.hinfaellig.clone());
-                    m.erkennen(&s.ton, &s.entwurf, s.sprache)
+                    let uhr = Instant::now();
+                    m.erkennen(&s.ton, &s.entwurf, s.sprache).inspect(|_| GENAU.gehoert(uhr))
                 }));
             }
         }
+        GENAU.geladen(modell.as_ref().and_then(CohereGross::geladen));
     }
 }

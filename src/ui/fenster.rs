@@ -126,6 +126,7 @@ fn pruefwert(s: &Stand) -> u64 {
             format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms)).hash(&mut h);
         }
         Seite::Verlauf => format!("{:?}", (&s.suche, &s.eintraege)).hash(&mut h),
+        Seite::Leistung => format!("{:?}", (&s.proben, s.modelle, s.lage.bilanz)).hash(&mut h),
         Seite::Modelle => (s.lage.zustand == Zustand::OhneModell).hash(&mut h),
         _ => {}
     }
@@ -235,6 +236,9 @@ impl Fenster {
         // Die Übersicht sagt es selbst, groß und mit Symbol.
         self.fenster.setSubtitle(&ns(&if s.seite == Seite::Uebersicht { String::new() } else { popover::kurz(s) }));
         self.leiste.zeigen(s, tun);
+        if !s.e.entwickler {
+            self.besucht.borrow_mut().streichen(Seite::Leistung);
+        }
         self.besucht.borrow_mut().besuchen(s.seite);
         let (zurueck, vor) = self.besucht.borrow().geht();
         for (p, geht) in self.blaettern.subitems().iter().zip([zurueck, vor]) {
