@@ -12,7 +12,7 @@ use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const LEISTE: f64 = 200.0;
-const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 640.0);
+const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 660.0);
 
 define_class!(
     // SAFETY: Es wird nur die Zeichenrichtung geändert.
@@ -202,7 +202,7 @@ impl Fenster {
 
         let spalte = seiten::bauen(self.mtm, &h, s, tun, &self.felder);
         ersetzen(&self.blatt, &spalte);
-        an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 8.0));
+        an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 16.0));
         an(&spalte.centerXAnchor().constraintEqualToAnchor(&self.blatt.centerXAnchor()));
         an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -24.0));
         self.fenster.layoutIfNeeded();
