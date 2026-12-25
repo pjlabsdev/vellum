@@ -26,6 +26,11 @@ const TAKT: Duration = Duration::from_millis(80);
 const ATEM: Duration = Duration::from_millis(8);
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
+/// Kommt so lange kein Ton, wird das Mikrofon neu gestartet. Kopfhörer mit Bluetooth brauchen am Anfang bis zu zwei Sekunden.
+const VERSTUMMT: Duration = Duration::from_secs(3);
+/// Hat macOS die Aufnahme angehalten, etwa weil ein Mikrofon an- oder abgesteckt wurde, geht es schon nach dieser Zeit weiter.
+const ANGEHALTEN: Duration = Duration::from_millis(300);
+const MIKROFON_WEG: &str = "Das Mikrofon ist weg, was du jetzt sagst, fehlt.";
 /// Kürzere Aufnahmen sind ein versehentlicher Druck, kein Diktat.
 const MINDESTENS: usize = 16_000 * 3 / 10;
 /// Webeditoren nehmen Korrekturen nur Taste für Taste an. Mehr Zeichen zurückzugehen, stört mehr, als es hilft.
@@ -54,6 +59,8 @@ pub struct Lage {
     pub erkennung_ms: Option<f64>,
     pub ton: Option<Ton>,
     pub seit: Option<Instant>,
+    /// Wie viele Versuche zu diktieren schon zu Ende sind. Einen, der gleich scheitert, sähe die Oberfläche am Zustand allein nicht.
+    pub versuche: u64,
 }
 
 enum Befehl {
@@ -85,7 +92,7 @@ impl Diktat {
     /// `geaendert` läuft auf dem Faden des Diktats, sobald sich die Lage ändert.
     pub fn starten(ordner: PathBuf, modell: PathBuf, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
         let (befehle, kommt) = channel();
-        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
+        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None, versuche: 0 };
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
@@ -101,6 +108,11 @@ impl Diktat {
     /// Der Ton der laufenden Aufnahme, ohne den Rest der Lage zu kopieren.
     pub fn ton(&self) -> Option<Ton> {
         sperren(&self.lage).ton.clone()
+    }
+
+    /// Das Modell wird noch geladen, ein Diktat geht erst danach.
+    pub fn laedt(&self) -> bool {
+        sperren(&self.lage).zustand == Zustand::Laedt
     }
 
     pub fn ohne_modell(&self) -> bool {
@@ -213,6 +225,7 @@ impl Arbeiter {
         match geladen {
             Ok(p) => {
                 self.erkenner = Some(p);
+                self.versaeumtes_verwerfen();
                 if self.e.genau {
                     self.genau.vorbereiten();
                 }
@@ -220,6 +233,23 @@ impl Arbeiter {
             }
             Err(e) => self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, Some(format!("Das Sprachmodell lässt sich nicht laden: {e}")))),
         }
+    }
+
+    /// Was während des Ladens gedrückt wurde, gilt nicht mehr. Sonst ginge das Mikrofon später von selbst an.
+    fn versaeumtes_verwerfen(&mut self) {
+        while let Ok(b) = self.kommt.try_recv() {
+            if let Befehl::Neu(e) = b {
+                self.e = *e;
+            }
+        }
+    }
+
+    /// Dieser Versuch endet, bevor die Aufnahme beginnt.
+    fn nichts_geworden(&self, hinweis: Option<String>) {
+        self.zeigen(|l| {
+            l.hinweis = hinweis;
+            l.versuche += 1;
+        });
     }
 
     /// Hört mit dem schnellen Modell weiter. Zurück kommt, wie viele Wörter am Ende noch zu unsicher sind.
@@ -240,21 +270,20 @@ impl Arbeiter {
             Freigabe::Erteilt => {}
             Freigabe::Offen => {
                 aufnahme::erbitten(|_| {});
-                return;
+                return self.nichts_geworden(None);
             }
             Freigabe::Verweigert => {
-                self.zeigen(|l| l.hinweis = Some("Vellum darf das Mikrofon nicht benutzen. Freigeben kannst du es in den Systemeinstellungen unter Datenschutz.".into()));
-                return;
+                return self.nichts_geworden(Some("Vellum darf das Mikrofon nicht benutzen. Freigeben kannst du es in den Systemeinstellungen unter Datenschutz.".into()));
             }
         }
         // Zuerst das Mikrofon, dann das Zielfeld suchen, damit die erste Silbe nicht fehlt.
-        let aufnahme = match Aufnahme::starten() {
+        let mut aufnahme = match Aufnahme::starten() {
             Ok(a) => a,
-            Err(e) => return self.zeigen(|l| l.hinweis = Some(e)),
+            Err(e) => return self.nichts_geworden(Some(e)),
         };
         let ton = aufnahme.ton();
         self.zeigen(|l| {
-            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
+            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
         let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
         let (mut sitzung, mut web) = (None, false);
@@ -276,7 +305,7 @@ impl Arbeiter {
             Err(KeinFeld::OhneFreigabe) => self.zeigen(|l| l.hinweis = Some("Zum Einfügen fehlt die Freigabe. Klick im Vellum-Menü auf „Einfügen“. Der Text bleibt hier.".into())),
         }
         let mut mitschrift = Mitschrift::default();
-        if self.mitschreiben(&ton, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
+        if self.mitschreiben(&mut aufnahme, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
             self.abschliessen(aufnahme.stoppen(), mitschrift, sitzung, web, zuhoeren);
         } else {
             aufnahme.stoppen();
@@ -289,7 +318,10 @@ impl Arbeiter {
     }
 
     /// Zeigt Zwischenstände, bis die Aufnahme endet. `false` heißt abgebrochen.
-    fn mitschreiben(&mut self, ton: &Ton, m: &mut Mitschrift, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, zuhoeren: &mut Option<Zuhoeren>) -> bool {
+    fn mitschreiben(&mut self, aufnahme: &mut Aufnahme, m: &mut Mitschrift, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, zuhoeren: &mut Option<Zuhoeren>) -> bool {
+        let ton = aufnahme.ton();
+        // Wie viel Ton zuletzt da war und seit wann.
+        let mut zuletzt = (0, Instant::now());
         let (mut naechster, mut gehoert, mut fehler) = (Instant::now() + TAKT, 0, 0);
         // Beginn und Pegel der laufenden Sprechpause und wie oft sie schon gehört wurde.
         let mut pause: Option<(usize, f32, usize)> = None;
@@ -297,17 +329,30 @@ impl Arbeiter {
         let (mut gezeigt, mut wartet) = (String::new(), false);
         loop {
             match self.kommt.recv_timeout(naechster.saturating_duration_since(Instant::now())) {
-                Ok(Befehl::Stopp) => return true,
+                // Ein zweiter Start heißt, dass die Tasten die laufende Aufnahme schon für beendet hielten. Gemeint ist das Ende.
+                Ok(Befehl::Stopp | Befehl::Start) => return true,
                 Ok(Befehl::Abbruch) | Err(RecvTimeoutError::Disconnected) => return false,
                 Ok(Befehl::Neu(e)) => {
                     self.e = *e;
                     continue;
                 }
-                Ok(Befehl::Start | Befehl::Laden) => continue,
+                Ok(Befehl::Laden) => {
+                    self.vorgemerkt = Some(Befehl::Laden);
+                    continue;
+                }
                 Err(RecvTimeoutError::Timeout) => {}
             }
             let beginn = Instant::now();
             let laenge = ton.laenge();
+            if laenge != zuletzt.0 {
+                zuletzt = (laenge, beginn);
+            } else if zuletzt.1.elapsed() > if aufnahme.laeuft() { VERSTUMMT } else { ANGEHALTEN } {
+                zuletzt.1 = beginn;
+                match aufnahme.neu_starten() {
+                    Err(e) => self.zeigen(|l| l.hinweis = Some(format!("{MIKROFON_WEG} {e}"))),
+                    Ok(()) => self.zeigen(|l| l.hinweis = l.hinweis.take().filter(|h| !h.starts_with(MIKROFON_WEG))),
+                }
+            }
             let samples = if laenge >= MINDESTENS && laenge > gehoert { ton.alles() } else { Vec::new() };
             pause = match pause {
                 Some((ab, pegel, n)) if samples.is_empty() || stille::weiter_still(&samples[ab..], pegel) => Some((ab, pegel, n + 1)),
@@ -381,6 +426,7 @@ impl Arbeiter {
         let zustand = if matches!(self.vorgemerkt, Some(Befehl::Start)) { Zustand::Erkennt } else { Zustand::Bereit };
         self.zeigen(|l| {
             (l.zustand, l.ton, l.seit) = (zustand, None, None);
+            l.versuche += 1;
             aendern(l);
         });
         super::word::nachfragen();

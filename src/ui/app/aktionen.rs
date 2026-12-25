@@ -68,6 +68,7 @@ impl Haupt {
     pub(super) fn aktion(&'static self, a: Aktion) {
         match a {
             Aktion::StartStopp if self.diktat.ohne_modell() => self.modell_fehlt(),
+            Aktion::StartStopp if self.diktat.laedt() => self.modell_laedt(),
             Aktion::StartStopp => {
                 let laeuft = self.diktat.lage().zustand == Zustand::Aufnahme;
                 self.sperren().laeuft(!laeuft);
@@ -277,6 +278,12 @@ impl Haupt {
         // SAFETY: Der Block gibt immer leer zurück, verschluckt die Taste also.
         *self.horcher.borrow_mut() = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::KeyDown, &block) };
         self.neu_zeichnen();
+    }
+
+    pub(super) fn kombination_abbrechen(&'static self) {
+        if self.horcher.borrow().is_some() {
+            self.kombination_fertig(None);
+        }
     }
 
     pub(super) fn kombination_fertig(&'static self, k: Option<Kombination>) {

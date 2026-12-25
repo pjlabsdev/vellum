@@ -42,6 +42,11 @@ pub trait Zielfeld {
     fn mitten(&self) -> bool {
         false
     }
+    /// Das Zeichen vor der Schreibmarke, wenn `stand` es nicht enthält.
+    fn davor(&mut self, stand: &Stand) -> Option<char> {
+        let vorn = &stand.text[..stand.ab.min(stand.text.len())];
+        char::decode_utf16(vorn[vorn.len().saturating_sub(2)..].iter().copied()).last()?.ok()
+    }
     /// Ersetzt die Auswahl. Ob es angekommen ist, zeigt erst das Zurücklesen; `soll` ist der erwartete Stand.
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String>;
 }
@@ -64,6 +69,9 @@ impl<F: Zielfeld + ?Sized> Zielfeld for Box<F> {
     }
     fn mitten(&self) -> bool {
         (**self).mitten()
+    }
+    fn davor(&mut self, stand: &Stand) -> Option<char> {
+        (**self).davor(stand)
     }
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
         (**self).schreiben(text, soll)
@@ -88,6 +96,10 @@ pub struct Sitzung<F> {
     unberuehrt: Vec<u16>,
     erwartet: Stand,
     eigenes: String,
+    /// Vor der Schreibmarke stand schon Text, der eigene beginnt deshalb mit einem Leerzeichen.
+    luecke: bool,
+    /// Es wurde schon etwas geschrieben, auch wenn davon nichts mehr dasteht.
+    geschrieben: bool,
     beendet: bool,
     unbestaetigt: bool,
     verschluckt: Option<String>,
@@ -108,6 +120,12 @@ fn gemeinsam_hinten(a: &str, b: &str) -> usize {
     let gleich = |((_, x), y): &((usize, char), char)| x == y;
     let paare = a.char_indices().rev().zip(b.chars().rev()).take_while(gleich);
     paare.filter(|((_, c), _)| *c == ' ').last().map_or(0, |((i, _), _)| a.len() - i)
+}
+
+/// Braucht ein neuer Satz hinter diesem Zeichen ein Leerzeichen? Nicht nach öffnenden Klammern, Schrägstrichen und dergleichen. Gerade
+/// Anführungszeichen und Guillemets können beides sein, dort bleibt es, wie es ist.
+fn braucht_luecke(davor: char) -> bool {
+    davor.is_alphanumeric() || davor >= '\u{1F000}' || is_combining_mark(davor) || matches!(davor, '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')' | ']' | '}' | '%' | '€' | '°' | '“')
 }
 
 /// Der Text, wie ihn ein Feld mit diesen Umbrüchen bekommt.
@@ -136,15 +154,24 @@ impl<F: Zielfeld> Sitzung<F> {
         if anfang.ab + anfang.laenge > anfang.text.len() {
             return Err(Ende::AuswahlUnklar);
         }
-        Ok(Self { feld, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), beendet: false, unbestaetigt: false, verschluckt: None })
+        let luecke = feld.davor(&anfang).is_some_and(braucht_luecke);
+        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), beendet: false, unbestaetigt: false, verschluckt: None })
     }
 
     pub fn hat_text(&self) -> bool {
         !self.eigenes.is_empty()
     }
 
+    /// Der eigene Text ohne das Leerzeichen davor.
     pub fn eigenes(&self) -> &str {
-        &self.eigenes
+        self.eigenes.strip_prefix(' ').filter(|_| self.luecke).unwrap_or(&self.eigenes)
+    }
+
+    /// `text`, wie er in dieses Feld gehört. Satzzeichen und Umbrüche schließen ohne Leerzeichen an.
+    fn gestalten(&self, text: &str) -> String {
+        let text = passend(text, self.feld.umbruch());
+        let luecke = self.luecke && text.starts_with(|c: char| !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')'));
+        if luecke { format!(" {text}") } else { text.into_owned() }
     }
 
     pub fn unbestaetigt(&self) -> bool {
@@ -160,12 +187,12 @@ impl<F: Zielfeld> Sitzung<F> {
     pub fn fortsetzen(mut feld: F, text: &str) -> Option<Self> {
         let erwartet = feld.lesen()?;
         let anfang = Stand { text: Vec::new(), ab: 0, laenge: 0 };
-        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), beendet: false, unbestaetigt: false, verschluckt: None })
+        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), luecke: text.starts_with(' '), geschrieben: true, beendet: false, unbestaetigt: false, verschluckt: None })
     }
 
     /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
     pub fn aufwand(&self, text: &str) -> usize {
-        einheiten(&self.eigenes[gemeinsam(&self.eigenes, &passend(text, self.feld.umbruch()))..])
+        einheiten(&self.eigenes[gemeinsam(&self.eigenes, &self.gestalten(text))..])
     }
 
     pub fn abbrechen(&mut self) {
@@ -177,7 +204,8 @@ impl<F: Zielfeld> Sitzung<F> {
         if self.unbestaetigt {
             return Err(Ende::Unbestaetigt);
         }
-        if !self.hat_text() {
+        // Auch wenn vom Diktat nichts mehr dasteht: Was vorher markiert war, muss zurück.
+        if !self.geschrieben {
             return Ok(());
         }
         let vorher = &self.anfang.text[self.anfang.ab..][..self.anfang.laenge];
@@ -189,7 +217,7 @@ impl<F: Zielfeld> Sitzung<F> {
 
     pub fn setzen(&mut self, text: &str) -> Result<(), Ende> {
         let umbruch = self.feld.umbruch();
-        let text = passend(text, umbruch);
+        let text = self.gestalten(text);
         let e = match text.split_once('\n') {
             // Die erste Zeile allein zeigt, ob das Feld wirklich eines ist.
             Some((erste, _)) if umbruch == Umbruch::Taste && !self.hat_text() => self.versuchen(erste).and_then(|()| self.versuchen(&text)),
@@ -232,7 +260,7 @@ impl<F: Zielfeld> Sitzung<F> {
         let mut soll = self.erwartet.text.clone();
         soll.splice(ab..ab + laenge, neu.encode_utf16());
         let soll = Stand { text: soll, ab: ab + einheiten(neu), laenge: 0 };
-        self.unbestaetigt = true;
+        (self.unbestaetigt, self.geschrieben) = (true, true);
         // Ein gemeldeter Fehler heißt nicht, dass nichts ankam. Es zählt nur, was im Feld steht.
         let _ = self.feld.schreiben(neu, &soll);
         let danach = self.feld.lesen();
@@ -322,6 +350,39 @@ mod tests {
         assert_eq!(p.0.borrow().2[1], "t, ja");
         s.zuruecknehmen().unwrap();
         assert_eq!(inhalt(&p), "Hallo alt!");
+    }
+
+    #[test]
+    fn geloeschtes_diktat_gibt_das_markierte_zurueck() {
+        let p = feld("Hallo alt!", 6, 3);
+        let mut s = Sitzung::beginnen(p.clone()).unwrap();
+        s.setzen("neu").unwrap();
+        s.setzen("").unwrap();
+        s.zuruecknehmen().unwrap();
+        assert_eq!(inhalt(&p), "Hallo alt!");
+    }
+
+    #[test]
+    fn haelt_abstand_zum_text_davor() {
+        for (vor, text, soll) in [
+            ("Satz eins.", "Satz zwei.", "Satz eins. Satz zwei."),
+            ("Größe", "ist", "Größe ist"),
+            ("Satz eins. ", "Zwei", "Satz eins. Zwei"),
+            ("Zeile\n", "Zwei", "Zeile\nZwei"),
+            ("(", "siehe", "(siehe"),
+            ("Ja", ", genau", "Ja, genau"),
+            ("Ja.", "\nNein", "Ja.\nNein"),
+            ("Ja 👋", "gut", "Ja 👋 gut"),
+            ("", "Eins", "Eins"),
+        ] {
+            let p = feld(vor, einheiten(vor), 0);
+            let mut s = Sitzung::beginnen(p.clone()).unwrap();
+            s.setzen("Vorab").unwrap();
+            s.setzen(text).unwrap();
+            assert_eq!((inhalt(&p).as_str(), s.eigenes()), (soll, text));
+            s.zuruecknehmen().unwrap();
+            assert_eq!(inhalt(&p), vor);
+        }
     }
 
     #[test]

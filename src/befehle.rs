@@ -32,6 +32,9 @@ const ARTIKEL: [&str; 22] = [
 ];
 /// Davor steht im Deutschen immer ein Komma.
 const NEBENSATZ: [&str; 15] = ["dass", "weil", "wenn", "ob", "aber", "sondern", "denn", "obwohl", "damit", "sodass", "nachdem", "bevor", "während", "falls", "sobald"];
+/// Beginnt der Satz so, folgt nach dem Komma sein Hauptteil.
+const BEDINGUNG: [&str; 7] = ["wenn", "falls", "sobald", "sofern", "bevor", "nachdem", "weil"];
+const AUFTAKT: [&str; 11] = ["ja", "nein", "ok", "okay", "gut", "bitte", "also", "genau", "danke", "doch", "dann"];
 /// So beginnt eine Anrede. Dahinter kommen nur Namen und die Wörter aus `IN_DER_ANREDE`: „Liebe Anna“, aber nicht „Liebe ist schön“.
 const ANREDE: [&str; 13] = ["liebe", "lieber", "liebes", "hallo", "hi", "hey", "sehr", "guten", "servus", "moin", "grüß", "werte", "werter"];
 const IN_DER_ANREDE: [&str; 9] = ["geehrte", "geehrter", "geehrtes", "liebe", "lieber", "und", "zusammen", "alle", "ihr"];
@@ -91,12 +94,17 @@ fn ohne_fuellwoerter(woerter: Vec<String>) -> Vec<String> {
             aus.push(if std::mem::take(&mut anfang) { gross(&w) } else { w });
             continue;
         }
+        let nach_befehl = matches!(aus.as_slice(), [.., a, b] if befehl(a, b).is_some());
         let Some(v) = aus.last_mut().filter(|v| !satzende(v)) else {
             anfang = true;
             continue;
         };
         let satz = trennen(&w).1;
         let vorher = v.ends_with(',');
+        if vorher && nach_befehl {
+            // Ohne das Komma wäre „neue Zeile, äh, hallo“ kein Befehl mehr.
+            continue;
+        }
         if matches!(satz, "." | "?" | "!") {
             v.truncate(v.trim_end_matches([',', ';', ':']).len());
             v.push_str(satz);
@@ -130,6 +138,18 @@ fn trennt(vorher: Option<&Teil>, w: &str) -> bool {
     }
     let ordnung = k.len() <= 2 && k.bytes().all(|b| b.is_ascii_digit()) && matches!(vorher, Some(Teil::Wort(v)) if ORDNUNG.contains(&v.to_lowercase().as_str()));
     !(ordnung || k.chars().count() == 1 && k.chars().all(char::is_alphabetic) || k.contains('.') || KURZ.contains(&k.as_str()))
+}
+
+/// Gehört ein „lösch das“ hinter einem Komma zum Satz? „Wenn es dir nicht gefällt, lösch es.“ und „Ja, lösch das.“ sind Bitten an jemand
+/// anderen. Als Befehl nähmen sie den ganzen Satz mit.
+fn bitte(aus: &[Teil]) -> bool {
+    let ab = (0..aus.len()).rev().find(|&i| match &aus[i] {
+        Teil::Umbruch(_) => true,
+        Teil::Wort(w) => trennt(i.checked_sub(1).map(|v| &aus[v]), w),
+    });
+    let satz = &aus[ab.map_or(0, |i| i + 1)..];
+    let (Some(Teil::Wort(erstes)), Some(Teil::Wort(letztes))) = (satz.first(), satz.last()) else { return false };
+    letztes.ends_with(',') && (BEDINGUNG.contains(&kern(erstes).as_str()) || satz.len() == 1 && AUFTAKT.contains(&kern(erstes).as_str()))
 }
 
 /// Löscht den letzten Satz oder, wenn zuletzt einer kam, den Umbruch.
@@ -201,6 +221,7 @@ fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
                 break;
             }
             let weiterer = || w.get(i + 2).zip(w.get(i + 3)).is_some_and(|(a, b)| befehl(a, b).is_some());
+            let b = b.filter(|b| *b != Befehl::Loeschen || nach_befehl || !bitte(&aus));
             if let Some(b) = b.filter(|_| ende || w[i + 1].ends_with(ZEICHEN) || weiterer()) {
                 match b {
                     Befehl::Zeile => umbrechen(&mut aus, 1),
@@ -310,6 +331,9 @@ mod tests {
             "Bitte lösch das nicht, ich brauche es noch.",
             "Dann, neue Zeile einfügen und speichern.",
             "Neue Zeilen sind gut. Neue Autos auch.",
+            "Hallo Anna. Wenn dir das Bild nicht gefällt, lösch es.",
+            "Sobald du fertig bist, lösche das.",
+            "Ist gut. Ja, lösch das.",
             "",
         ] {
             assert_eq!(ausfuehren(t, true, true, false), t);
@@ -348,6 +372,7 @@ mod tests {
                 ("Das war gut. Äh.", "Das war gut."),
                 ("Das ist eh gut, hm, und ähnlich. Ehm, ja.", "Das ist eh gut, hm, und ähnlich. Ja."),
                 ("Hallo Anna, äh, neue Zeile, wie geht es?", "Hallo Anna,\nwie geht es?"),
+                ("Gut. Neue Zeile, äh, hallo.", "Gut.\nHallo."),
                 ("Hier beginnt ein, äh, neuer Absatz.", "Hier beginnt ein, neuer Absatz."),
                 ("Äh", ""),
             ],

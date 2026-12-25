@@ -72,6 +72,20 @@ fn kommazahl(w: &[&str]) -> Option<(String, usize)> {
     (!nach.is_empty() && !w.get(n).is_some_and(|w| w.eq_ignore_ascii_case("komma"))).then(|| (format!("{ganz},{nach}"), n))
 }
 
+/// Beginnt bei `w[0]` eine Zahl wie „zwei Millionen dreihunderttausend“? Dann ihr Text, sie umfasst drei Wörter. Ohne den Rest bleibt
+/// „zwei Millionen“ stehen, das liest sich leichter als sieben Ziffern.
+fn millionen(w: &[&str]) -> Option<String> {
+    let [a, m, rest, ..] = w else { return None };
+    if !["million", "millionen"].contains(&m.to_lowercase().as_str()) {
+        return None;
+    }
+    let menge = if a.eq_ignore_ascii_case("eine") { 1 } else { a.parse().ok().or_else(|| wert(a))? };
+    let (rest, satz) = trennen(rest);
+    let rest = if nur_ziffern(&rest.replace('.', "")) { rest.replace('.', "").parse().ok()? } else { wert(rest)? };
+    // Kleineres gehört eher zum nächsten Satzteil: „eine Million zwei Jahre später“.
+    ((1..1000).contains(&menge) && (1000..1_000_000).contains(&rest)).then(|| format!("{menge}.{:03}.{:03}{satz}", rest / 1000, rest % 1000))
+}
+
 /// `VELLUM_ZAHLEN=0` lässt alles, wie das Modell es schreibt.
 pub fn schreiben(text: &str) -> String {
     if std::env::var_os("VELLUM_ZAHLEN").is_some_and(|w| w == "0") {
@@ -84,6 +98,11 @@ pub fn schreiben(text: &str) -> String {
         if let Some((z, n)) = kommazahl(&w[i..]).filter(|_| !in_aufzaehlung) {
             aus.push(z);
             i += n;
+            continue;
+        }
+        if let Some(z) = millionen(&w[i..]) {
+            aus.push(z);
+            i += 3;
             continue;
         }
         let (k, satz) = trennen(w[i]);
@@ -122,6 +141,9 @@ mod tests {
             ("einhundertdreiundzwanzig Leute, siebzehn Fälle.", "123 Leute, 17 Fälle."),
             ("Im Jahr zweitausendsechsundzwanzig", "Im Jahr 2026"),
             ("siebentausend und fünfundzwanzigtausendzweihundert", "7000 und 25.200"),
+            ("eine Million zweihunderttausend Euro, zwei Millionen", "1.200.000 Euro, zwei Millionen"),
+            ("3 Millionen 500.000.", "3.500.000."),
+            ("eine Million zwei Jahre später", "eine Million zwei Jahre später"),
             ("hunderteins, neunzehnhundertneunundachtzig", "101, 1989"),
         ] {
             assert_eq!(schreiben(von), nach);

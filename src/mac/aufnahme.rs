@@ -94,42 +94,67 @@ pub struct Aufnahme {
     nachzuegler: Arc<Mutex<Vec<f32>>>,
 }
 
+/// Nimmt vom gewählten Mikrofon auf und hängt an, was `ton` schon enthält.
+fn maschine(ton: &Ton, nachzuegler: &Arc<Mutex<Vec<f32>>>) -> Result<Retained<AVAudioEngine>, String> {
+    // SAFETY: Aufrufe in der von Apple vorgesehenen Reihenfolge; der Block hält alles selbst, was er braucht.
+    unsafe {
+        let maschine = AVAudioEngine::new();
+        let eingang = maschine.inputNode();
+        let format = eingang.outputFormatForBus(0);
+        let (rate, kanaele) = (format.sampleRate(), format.channelCount() as usize);
+        if rate < 8000.0 || kanaele == 0 {
+            return Err("Kein Mikrofon gefunden".into());
+        }
+        {
+            let mut innen = sperren(&ton.0);
+            let Innen { umtaster, ton } = &mut *innen;
+            umtaster.weiter(&std::mem::take(&mut *nachzuegler.lock().unwrap_or_else(|e| e.into_inner())), ton);
+            umtaster.ende(ton);
+            *umtaster = Umtaster::neu(rate as u32);
+        }
+        let (ziel, wartend) = (ton.clone(), nachzuegler.clone());
+        // Der Block läuft auf dem Faden, der den Ton liefert, und darf nie warten. Liest gerade jemand die Aufnahme, bleibt das Stück
+        // bis zum nächsten Mal liegen, rund 10 ms.
+        let block = RcBlock::new(move |_: NonNull<AudioTimeStamp>, n: u32, liste: NonNull<AudioBufferList>| -> i32 {
+            let Ok(mut wartend) = wartend.try_lock() else { return 0 };
+            mischen(liste, n as usize, &mut wartend);
+            if let Ok(mut innen) = ziel.0.try_lock() {
+                let Innen { umtaster, ton } = &mut *innen;
+                umtaster.weiter(&wartend, ton);
+                wartend.clear();
+            }
+            0
+        });
+        let senke = AVAudioSinkNode::initWithReceiverBlock(AVAudioSinkNode::alloc(), RcBlock::as_ptr(&block));
+        maschine.attachNode(&senke);
+        maschine.connect_to_format(&eingang, &senke, Some(&format));
+        maschine.prepare();
+        if let Err(e) = maschine.startAndReturnError() {
+            return Err(format!("Mikrofon startet nicht: {}", e.localizedDescription()));
+        }
+        Ok(maschine)
+    }
+}
+
 impl Aufnahme {
     pub fn starten() -> Result<Self, String> {
-        // SAFETY: Aufrufe in der von Apple vorgesehenen Reihenfolge; der Block hält alles selbst, was er braucht.
-        unsafe {
-            let maschine = AVAudioEngine::new();
-            let eingang = maschine.inputNode();
-            let format = eingang.outputFormatForBus(0);
-            let (rate, kanaele) = (format.sampleRate(), format.channelCount() as usize);
-            if rate < 8000.0 || kanaele == 0 {
-                return Err("Kein Mikrofon gefunden".into());
-            }
-            let ton = Ton(Arc::new(Mutex::new(Innen { umtaster: Umtaster::neu(rate as u32), ton: Vec::with_capacity(16_000 * 60) })));
-            let ziel = ton.clone();
-            let nachzuegler = Arc::new(Mutex::new(Vec::new()));
-            let wartend = nachzuegler.clone();
-            // Der Block läuft auf dem Faden, der den Ton liefert, und darf nie warten. Liest gerade jemand die Aufnahme, bleibt das Stück
-            // bis zum nächsten Mal liegen, rund 10 ms.
-            let block = RcBlock::new(move |_: NonNull<AudioTimeStamp>, n: u32, liste: NonNull<AudioBufferList>| -> i32 {
-                let Ok(mut wartend) = wartend.try_lock() else { return 0 };
-                mischen(liste, n as usize, &mut wartend);
-                if let Ok(mut innen) = ziel.0.try_lock() {
-                    let Innen { umtaster, ton } = &mut *innen;
-                    umtaster.weiter(&wartend, ton);
-                    wartend.clear();
-                }
-                0
-            });
-            let senke = AVAudioSinkNode::initWithReceiverBlock(AVAudioSinkNode::alloc(), RcBlock::as_ptr(&block));
-            maschine.attachNode(&senke);
-            maschine.connect_to_format(&eingang, &senke, Some(&format));
-            maschine.prepare();
-            if let Err(e) = maschine.startAndReturnError() {
-                return Err(format!("Mikrofon startet nicht: {}", e.localizedDescription()));
-            }
-            Ok(Self { maschine, ton, nachzuegler })
-        }
+        let ton = Ton(Arc::new(Mutex::new(Innen { umtaster: Umtaster::neu(16_000), ton: Vec::with_capacity(16_000 * 60) })));
+        let nachzuegler = Arc::new(Mutex::new(Vec::new()));
+        Ok(Self { maschine: maschine(&ton, &nachzuegler)?, ton, nachzuegler })
+    }
+
+    /// Ändert sich das Mikrofon, hält macOS die Maschine von sich aus an.
+    pub fn laeuft(&self) -> bool {
+        // SAFETY: Reine Abfrage.
+        unsafe { self.maschine.isRunning() }
+    }
+
+    /// Nimmt mit dem Mikrofon weiter auf, das jetzt gewählt ist.
+    pub fn neu_starten(&mut self) -> Result<(), String> {
+        // SAFETY: Anhalten ist jederzeit erlaubt. Danach läuft der alte Block nicht mehr.
+        unsafe { self.maschine.stop() };
+        self.maschine = maschine(&self.ton, &self.nachzuegler)?;
+        Ok(())
     }
 
     pub fn ton(&self) -> Ton {
