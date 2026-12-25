@@ -1,7 +1,7 @@
 //! Fenster unter dem Symbol in der Menüleiste, aufgebaut wie das von TorBar: Kopf mit Zustand, runde Modusknöpfe, der Weg vom Mikrofon
-//! bis in die App, Kacheln und Menüzeilen. Alles Weitere sind Unterseiten im selben Fenster (`seiten.rs`).
+//! bis in die App, Kacheln und Menüzeilen. Alles Weitere steht im Hauptfenster (`fenster.rs`), dessen Übersicht dieselben Teile zeigt.
 use super::bausteine::*;
-use super::{Aktion, Seite, Stand, Tun, seiten};
+use super::{Aktion, Seite, Stand, Tun};
 use crate::einstellungen::Modus;
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
@@ -48,7 +48,7 @@ pub fn statussymbol(s: &Stand) -> &'static str {
     }
 }
 
-fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
+pub fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
     let fehlt = s.mikrofon != Freigabe::Erteilt || !s.bedienungshilfen;
     let (farbe, sym) = match s.lage.zustand {
         Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s)),
@@ -66,14 +66,14 @@ fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
 }
 
 /// Was gerade fehlt, jeweils mit dem Knopf, der es behebt.
-fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Vec<Retained<NSView>> {
+fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Vec<Retained<NSView>> {
     let mut alle = Vec::new();
     let mut dazu = |titel: &str, satz: Option<&str>, k: Option<(&str, Aktion)>| {
         let k = k.map(|(name, a)| {
             let t = tun.clone();
             betont(knopf(mtm, h, name, move || t(a.clone())))
         });
-        alle.push(Retained::into_super(hinweis(mtm, titel, satz, k.as_deref().map(|k| &***k), INNEN)));
+        alle.push(Retained::into_super(hinweis(mtm, titel, satz, k.as_deref().map(|k| &***k), breit)));
     };
     if s.lage.zustand == Zustand::OhneModell && s.laedt_modell.is_none() {
         dazu("Das Sprachmodell fehlt", Some("Einmal 632 MB laden, danach arbeitet Vellum ohne Internet."), Some(("Laden", Aktion::ModellHolen)));
@@ -146,8 +146,8 @@ fn weg(mtm: MainThreadMarker, s: &Stand) -> Retained<Flaeche> {
 }
 
 /// Das laufende oder letzte Diktat.
-fn textfeld(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<Flaeche> {
-    let t = absatz(mtm, &s.lage.text, Schrift::Zeile, false, INNEN - 24.0);
+fn textfeld(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Retained<Flaeche> {
+    let t = absatz(mtm, &s.lage.text, Schrift::Zeile, false, breit - 24.0);
     t.setMaximumNumberOfLines(6);
     let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
     let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
@@ -195,8 +195,9 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun) -> Vec<Retained<NSView>>
     paare.iter().map(|[a, b]| Retained::into_super(gleich_breit(mtm, &[a, b], 8.0))).collect()
 }
 
-fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
-    let mut mitte = hinweise(mtm, h, s, tun);
+/// Alles zwischen Kopf und Menü, `breit` Punkte breit.
+pub fn mitte(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Vec<Retained<NSView>> {
+    let mut mitte = hinweise(mtm, h, s, tun, breit);
     mitte.push(Retained::into_super(modi(mtm, s, tun)));
     if !s.lage.text.is_empty() || matches!(s.lage.zustand, Zustand::Aufnahme | Zustand::Erkennt) {
         mitte.push(Retained::into_super(weg(mtm, s)));
@@ -207,9 +208,14 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
         mitte.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&k, 10.0, 12.0, 10.0)));
     }
     if !s.lage.text.is_empty() {
-        mitte.push(Retained::into_super(textfeld(mtm, h, s, tun)));
+        mitte.push(Retained::into_super(textfeld(mtm, h, s, tun, breit)));
     }
     mitte.extend(kacheln(mtm, s, tun));
+    mitte
+}
+
+fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
+    let mitte = mitte(mtm, h, s, tun, INNEN);
     let teile: Vec<&NSView> = mitte.iter().map(|v| &**v).collect();
     let mitte = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &teile, 8.0), 0.0, 10.0, 8.0);
     let zeile = |name: &str, sym: &str, a: Aktion| {
@@ -222,8 +228,9 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
         Zustand::Bereit => menue.push(zeile("Diktat starten", "mic", Aktion::StartStopp)),
         _ => {}
     }
+    menue.push(zeile("Vellum öffnen", "macwindow", Aktion::Seite(Seite::Uebersicht)));
     menue.push(zeile("Verlauf …", "clock.arrow.circlepath", Aktion::Seite(Seite::Verlauf)));
-    menue.push(zeile("Einstellungen …", "gearshape", Aktion::Seite(Seite::Einstellungen)));
+    menue.push(zeile("Einstellungen …", "gearshape", Aktion::Seite(Seite::Allgemein)));
     menue.push(zeile("Vellum beenden", "power", Aktion::Beenden));
     let menue: Vec<&NSView> = menue.iter().map(|v| &***v).collect();
     let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 5.0);
@@ -233,13 +240,7 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
 }
 
 pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
-    let inhalt = match s.seite {
-        Seite::Uebersicht => uebersicht(mtm, h, s, tun),
-        Seite::Verlauf => seiten::verlauf(mtm, h, s, tun),
-        Seite::Einstellungen => seiten::einstellungen(mtm, h, s, tun),
-        Seite::Korrektur => seiten::korrektur(mtm, h, s, tun),
-        Seite::Woerterbuch => seiten::woerterbuch(mtm, h, s, tun),
-    };
+    let inhalt = uebersicht(mtm, h, s, tun);
     // Das Glas des Fensters allein lässt helle Fenster dahinter durchscheinen, kleine Schrift wird dann unlesbar.
     let f = Flaeche::neu(mtm, Fuellung::Grund, 0.0).mit(&inhalt, 0.0, 0.0, 0.0);
     breite(&f, BREITE);

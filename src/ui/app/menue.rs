@@ -1,25 +1,31 @@
-//! Kurzes Menü auf dem Symbol und das unsichtbare Hauptmenü.
+//! Kurzes Menü auf den Symbolen in Menüleiste und Dock, dazu das Hauptmenü.
 use super::*;
 
 impl Haupt {
-    pub(super) fn menue_zeigen(&'static self) {
+    /// Für das Dock ohne „Beenden“, das setzt macOS dort selbst dazu.
+    pub(super) fn kurzmenue(&'static self, dock: bool) -> Retained<NSMenu> {
         let m = NSMenu::new(self.mtm);
         let laeuft = self.diktat.lage().zustand == Zustand::Aufnahme;
         for (name, taste, a) in [
             (if laeuft { "Diktat beenden" } else { "Diktat starten" }, "", Aktion::StartStopp),
             ("", "", Aktion::Beenden),
+            ("Vellum öffnen", "", Aktion::Seite(Seite::Uebersicht)),
             ("Verlauf …", "", Aktion::Seite(Seite::Verlauf)),
-            ("Einstellungen …", ",", Aktion::Seite(Seite::Einstellungen)),
+            ("Einstellungen …", ",", Aktion::Seite(Seite::Allgemein)),
             ("", "", Aktion::Beenden),
             ("Vellum beenden", "q", Aktion::Beenden),
-        ] {
+        ].into_iter().take(if dock { 5 } else { 7 }) {
             if name.is_empty() {
                 m.addItem(&NSMenuItem::separatorItem(self.mtm));
             } else {
                 m.addItem(&self.menuepunkt(name, taste, a));
             }
         }
-        self.status.setMenu(Some(&m));
+        m
+    }
+
+    pub(super) fn menue_zeigen(&'static self) {
+        self.status.setMenu(Some(&self.kurzmenue(false)));
         if let Some(k) = self.status.button(self.mtm) {
             // SAFETY: gewöhnlicher Klick, öffnet das eben gesetzte Menü.
             unsafe { k.performClick(None) };
@@ -52,7 +58,20 @@ impl Haupt {
             // SAFETY: Standardbefehle, die das Fenster mit dem Fokus beantwortet.
             unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(NSMenuItem::alloc(mtm), &ns(name), Some(tat), &ns(taste)) }
         };
-        menue("Vellum", vec![self.menuepunkt("Einstellungen …", ",", Aktion::Seite(Seite::Einstellungen)), self.menuepunkt("Vellum beenden", "q", Aktion::Beenden)]);
+        let strich = || NSMenuItem::separatorItem(mtm);
+        menue(
+            "Vellum",
+            vec![
+                punkt("Über Vellum", sel!(orderFrontStandardAboutPanel:), ""),
+                strich(),
+                self.menuepunkt("Einstellungen …", ",", Aktion::Seite(Seite::Allgemein)),
+                strich(),
+                punkt("Vellum ausblenden", sel!(hide:), "h"),
+                punkt("Andere ausblenden", sel!(hideOtherApplications:), ""),
+                strich(),
+                self.menuepunkt("Vellum beenden", "q", Aktion::Beenden),
+            ],
+        );
         menue(
             "Bearbeiten",
             vec![
@@ -63,7 +82,9 @@ impl Haupt {
                 punkt("Alles auswählen", sel!(selectAll:), "a"),
             ],
         );
-        menue("Fenster", vec![punkt("Schließen", sel!(performClose:), "w")]);
+        let seiten = super::super::seiten::ALLE.iter().enumerate();
+        menue("Gehe zu", seiten.map(|(i, s)| self.menuepunkt(s.1, &(i + 1).to_string(), Aktion::Seite(s.0))).collect());
+        menue("Fenster", vec![punkt("Im Dock ablegen", sel!(performMiniaturize:), "m"), punkt("Schließen", sel!(performClose:), "w")]);
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&leiste));
     }
 }

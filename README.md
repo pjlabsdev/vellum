@@ -20,7 +20,7 @@ Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Inte
 
 1. Download [Vellum.dmg](https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg) and drag Vellum 2 to Applications.
 2. The app is not notarized by Apple, so macOS blocks the first start. Open it once, then go to System Settings, Privacy & Security, scroll down and click **Open Anyway**.
-3. Click the Vellum icon in the menu bar, allow the microphone and typing into other apps, and load the models: 632 MB for live text, 1.7 GB for the accurate text, 1.1 GB for correction.
+3. Vellum opens its window: allow the microphone and typing into other apps, and load the models: 632 MB for live text, 1.7 GB for the accurate text, 1.1 GB for correction.
 
 After the accurate model is loaded, macOS prepares it once for the Mac it runs on. That took about four minutes on the M5. Live text works in the meantime.
 

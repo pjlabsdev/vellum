@@ -258,6 +258,18 @@ pub fn station(mtm: MainThreadMarker, sym: &str, rolle: &str, name: &str, hell: 
     s
 }
 
+/// Zeile in der Seitenleiste des Hauptfensters.
+pub fn leistenzeile(mtm: MainThreadMarker, titel: &str, bild: (&str, Farbe), gewaehlt: bool, tat: impl Fn() + 'static) -> Retained<Flaeche> {
+    let t = text(mtm, titel, Schrift::Koerper, false);
+    if gewaehlt {
+        t.setTextColor(Some(&NSColor::whiteColor()));
+    }
+    let r = reihe(mtm, &[&zeichen(mtm, bild.0, bild.1, 20.0, 5.5, 10.0), &t, &luft(mtm)], 8.0);
+    let f = Flaeche::neu(mtm, if gewaehlt { Fuellung::Farbe(Farbe::Akzent) } else { Fuellung::Leer }, 8.0).mit(&r, 5.0, 7.0, 5.0);
+    f.knopf(titel, Some(gewaehlt), tat);
+    f
+}
+
 pub fn mittig(t: Retained<NSTextField>) -> Retained<NSTextField> {
     t.setAlignment(NSTextAlignment::Center);
     t

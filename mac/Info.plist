@@ -12,7 +12,7 @@
   <key>CFBundleVersion</key><string>BAUNUMMER</string>
   <key>CFBundleDevelopmentRegion</key><string>de</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
-  <key>LSUIElement</key><true/>
+  <key>CFBundleIconName</key><string>Vellum</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSMicrophoneUsageDescription</key><string>Vellum wandelt gesprochene Sprache in Text um. Die Aufnahme bleibt auf diesem Mac.</string>
 </dict>

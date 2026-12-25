@@ -16,16 +16,34 @@ define_class!(
             aufbauen(self.mtm());
         }
 
-        /// Erneutes Öffnen zeigt das Fenster in der Menüleiste.
+        #[unsafe(method_id(applicationDockMenu:))]
+        fn dockmenue(&self, _: &NSApplication) -> Option<Retained<NSMenu>> {
+            HAUPT.get().map(|h| h.kurzmenue(true))
+        }
+
+        /// Klick auf das Symbol im Dock oder erneutes Öffnen.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn wieder(&self, _: &NSApplication, _: bool) -> bool {
-            if let Some(h) = HAUPT.get() && !h.pop.isShown() {
-                h.popover_zeigen(Seite::Uebersicht);
+            if let Some(h) = HAUPT.get() {
+                h.fenster_zeigen(h.seite.get());
             }
             false
         }
     }
 );
+
+/// macOS hat Vellum bei der Anmeldung gestartet, niemand hat es geöffnet.
+fn bei_der_anmeldung() -> bool {
+    let kennung = |k: &[u8; 4]| u32::from_be_bytes(*k);
+    // Die Bindung zu dieser Methode verlangt eine weitere Bibliothek, der Aufruf selbst nicht.
+    let angabe = |e: &NSAppleEventDescriptor| -> Option<Retained<NSAppleEventDescriptor>> {
+        // SAFETY: Das Schlüsselwort ist eine Zahl mit 32 Bit, zurück kommt ein Objekt oder nichts.
+        unsafe { msg_send![e, paramDescriptorForKeyword: kennung(b"prdt")] }
+    };
+    let e = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent();
+    // `keyAEPropData` und `keyAELaunchedAsLogInItem`
+    e.and_then(|e| angabe(&e)).is_some_and(|d| d.enumCodeValue() == kennung(b"lgit"))
+}
 
 fn aufbauen(mtm: MainThreadMarker) {
     let (e, meldung) = match Einstellungen::laden(&ordner()) {
@@ -58,7 +76,11 @@ fn aufbauen(mtm: MainThreadMarker) {
         pop,
         pop_halter: Default::default(),
         pop_inhalt,
+        fenster: OnceCell::new(),
+        fenster_offen: Cell::new(false),
         seite: Default::default(),
+        suche: Default::default(),
+        gelesen: Default::default(),
         menue_halter: Default::default(),
         hud: Hud::neu(mtm),
         diktat,
@@ -83,12 +105,14 @@ fn aufbauen(mtm: MainThreadMarker) {
         h.menue_halter.verbinden(&k, move |_| h.geklickt());
         k.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
     }
+    h.dock_richten();
     h.hauptmenue();
     h.horchen();
     h.neu_zeichnen();
-    // Beim ersten Start fehlen Modell und Freigaben; das Fenster zeigt, was zu tun ist.
-    if !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false) {
-        spaeter(0.3, move || h.popover_zeigen(Seite::Uebersicht));
+    // Fehlen Modell oder Freigaben, zeigt die Übersicht, was zu tun ist, auch nach der Anmeldung.
+    let fehlt = !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false);
+    if fehlt || !bei_der_anmeldung() {
+        h.fenster_zeigen(Seite::Uebersicht);
     }
 }
 
@@ -103,7 +127,6 @@ pub fn starten() {
         return;
     }
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     // SAFETY: gewöhnliches `init`.
     let v: Retained<Vertreter> = unsafe { msg_send![Vertreter::alloc(mtm), init] };
     app.setDelegate(Some(ProtocolObject::from_ref(&*v)));
