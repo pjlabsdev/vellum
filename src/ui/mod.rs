@@ -12,6 +12,7 @@ pub mod kurve;
 pub mod leiste;
 pub mod platzprobe;
 pub mod popover;
+pub mod schau;
 pub mod seiten;
 
 use crate::einstellungen::{Form, Groesse, Modus};
@@ -68,6 +69,7 @@ pub enum Seite {
     #[default]
     Uebersicht,
     Diktat,
+    Pille,
     Verlauf,
     Woerterbuch,
     Modelle,

@@ -3,7 +3,7 @@ use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
-use crate::einstellungen::{Einstellungen, Form, Groesse, Kombination, ZUSATZ};
+use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
@@ -92,8 +92,6 @@ pub struct Haupt {
     zeichen: Cell<Option<(&'static str, &'static str)>>,
     /// Freigabe fürs Mikrofon und Start bei der Anmeldung, wie sie beim Beginn der Aufnahme waren. Beides zu erfragen, dauert lange.
     erfragt: Cell<Option<(Freigabe, bool)>>,
-    /// Der Regler wurde bewegt, sein Wert steht aber noch nicht in der Datei.
-    ungesichert: Cell<bool>,
     diktat: Diktat,
     kuerzel: Arc<Mutex<Kuerzel>>,
     e: RefCell<Einstellungen>,
@@ -349,19 +347,7 @@ impl Haupt {
         let block = RcBlock::new(move |t: NonNull<NSTimer>| {
             if self.hud_bis.get().is_some_and(|b| Instant::now() >= b) {
                 self.hud_bis.set(None);
-                if NSEvent::pressedMouseButtons() != 0 && self.hud.probt() {
-                    // Der Regler wird noch gehalten.
-                    self.hud_bis.set(Some(Instant::now() + Duration::from_millis(400)));
-                } else {
-                    if self.ungesichert.take() {
-                        self.aendern(|_| {});
-                    }
-                    if self.hud.probe_fertig() {
-                        self.hud_bis.set(Some(Instant::now() + Duration::from_millis(1200)));
-                    } else {
-                        self.hud.verbergen();
-                    }
-                }
+                self.hud.verbergen();
             }
             if !self.hud.takt(self.diktat.ton().as_ref()) {
                 self.takt.take();
