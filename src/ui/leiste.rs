@@ -29,7 +29,7 @@ const fn fund(titel: &'static str, seite: Seite, abschnitt: Option<&'static str>
 static FUNDE: [Fund; 40] = [
     fund("Übersicht", Seite::Uebersicht, None, ""),
     fund("Diktat", Seite::Diktat, None, "diktieren sprechen aufnahme"),
-    fund("Pille", Seite::Pille, None, "anzeige vorschau"),
+    fund("Anzeige", Seite::Pille, None, "pille vorschau"),
     fund("Verlauf", Seite::Verlauf, None, ""),
     fund("Wörterbuch", Seite::Woerterbuch, None, "ersetzen korrektur"),
     fund("Modelle", Seite::Modelle, None, "sprachmodell"),
@@ -45,10 +45,10 @@ static FUNDE: [Fund; 40] = [
     fund("Genau hören", Seite::Diktat, Some("Text"), "genauigkeit cohere"),
     fund("Sprachbefehle", Seite::Diktat, Some("Text"), "neue zeile absatz lösch das"),
     fund("Füllwörter weglassen", Seite::Diktat, Some("Text"), "äh ähm"),
-    fund("Pille ausblenden", Seite::Pille, None, "aus an anzeigen aufnahme"),
-    fund("Animation der Pille", Seite::Pille, Some("Animation"), "linie balken mikrofon kreis welle anzeige"),
-    fund("Glas der Pille", Seite::Pille, Some("Aussehen"), "milchglas frost durchsichtig klar anzeige"),
-    fund("Größe der Pille", Seite::Pille, Some("Aussehen"), "klein mittel groß anzeige"),
+    fund("Anzeige ausblenden", Seite::Pille, None, "pille aus an zeigen aufnahme"),
+    fund("Animation der Anzeige", Seite::Pille, Some("Animation"), "linie balken mikrofon kreis welle pille"),
+    fund("Glas der Anzeige", Seite::Pille, Some("Aussehen"), "milchglas frost durchsichtig klar pille"),
+    fund("Größe der Anzeige", Seite::Pille, Some("Aussehen"), "klein mittel groß pille"),
     fund("Diktate merken", Seite::Verlauf, None, "speichern verschlüsselt datenschutz"),
     fund("Diktate aufbewahren", Seite::Verlauf, None, "tage dauer"),
     fund("Alle Diktate löschen", Seite::Verlauf, None, "leeren entfernen"),
@@ -539,10 +539,10 @@ mod tests {
         for (seite, name, _) in seiten::ALLE {
             assert_eq!(finden(name, true).first().map(|f| f.seite), Some(seite), "{name}");
         }
-        assert_eq!(titel("MILCHGLAS"), ["Glas der Pille"]);
-        assert_eq!(titel("glas"), ["Glas der Pille", "Füllwörter weglassen"]);
+        assert_eq!(titel("MILCHGLAS"), ["Glas der Anzeige"]);
+        assert_eq!(titel("glas"), ["Glas der Anzeige", "Füllwörter weglassen"]);
         assert_eq!(titel("  lösch  modell "), ["Schnelles Modell", "Genaues Modell"]);
-        assert_eq!(titel("grosse")[0], "Größe der Pille");
+        assert_eq!(titel("grosse")[0], "Größe der Anzeige");
         assert_eq!(titel("u\u{308}bersicht"), ["Übersicht"]);
         assert!(titel("").is_empty() && titel("xyzzy").is_empty());
         let s = super::super::bilder::stand(Zustand::Bereit);
