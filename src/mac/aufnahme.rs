@@ -1,5 +1,6 @@
 //! Mikrofon über AVAudioEngine, sofort auf 16 kHz gebracht. Der Ton kommt direkt vom Faden der Tonausgabe in Stücken von rund
 //! 10 ms; ein Abgriff (`installTap`) liefert laut Apple erst ab 100 ms am Stück, und so lange fehlte dem Live-Text das letzte Wort.
+use super::vorspiel;
 use crate::umtasten::Umtaster;
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -17,6 +18,9 @@ pub enum Freigabe {
 }
 
 pub fn freigabe() -> Freigabe {
+    if vorspiel::ton().is_some() {
+        return Freigabe::Erteilt;
+    }
     // SAFETY: Abfrage ohne Vorbedingung.
     match unsafe { AVAudioApplication::sharedInstance().recordPermission() } {
         AVAudioApplicationRecordPermission::Granted => Freigabe::Erteilt,
@@ -88,7 +92,8 @@ unsafe fn mischen(liste: NonNull<AudioBufferList>, n: usize, mono: &mut Vec<f32>
 }
 
 pub struct Aufnahme {
-    maschine: Retained<AVAudioEngine>,
+    /// Fehlt nur, wenn Ton vorgespielt wird.
+    maschine: Option<Retained<AVAudioEngine>>,
     ton: Ton,
     /// Was noch nicht in `ton` steht, in der Rate des Mikrofons.
     nachzuegler: Arc<Mutex<Vec<f32>>>,
@@ -136,24 +141,44 @@ fn maschine(ton: &Ton, nachzuegler: &Arc<Mutex<Vec<f32>>>) -> Result<Retained<AV
     }
 }
 
+/// Liefert `quelle` so schnell, wie sie gesprochen wurde. Endet mit der Aufnahme oder dem letzten Wert.
+fn abspielen(quelle: &Arc<Vec<f32>>, ton: &Ton) {
+    let (quelle, ziel, beginn) = (quelle.clone(), Arc::downgrade(&ton.0), std::time::Instant::now());
+    std::thread::spawn(move || {
+        let mut da = 0;
+        while da < quelle.len() {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            let Some(ziel) = ziel.upgrade() else { return };
+            let bis = quelle.len().min((beginn.elapsed().as_secs_f64() * 16_000.0) as usize);
+            sperren(&ziel).ton.extend_from_slice(&quelle[da..bis]);
+            da = bis;
+        }
+    });
+}
+
 impl Aufnahme {
     pub fn starten() -> Result<Self, String> {
         let ton = Ton(Arc::new(Mutex::new(Innen { umtaster: Umtaster::neu(16_000), ton: Vec::with_capacity(16_000 * 60) })));
         let nachzuegler = Arc::new(Mutex::new(Vec::new()));
-        Ok(Self { maschine: maschine(&ton, &nachzuegler)?, ton, nachzuegler })
+        if let Some(quelle) = vorspiel::ton() {
+            abspielen(&quelle, &ton);
+            return Ok(Self { maschine: None, ton, nachzuegler });
+        }
+        Ok(Self { maschine: Some(maschine(&ton, &nachzuegler)?), ton, nachzuegler })
     }
 
     /// Ändert sich das Mikrofon, hält macOS die Maschine von sich aus an.
     pub fn laeuft(&self) -> bool {
         // SAFETY: Reine Abfrage.
-        unsafe { self.maschine.isRunning() }
+        self.maschine.as_ref().is_none_or(|m| unsafe { m.isRunning() })
     }
 
     /// Nimmt mit dem Mikrofon weiter auf, das jetzt gewählt ist.
     pub fn neu_starten(&mut self) -> Result<(), String> {
+        let Some(alt) = &self.maschine else { return Ok(()) };
         // SAFETY: Anhalten ist jederzeit erlaubt. Danach läuft der alte Block nicht mehr.
-        unsafe { self.maschine.stop() };
-        self.maschine = maschine(&self.ton, &self.nachzuegler)?;
+        unsafe { alt.stop() };
+        self.maschine = Some(maschine(&self.ton, &self.nachzuegler)?);
         Ok(())
     }
 
@@ -169,8 +194,9 @@ impl Aufnahme {
         umtaster.ende(ton);
         let ganz = std::mem::take(ton);
         drop(innen);
-        let m = Anhalten(self.maschine);
-        std::thread::spawn(move || m.los());
+        if let Some(m) = self.maschine.map(Anhalten) {
+            std::thread::spawn(move || m.los());
+        }
         ganz
     }
 }

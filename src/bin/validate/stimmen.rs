@@ -2,10 +2,15 @@
 //! Gezeigt wird jede Zeile, die nicht genau so dasteht wie erwartet. Eine Stimme aus dem Rechner ersetzt keinen Menschen, aber sie sagt jedes Mal dasselbe.
 use std::path::Path;
 use std::process::Command;
+use std::time::{Duration, Instant};
 use vellum::cohere_gross::CohereGross;
 use vellum::coreml::Einheit;
 use vellum::einstellungen::Einstellungen;
+use vellum::mac::diktat::{Diktat, Zustand};
+use vellum::mac::genau::Genau;
+use vellum::mac::vorspiel::{Probefeld, vorspielen};
 use vellum::parakeet::Parakeet;
+use vellum::wer::{abstand, normal};
 
 const STIMMEN: [&str; 3] = ["Anna", "Flo (Deutsch (Deutschland))", "Reed (Deutsch (Deutschland))"];
 
@@ -120,5 +125,160 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String
         }
     }
     println!("{} Proben. Anders als erwartet: schnell {a}, genau {b}", proben.len());
+    Ok(())
+}
+
+/// Ganze Diktate in Echtzeit, wie in der App: mitschreiben, Pausen, das genaue Modell am Ende, alles in ein eigenes Textfeld.
+/// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander oder `affe=SCHRITTE` für wildes Starten und Abbrechen.
+pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> Result<(), String> {
+    let ablage = std::env::temp_dir().join(format!("vellum-diktate-{}", std::process::id()));
+    std::fs::create_dir_all(&ablage).map_err(|e| e.to_string())?;
+    let d = Diktat::starten(ablage.clone(), parakeet.into(), Genau::starten(cohere.into())?, Einstellungen::default(), || {})?;
+    bis_bereit(&d, 600.0)?;
+    let mut dateien: Vec<_> = std::fs::read_dir(ordner).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
+    dateien.sort();
+    let name = |p: &Path| p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let soll = |n: &str| SAETZE.iter().find(|s| n.split_once('-').is_some_and(|n| n.1 == s.0)).map(|s| s.2);
+    let mut anders = 0;
+    for w in was {
+        if let Some(sekunden) = w.strip_prefix("lang=").and_then(|s| s.parse::<usize>().ok()) {
+            // Ohne die Proben mit Befehlen, die nähmen Sätze davor zurück.
+            let (mut ton, mut erwartet) = (Vec::new(), Vec::new());
+            for f in dateien.iter().filter(|f| ["satz", "zahl", "lang"].iter().any(|a| name(f).contains(a))).cycle() {
+                if ton.len() > sekunden * 16_000 {
+                    break;
+                }
+                ton.extend(vellum::wav::lesen(f)?);
+                ton.extend([0.0; 16_000 * 7 / 10]);
+                erwartet.push(soll(&name(f)).unwrap_or(""));
+            }
+            let g = eines(&d, ton, "Davor.", false)?;
+            let (s, i) = (normal(&erwartet.join(" ")), normal(&g.text));
+            println!("{w}: {} von {} Wörtern anders, {} | {}", abstand(&s, &i), s.len(), g.zeiten, speicher());
+            println!("{}", g.text);
+            continue;
+        }
+        if let Some(schritte) = w.strip_prefix("affe=").and_then(|s| s.parse::<usize>().ok()) {
+            affe(&d, &dateien, schritte)?;
+            continue;
+        }
+        for f in dateien.iter().filter(|f| name(f).starts_with(w.as_str())) {
+            let n = name(f);
+            for nur_anhaengen in [false, true] {
+                let g = eines(&d, vellum::wav::lesen(f)?, "Davor.", nur_anhaengen)?;
+                let ist = g.text.strip_prefix("Davor.").unwrap_or("VORHERIGER TEXT VERÄNDERT");
+                let ist = ist.strip_prefix(' ').unwrap_or(ist);
+                let gut = soll(&n).is_none_or(|s| s == ist);
+                anders += usize::from(!gut);
+                let befund = if gut { "gut".into() } else { format!("ANDERS\n  soll {:?}\n  ist  {ist:?}", soll(&n).unwrap_or("")) };
+                println!("{n}{}: {}: {befund}", if nur_anhaengen { ", nur anhängend" } else { "" }, g.zeiten);
+            }
+        }
+    }
+    println!("Anders als erwartet: {anders}. {}", speicher());
+    std::fs::remove_dir_all(&ablage).map_err(|e| e.to_string())
+}
+
+struct Ergebnis {
+    text: String,
+    zeiten: String,
+}
+
+fn speicher() -> String {
+    let aus = Command::new("footprint").args(["-p", &std::process::id().to_string()]).output();
+    let aus = aus.map(|a| String::from_utf8_lossy(&a.stdout).into_owned()).unwrap_or_default();
+    aus.lines().find(|z| z.contains("phys_footprint:")).unwrap_or("Speicher unbekannt").trim().into()
+}
+
+fn bis_bereit(d: &Diktat, sekunden: f64) -> Result<(), String> {
+    let uhr = Instant::now();
+    while d.lage().zustand != Zustand::Bereit {
+        if uhr.elapsed().as_secs_f64() > sekunden || d.ohne_modell() {
+            return Err(format!("wird nicht bereit, steht auf {:?}", d.lage().zustand));
+        }
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    Ok(())
+}
+
+fn eines(d: &Diktat, ton: Vec<f32>, vorher: &str, nur_anhaengen: bool) -> Result<Ergebnis, String> {
+    let (dauer, feld, versuche) = (ton.len() as f64 / 16_000.0, Probefeld::neu(vorher), d.lage().versuche);
+    vorspielen(ton, feld.clone(), nur_anhaengen);
+    d.start();
+    let (uhr, mut erstes) = (Instant::now(), None);
+    while uhr.elapsed().as_secs_f64() < dauer + 0.05 {
+        if erstes.is_none() && feld.text() != vorher {
+            erstes = Some(uhr.elapsed().as_secs_f64());
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let (vor_ende, geloescht) = (feld.text(), feld.geloescht());
+    let uhr = Instant::now();
+    d.stopp();
+    while d.lage().versuche == versuche {
+        if uhr.elapsed().as_secs_f64() > 20.0 {
+            return Err(format!("Diktat endet nicht, steht auf {:?}", d.lage().zustand));
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    let text = feld.text();
+    let zeiten = format!(
+        "{dauer:.1} s, erster Text nach {:.1} s, fertig {:.0} ms nach dem Ende, live gelöscht {geloescht} Zeichen, am Ende {}{}",
+        erstes.unwrap_or(f64::NAN),
+        uhr.elapsed().as_secs_f64() * 1000.0,
+        if vor_ende == text { "gleich" } else { "nachgebessert" },
+        d.lage().hinweis.map_or(String::new(), |h| format!(", Hinweis: {h}"))
+    );
+    Ok(Ergebnis { text, zeiten })
+}
+
+/// Startet, beendet und bricht ab, wann es gerade passt. Danach muss ein gewöhnliches Diktat gelingen.
+fn affe(d: &Diktat, dateien: &[std::path::PathBuf], schritte: usize) -> Result<(), String> {
+    let mut z = 88_172_645_463_325_252u64;
+    let mut zufall = |bis: u64| {
+        z ^= z << 13;
+        z ^= z >> 7;
+        z ^= z << 17;
+        z % bis
+    };
+    for schritt in 0..schritte {
+        let ton = vellum::wav::lesen(&dateien[zufall(dateien.len() as u64) as usize])?;
+        let feld = Probefeld::neu("Davor.");
+        vorspielen(ton, feld.clone(), zufall(4) == 0);
+        for _ in 0..1 + zufall(5) {
+            match zufall(7) {
+                0..3 => d.start(),
+                3 | 4 => d.stopp(),
+                5 => d.abbruch(),
+                _ => {
+                    let e = Einstellungen { live: zufall(4) != 0, genau: zufall(4) != 0, verlauf: zufall(2) == 0, ..Einstellungen::default() };
+                    d.einstellen(e);
+                }
+            }
+            std::thread::sleep(Duration::from_millis([0, 5, 60, 400, 1500][zufall(5) as usize]));
+        }
+        d.stopp();
+        let uhr = Instant::now();
+        // Erst wenn es eine Weile ruhig ist, kam auch kein vorgemerktes Diktat mehr nach.
+        let mut ruhig = Instant::now();
+        while ruhig.elapsed() < Duration::from_millis(150) {
+            if d.lage().zustand != Zustand::Bereit {
+                ruhig = Instant::now();
+            }
+            // Ein Druck auf die Taste beendet auch ein Diktat, das erst nach dem vorigen begann.
+            if d.lage().zustand == Zustand::Aufnahme && uhr.elapsed() > Duration::from_secs(3) {
+                d.stopp();
+            }
+            if uhr.elapsed() > Duration::from_secs(20) {
+                return Err(format!("Schritt {schritt}: hängt in {:?}", d.lage().zustand));
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        if !feld.text().starts_with("Davor.") {
+            return Err(format!("Schritt {schritt}: fremder Text verändert, {:?}", feld.text()));
+        }
+    }
+    d.einstellen(Einstellungen::default());
+    println!("Affe: {schritte} Schritte ohne Hänger, {} Diktate, {}", d.lage().versuche, speicher());
     Ok(())
 }

@@ -3,6 +3,7 @@ mod ende;
 use super::aufnahme::{self, Aufnahme, Freigabe, Ton};
 use super::einfuegen::{self, KeinFeld};
 use super::tasten::Tasten;
+use super::vorspiel;
 use super::genau::{Genau, Zuhoeren};
 use crate::anhang::Anhang;
 use crate::{abschluss, befehle};
@@ -293,7 +294,7 @@ impl Arbeiter {
         let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
         let (mut sitzung, mut web) = (None, false);
         self.anhang = None;
-        match einfuegen::ziel() {
+        match vorspiel::ziel().map_or_else(einfuegen::ziel, Ok) {
             Ok(z) => {
                 (web, self.ziel_pid) = (z.nur_hinten, z.pid);
                 sitzung = Sitzung::beginnen(z.feld).ok();
