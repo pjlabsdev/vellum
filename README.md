@@ -2,6 +2,8 @@
 
 Local dictation for macOS (Apple Silicon), written in Rust. Hold the shortcut, speak, and the text appears in whatever app has the keyboard focus. Speech recognition runs on the Mac; audio and transcripts are not uploaded.
 
+Spoken numbers become digits: "null Komma eins neun null" is written as 0,190, while "ein Haus" stays words.
+
 Text shows up while you speak and is then replaced by the more accurate version:
 
 | Step | Model | License |

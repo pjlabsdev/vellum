@@ -1,8 +1,7 @@
 //! Das Ende eines Diktats: den genauen Text holen, einsetzen und merken.
 use super::super::genau::Zuhoeren;
-use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand};
+use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten};
 use crate::abschluss;
-use crate::korrektur;
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
 use crate::stille;
@@ -31,7 +30,7 @@ impl Arbeiter {
         }
         // Ob gut oder verworfen, mehr kommt nicht.
         *zuhoeren = None;
-        let genau = korrektur::anwenden(&self.e.korrekturen, &genau.ok()?).trim().to_string();
+        let genau = aufbereiten(&self.e.korrekturen, &genau.ok()?);
         abschluss::waehlen(&entwurf, &genau).then_some(genau)
     }
 
@@ -68,7 +67,7 @@ impl Arbeiter {
             self.zeigen(|l| l.text = text.clone());
             self.abwarten(z)
         }) {
-            let genau = korrektur::anwenden(&self.e.korrekturen, &genau).trim().to_string();
+            let genau = aufbereiten(&self.e.korrekturen, &genau);
             if genau != text && abschluss::waehlen(&text, &genau) {
                 // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
                 if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&genau) > ZURUECK_IM_WEB)) {

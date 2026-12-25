@@ -45,6 +45,7 @@ pub mod wav;
 pub mod wer;
 pub mod wortschatz;
 pub mod zaehmen;
+pub mod zahlen;
 pub mod zuschneiden;
 
 #[global_allocator]

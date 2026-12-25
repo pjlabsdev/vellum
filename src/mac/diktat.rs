@@ -124,6 +124,11 @@ struct Arbeiter {
     ziel_pid: i32,
 }
 
+/// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort.
+fn aufbereiten(eintraege: &[korrektur::Korrektur], text: &str) -> String {
+    korrektur::anwenden(eintraege, &crate::zahlen::schreiben(text)).trim().to_string()
+}
+
 /// Alle Teile des Modells liegen vor.
 pub fn modell_da(ordner: &Path) -> bool {
     ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
@@ -182,7 +187,7 @@ impl Arbeiter {
             let (text, enden) = p.mit_zeiten(s)?;
             neu = frisch(&enden, s.len() as f64 / 16_000.0);
             Ok(text)
-        }, |t| korrektur::anwenden(&self.e.korrekturen, t))?;
+        }, |t| aufbereiten(&self.e.korrekturen, t))?;
         Ok(neu)
     }
 
@@ -280,7 +285,7 @@ impl Arbeiter {
                 let schnell = m.text();
                 z.vorab(&samples, &schnell);
                 if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
-                    let genau = korrektur::anwenden(&self.e.korrekturen, &genau).trim().to_string();
+                    let genau = aufbereiten(&self.e.korrekturen, &genau);
                     if abschluss::waehlen(&schnell, &genau) {
                         self.mitschrift_setzen(sitzung, web, &genau);
                         m.festlegen(bis, genau);

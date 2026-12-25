@@ -166,6 +166,21 @@ fn gegenprobe(ordner: &Path, antworten: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// Schreibt die Zahlen in einem Ergebnis um und zeigt jede geänderte Zeile.
+fn zahlen(von: &Path, nach: &Path) -> Result<(), String> {
+    let mut aus = String::new();
+    for z in std::fs::read_to_string(von).map_err(|e| e.to_string())?.lines() {
+        let mut z: Zeile = serde_json::from_str(z).map_err(|e| e.to_string())?;
+        let neu = vellum::zahlen::schreiben(&z.text);
+        if neu != z.text {
+            println!("- {}\n+ {neu}", z.text);
+        }
+        z.text = neu;
+        aus += &(serde_json::to_string(&z).unwrap() + "\n");
+    }
+    std::fs::write(nach, aus).map_err(|e| e.to_string())
+}
+
 fn main() {
     let a: Vec<String> = std::env::args().skip(1).collect();
     let ergebnis = match a.first().map(String::as_str) {
@@ -175,6 +190,7 @@ fn main() {
         Some("nachbessern") if a.len() == 4 => nachbessern(Path::new(&a[1]), &a[2], &a[3]),
         Some("anfragen") if a.len() == 3 => anfragen(Path::new(&a[1]), Path::new(&a[2])),
         Some("gegenprobe") if a.len() == 3 => gegenprobe(Path::new(&a[1]), Path::new(&a[2])),
+        Some("zahlen") if a.len() == 3 => zahlen(Path::new(&a[1]), Path::new(&a[2])),
         Some("packen") if a.len() == 4 => vellum::packen::packen(Path::new(&a[1]), Path::new(&a[2]), a[3].parse().unwrap_or(0)).map(|f| println!("Mittlerer Fehler {:.2} %", 100.0 * f)),
         #[cfg(target_os = "macos")]
         Some("ruhe") if a.len() > 3 => mac::ruhe(&a[1], &a[2], &a[3..]),
@@ -194,8 +210,9 @@ fn main() {
         Some("bilder") if a.len() == 2 => vellum::ui::bilder::alle(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
         Some("fenster") if a.len() == 2 => vellum::ui::bilder::echt(Path::new(&a[1])),
+        #[cfg(target_os = "macos")]
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|korrigieren|nachbessern|anfragen|gegenprobe|auswerten …".into()),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|korrigieren|nachbessern|anfragen|gegenprobe|zahlen|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");
