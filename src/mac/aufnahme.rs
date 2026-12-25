@@ -46,6 +46,11 @@ fn sperren(m: &Mutex<Innen>) -> MutexGuard<'_, Innen> {
 pub struct Ton(Arc<Mutex<Innen>>);
 
 impl Ton {
+    /// Ton ohne Mikrofon, für die Bilder der Oberfläche.
+    pub fn muster(ton: Vec<f32>) -> Self {
+        Ton(Arc::new(Mutex::new(Innen { umtaster: Umtaster::neu(16_000), ton })))
+    }
+
     pub fn laenge(&self) -> usize {
         sperren(&self.0).ton.len()
     }

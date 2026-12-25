@@ -1,5 +1,5 @@
-//! Fenster unter dem Symbol in der Menüleiste, aufgebaut wie das von TorBar: Kopf mit Zustand, runde Modusknöpfe, der Weg vom Mikrofon
-//! bis in die App, Kacheln und Menüzeilen. Alles Weitere steht im Hauptfenster (`fenster.rs`), dessen Übersicht dieselben Teile zeigt.
+//! Fenster unter dem Symbol in der Menüleiste, aufgebaut wie das des Studio Monitor: Kopf mit Zustand und Zahl, das Diktat, drei Knöpfe zum
+//! Auslösen, Kacheln und Menüzeilen. Alles Weitere steht im Hauptfenster (`fenster.rs`), dessen Übersicht dieselben Teile zeigt.
 use super::bausteine::*;
 use super::{Aktion, Seite, Stand, Tun};
 use crate::einstellungen::Modus;
@@ -7,10 +7,12 @@ use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSControlSize, NSView};
+use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSControlSize, NSStackView, NSView};
 use objc2_foundation::NSArray;
 
 pub const BREITE: f64 = 340.0;
+/// Höhe einer großen Kachel: zwei kleine samt Abstand.
+const GROSS: f64 = 104.0;
 /// Breite der Flächen, 10 Punkte Rand je Seite.
 pub const INNEN: f64 = BREITE - 20.0;
 
@@ -23,6 +25,14 @@ pub fn titel(s: &Stand) -> &'static str {
         Zustand::Bereit => "Bereit",
         Zustand::Aufnahme => "Aufnahme läuft",
         Zustand::Erkennt => "Text wird erkannt",
+    }
+}
+
+/// Zustand in einer Zeile, für den Titel des Hauptfensters.
+pub fn kurz(s: &Stand) -> String {
+    match s.lage.zustand {
+        Zustand::Bereit if s.aktiv => format!("Bereit, {}", unterzeile(s)),
+        _ => titel(s).into(),
     }
 }
 
@@ -48,11 +58,17 @@ pub fn statussymbol(s: &Stand) -> &'static str {
     }
 }
 
-pub fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
+/// Millisekunden vom Ende des letzten Diktats bis zum Text.
+fn tempo(s: &Stand) -> Option<String> {
+    s.lage.erkennung_ms.filter(|_| s.lage.zustand == Zustand::Bereit).map(|ms| format!("{ms:.0}"))
+}
+
+/// `zahl` zeigt rechts, wie schnell der letzte Text da war; die Übersicht im Hauptfenster hat dafür eine eigene Kachel.
+pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
     let fehlt = s.mikrofon != Freigabe::Erteilt || !s.bedienungshilfen;
     let (farbe, sym) = match s.lage.zustand {
         Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s)),
-        Zustand::Erkennt => (Some(Farbe::Akzent), statussymbol(s)),
+        Zustand::Erkennt => (Some(Farbe::Blau), statussymbol(s)),
         Zustand::Bereit if s.aktiv && fehlt => (Some(Farbe::Orange), "exclamationmark"),
         Zustand::Bereit if s.aktiv => (Some(Farbe::Gruen), statussymbol(s)),
         Zustand::OhneModell => (Some(Farbe::Orange), statussymbol(s)),
@@ -60,7 +76,9 @@ pub fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
     };
     let kreis = kreis(mtm, sym, farbe, 36.0, 16.0);
     let worte = spalte(mtm, &[&text(mtm, titel(s), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
-    let r = reihe(mtm, &[&kreis, &worte, &luft(mtm)], 12.0);
+    let zahl = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
+    zahl.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
+    let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &zahl], 12.0);
     rand(&r, 14.0, 16.0, 10.0);
     Retained::into_super(r)
 }
@@ -92,77 +110,100 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
     alle
 }
 
-fn modi(mtm: MainThreadMarker, s: &Stand, tun: &Tun) -> Retained<Flaeche> {
+/// Aus, Halten und Umschalten als drei Kacheln nebeneinander.
+fn modi(mtm: MainThreadMarker, s: &Stand, tun: &Tun, hoch: f64) -> Retained<NSStackView> {
     let wahl = |name: &str, sym: &str, farbe: Farbe, an: bool, a: Aktion| {
         let t = tun.clone();
-        modusknopf(mtm, name, sym, farbe, an, move || t(a.clone()))
+        wahlkachel(mtm, name, sym, farbe, an, hoch, move || t(a.clone()))
     };
     let halten = s.aktiv && s.e.modus == Modus::Halten;
-    let knoepfe = gleich_breit(
+    gleich_breit(
         mtm,
         &[
             &wahl("Aus", "power", Farbe::Grau, !s.aktiv, Aktion::Aktiv(false)),
             &wahl("Halten", "hand.tap.fill", Farbe::Akzent, halten, Aktion::Modus(Modus::Halten)),
             &wahl("Umschalten", "repeat", Farbe::Akzent, s.aktiv && !halten, Aktion::Modus(Modus::Umschalten)),
         ],
-        0.0,
-    );
-    let satz = match (s.aktiv, s.e.modus) {
-        (false, _) => "Die Tastenkombination tut nichts.".to_string(),
-        (_, Modus::Halten) => format!("Vellum hört zu, solange du {} hältst.", s.kombination),
-        (_, Modus::Umschalten) => format!("{} startet, noch einmal {} beendet.", s.kombination, s.kombination),
-    };
-    let satz = mittig(text(mtm, &satz, Schrift::Klein, true));
-    Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[&knoepfe, &satz], 8.0), 12.0, 12.0, 12.0)
+        8.0,
+    )
 }
 
-/// Vom Mikrofon über beide Modelle in die App. Hervorgehoben ist, wo der Text gerade steckt.
-fn weg(mtm: MainThreadMarker, s: &Stand) -> Retained<Flaeche> {
-    let (nimmt_auf, erkennt) = (s.lage.zustand == Zustand::Aufnahme, s.lage.zustand == Zustand::Erkennt);
-    let fertig = !nimmt_auf && !erkennt;
-    let app = s.lage.ziel.as_deref().unwrap_or("Vorschau");
-    let genau = s.e.genau && s.genaues_modell;
-    let mut halte = vec![station(mtm, "mic.fill", "Du", "Mikrofon", nimmt_auf), station(mtm, "hare.fill", "Sofort", "Parakeet", nimmt_auf || erkennt && !genau)];
-    if genau {
-        halte.push(station(mtm, "checkmark.seal.fill", "Genau", "Cohere 2", erkennt));
+/// Der Pegel der letzten Sekunden, solange aufgenommen wird.
+fn pegel(mtm: MainThreadMarker, s: &Stand, breit: f64, hoch: f64) -> Option<Retained<Kurve>> {
+    let t = s.lage.ton.as_ref().filter(|_| s.lage.zustand == Zustand::Aufnahme)?;
+    let k = Kurve::neu(mtm, &t.ende(16_000 * 6));
+    breite(&k, breit);
+    hoehe(&k, hoch);
+    Some(k)
+}
+
+/// Das laufende oder letzte Diktat: womit und wohin, der Pegel und der Text.
+fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, gross: bool) -> Retained<Flaeche> {
+    let modelle = if s.e.genau && s.genaues_modell { "Parakeet Ultra und Cohere 2" } else { "Parakeet Ultra" };
+    let (zeichen, titel, wert) = match (s.lage.zustand, &s.lage.ziel) {
+        (Zustand::Aufnahme, Some(app)) => ("waveform", modelle, format!("Schreibt in {app}")),
+        (Zustand::Aufnahme, None) => ("waveform", modelle, "Hört zu".into()),
+        (Zustand::Erkennt, _) => ("ellipsis", modelle, "Hört noch einmal genau hin".into()),
+        _ if s.lage.nicht_eingefuegt => ("text.quote", "Letztes Diktat", "Noch nicht eingefügt".into()),
+        _ => ("text.quote", "Letztes Diktat", s.lage.ziel.as_ref().map_or("Fertig".into(), |app| format!("Steht in {app}"))),
+    };
+    let kopf = kachelkopf(mtm, (zeichen, Farbe::Violett), titel, &wert);
+    let mut oben: Vec<Retained<NSView>> = vec![Retained::into_super(kopf), luft(mtm)];
+    if s.lage.zustand == Zustand::Aufnahme {
+        // Im Hauptfenster steht der Pegel schon groß in der Kachel darüber.
+        oben.extend(pegel(mtm, s, 96.0, 24.0).filter(|_| !gross).map(Retained::into_super));
+    } else if !s.lage.text.is_empty() {
+        let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
+        let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
+        k.setControlSize(NSControlSize::Small);
+        oben.push(Retained::into_super(Retained::into_super(k)));
     }
-    halte.push(station(mtm, "text.cursor", "Ziel", if s.lage.nicht_eingefuegt { "Vorschau" } else { app }, fertig));
-    let halte: Vec<&NSView> = halte.iter().map(|v| &***v).collect();
-    let reihe = gleich_breit(mtm, &halte, 0.0);
-    let linie = Flaeche::neu(mtm, Fuellung::Linie, 0.0);
-    hoehe(&linie, 1.5);
-    let satz = match s.lage.erkennung_ms {
-        Some(ms) if fertig => format!("Zuletzt {ms:.0} ms vom Ende bis zum Text"),
-        _ if nimmt_auf => "Der Text erscheint, während du sprichst".into(),
-        _ => "Alles bleibt auf diesem Mac".into(),
+    let oben = reihe(mtm, &oben.iter().map(|v| &**v).collect::<Vec<_>>(), 8.0);
+    let satz = match s.lage.zustand {
+        Zustand::Aufnahme if s.e.live => "Der Text erscheint, während du sprichst.",
+        Zustand::Aufnahme => "Der Text erscheint am Ende.",
+        Zustand::Bereit if !s.e.verlauf => "Bleibt nur bis zum Kopieren.",
+        _ => "Alles bleibt auf diesem Mac.",
     };
-    let inhalt = volle_spalte(mtm, &[&reihe, &mittig(text(mtm, &satz, Schrift::Klein, true))], 8.0);
+    let satz = text(mtm, satz, Schrift::Klein, true);
+    let worte = absatz(mtm, &s.lage.text, Schrift::Zeile, false, breit - 20.0);
+    worte.setMaximumNumberOfLines(6);
+    let mut teile: Vec<&NSView> = vec![&oben];
+    if !s.lage.text.is_empty() {
+        teile.push(&worte);
+    }
+    teile.push(&satz);
+    Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &teile, 8.0), 10.0, 10.0, 10.0)
+}
+
+/// Kachel mit großer Zahl: wie schnell der letzte Text da war, beim Sprechen der Pegel.
+fn tempokachel(mtm: MainThreadMarker, s: &Stand) -> Retained<Flaeche> {
+    let (sym, farbe, titel) = if s.lage.zustand == Zustand::Aufnahme { ("waveform", Farbe::Rot, "Aufnahme") } else { ("speedometer", Farbe::Tuerkis, "Tempo") };
+    let kopf = reihe(mtm, &[&kreis(mtm, sym, Some(farbe), 28.0, 13.0), &text(mtm, titel, Schrift::ZeileMittel, true)], 8.0);
+    let (wert, satz) = match (tempo(s), s.lage.zustand) {
+        (Some(ms), _) => (grosswert(mtm, &ms, "ms"), "vom Ende bis zum Text"),
+        (None, Zustand::Aufnahme) => (grosswert(mtm, "Hört zu", ""), "bis du fertig bist"),
+        (None, Zustand::Erkennt) => (grosswert(mtm, "…", ""), "Text wird erkannt"),
+        _ => (grosswert(mtm, "–", ""), "erscheint nach dem ersten Diktat"),
+    };
+    let unten = spalte(mtm, &[&wert, &text(mtm, satz, Schrift::Klein, true)], 0.0);
     let f = Flaeche::neu(mtm, Fuellung::Kachel, 14.0);
-    f.addSubview(&linie);
-    an(&linie.leadingAnchor().constraintEqualToAnchor_constant(&f.leadingAnchor(), 40.0));
-    an(&linie.trailingAnchor().constraintEqualToAnchor_constant(&f.trailingAnchor(), -40.0));
-    an(&linie.topAnchor().constraintEqualToAnchor_constant(&f.topAnchor(), 28.0));
-    f.mit(&inhalt, 12.0, 6.0, 9.0)
+    for v in [&kopf, &unten] {
+        f.addSubview(v);
+        an(&v.leadingAnchor().constraintEqualToAnchor_constant(&f.leadingAnchor(), 12.0));
+    }
+    an(&kopf.topAnchor().constraintEqualToAnchor_constant(&f.topAnchor(), 12.0));
+    an(&unten.bottomAnchor().constraintEqualToAnchor_constant(&f.bottomAnchor(), -10.0));
+    if let Some(k) = pegel(mtm, s, 130.0, 56.0) {
+        f.addSubview(&k);
+        an(&k.trailingAnchor().constraintEqualToAnchor_constant(&f.trailingAnchor(), -12.0));
+        an(&k.bottomAnchor().constraintEqualToAnchor_constant(&f.bottomAnchor(), -12.0));
+    }
+    hoehe(&f, GROSS);
+    f
 }
 
-/// Das laufende oder letzte Diktat.
-fn textfeld(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Retained<Flaeche> {
-    let t = absatz(mtm, &s.lage.text, Schrift::Zeile, false, breit - 24.0);
-    t.setMaximumNumberOfLines(6);
-    let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
-    let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
-    k.setControlSize(NSControlSize::Small);
-    let kopf = match s.lage.zustand {
-        Zustand::Aufnahme => "Live-Text",
-        Zustand::Bereit if !s.e.verlauf => "Bleibt nur bis zum Kopieren",
-        _ => "Letztes Diktat",
-    };
-    let kopf = text(mtm, kopf, Schrift::Klein, true);
-    let oben = reihe(mtm, &[&kopf, &luft(mtm), &k], 8.0);
-    Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[&oben, &t], 6.0), 10.0, 12.0, 10.0)
-}
-
-fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun) -> Vec<Retained<NSView>> {
+fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, spalten: usize) -> Vec<Retained<NSView>> {
     let k = |sym: &str, farbe: Farbe, titel: &str, wert: &str, an: bool, a: Aktion| {
         let t = tun.clone();
         kachel(mtm, sym, farbe, titel, wert, an, move || t(a.clone()))
@@ -185,37 +226,34 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun) -> Vec<Retained<NSView>>
         ],
         [
             k("bolt.fill", Farbe::Blau, "Beim Sprechen", if s.e.live { "Mitschreiben" } else { "Erst am Ende" }, s.e.live, Aktion::Live(!s.e.live)),
-            k("checkmark.seal.fill", Farbe::Akzent, "Genau hören", &genau.0, genau.1, genau.2),
+            k("checkmark.seal.fill", Farbe::Violett, "Genau hören", &genau.0, genau.1, genau.2),
         ],
         [
             k("clock.fill", Farbe::Orange, "Verlauf", if s.e.verlauf { "Diktate merken" } else { "Aus" }, s.e.verlauf, Aktion::Seite(Seite::Verlauf)),
             k("character.book.closed.fill", Farbe::Tuerkis, "Wörterbuch", &worte, !s.e.korrekturen.is_empty(), Aktion::Seite(Seite::Woerterbuch)),
         ],
     ];
-    paare.iter().map(|[a, b]| Retained::into_super(gleich_breit(mtm, &[a, b], 8.0))).collect()
+    let alle: Vec<&NSView> = paare.iter().flatten().map(|k| &***k).collect();
+    alle.chunks(spalten).map(|r| Retained::into_super(gleich_breit(mtm, r, 8.0))).collect()
 }
 
-/// Alles zwischen Kopf und Menü, `breit` Punkte breit.
-pub fn mitte(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Vec<Retained<NSView>> {
+/// Alles zwischen Kopf und Menü, `breit` Punkte breit. Im Hauptfenster (`gross`) stehen mehr Kacheln nebeneinander.
+pub fn mitte(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, gross: bool) -> Vec<Retained<NSView>> {
     let mut mitte = hinweise(mtm, h, s, tun, breit);
-    mitte.push(Retained::into_super(modi(mtm, s, tun)));
-    if !s.lage.text.is_empty() || matches!(s.lage.zustand, Zustand::Aufnahme | Zustand::Erkennt) {
-        mitte.push(Retained::into_super(weg(mtm, s)));
+    let diktat = (!s.lage.text.is_empty() || matches!(s.lage.zustand, Zustand::Aufnahme | Zustand::Erkennt)).then(|| Retained::into_super(diktat(mtm, h, s, tun, breit, gross)));
+    if gross {
+        mitte.push(Retained::into_super(gleich_breit(mtm, &[&tempokachel(mtm, s), &modi(mtm, s, tun, GROSS)], 8.0)));
+        mitte.extend(diktat);
+    } else {
+        mitte.extend(diktat);
+        mitte.push(Retained::into_super(modi(mtm, s, tun, 60.0)));
     }
-    if s.lage.zustand == Zustand::Aufnahme && let Some(t) = &s.lage.ton {
-        let k = Kurve::neu(mtm, &t.ende(16_000 * 6));
-        hoehe(&k, 34.0);
-        mitte.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&k, 10.0, 12.0, 10.0)));
-    }
-    if !s.lage.text.is_empty() {
-        mitte.push(Retained::into_super(textfeld(mtm, h, s, tun, breit)));
-    }
-    mitte.extend(kacheln(mtm, s, tun));
+    mitte.extend(kacheln(mtm, s, tun, if gross { 3 } else { 2 }));
     mitte
 }
 
 fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
-    let mitte = mitte(mtm, h, s, tun, INNEN);
+    let mitte = mitte(mtm, h, s, tun, INNEN, false);
     let teile: Vec<&NSView> = mitte.iter().map(|v| &**v).collect();
     let mitte = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &teile, 8.0), 0.0, 10.0, 8.0);
     let zeile = |name: &str, sym: &str, a: Aktion| {
@@ -233,10 +271,10 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
     menue.push(zeile("Einstellungen …", "gearshape", Aktion::Seite(Seite::Allgemein)));
     menue.push(zeile("Vellum beenden", "power", Aktion::Beenden));
     let menue: Vec<&NSView> = menue.iter().map(|v| &***v).collect();
-    let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 5.0);
-    let fassung = mittig(text(mtm, &format!("Vellum {}", s.fassung), Schrift::Winzig, true));
-    let fassung = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&fassung, 0.0, 10.0, 8.0);
-    Retained::into_super(volle_spalte(mtm, &[&kopf(mtm, s), &mitte, &trennlinie(mtm), &menue, &fassung], 0.0))
+    let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 4.0);
+    let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Klein, true);
+    let fassung = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&fassung, 0.0, 14.0, 10.0);
+    Retained::into_super(volle_spalte(mtm, &[&kopf(mtm, s, true), &mitte, &trennlinie(mtm), &menue, &fassung], 0.0))
 }
 
 pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {

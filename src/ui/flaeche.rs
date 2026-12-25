@@ -4,7 +4,7 @@ use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect};
+use objc2_foundation::{NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -21,8 +21,6 @@ pub enum Fuellung {
     /// Fast deckender Hintergrund des Fensters.
     Grund,
     Linie,
-    /// Kreis, der eine Linie dahinter verdeckt, mit feinem Rand.
-    Station,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -40,8 +38,7 @@ pub enum Farbe {
 impl Farbe {
     pub fn ns(self) -> Retained<NSColor> {
         match self {
-            // Das kräftige Violett von TorBar, hell und dunkel gleich, denn darauf steht immer Weiß.
-            Farbe::Akzent => NSColor::colorWithSRGBRed_green_blue_alpha(0.47, 0.29, 0.73, 1.0),
+            Farbe::Akzent => NSColor::controlAccentColor(),
             Farbe::Blau => NSColor::systemBlueColor(),
             Farbe::Gruen => NSColor::systemGreenColor(),
             Farbe::Orange => NSColor::systemOrangeColor(),
@@ -56,6 +53,8 @@ impl Farbe {
 pub struct FlaecheDaten {
     fuellung: Cell<Fuellung>,
     radius: Cell<f64>,
+    /// Farbiger Rand für das Gewählte.
+    rahmen: Cell<Option<Farbe>>,
     ueber: Cell<bool>,
     tat: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -75,25 +74,24 @@ define_class!(
             let r = self.bounds();
             let radius = d.radius.get().min(r.size.height / 2.0);
             let pfad = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius);
+            if let Some(f) = d.rahmen.get() {
+                let innen = NSRect::new(NSPoint::new(0.75, 0.75), NSSize::new(r.size.width - 1.5, r.size.height - 1.5));
+                let linie = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(innen, radius - 0.75, radius - 0.75);
+                linie.setLineWidth(1.5);
+                f.ns().colorWithAlphaComponent(0.8).setStroke();
+                linie.stroke();
+            }
             let fuellung = match d.fuellung.get() {
                 Fuellung::Leer if d.ueber.get() => Fuellung::Zeigen,
                 f => f,
             };
             let farbe = match fuellung {
                 Fuellung::Leer => return,
-                Fuellung::Kachel => NSColor::tertiarySystemFillColor(),
+                Fuellung::Kachel => NSColor::quaternarySystemFillColor(),
                 Fuellung::Zeigen => NSColor::secondarySystemFillColor(),
                 Fuellung::Farbe(f) => f.ns(),
                 Fuellung::Grund => NSColor::windowBackgroundColor().colorWithAlphaComponent(0.9),
                 Fuellung::Linie => NSColor::separatorColor(),
-                Fuellung::Station => {
-                    NSColor::textBackgroundColor().setFill();
-                    pfad.fill();
-                    NSColor::separatorColor().setStroke();
-                    let innen = NSRect::new(NSPoint::new(0.5, 0.5), objc2_foundation::NSSize::new(r.size.width - 1.0, r.size.height - 1.0));
-                    NSBezierPath::bezierPathWithOvalInRect(innen).stroke();
-                    return;
-                }
                 Fuellung::Hauch(f) => f.ns().colorWithAlphaComponent(0.12),
                 Fuellung::Verlauf(f) => {
                     let unten = f.ns();
@@ -198,7 +196,7 @@ define_class!(
 
 impl Flaeche {
     pub fn neu(mtm: MainThreadMarker, fuellung: Fuellung, radius: f64) -> Retained<Self> {
-        let d = FlaecheDaten { fuellung: Cell::new(fuellung), radius: Cell::new(radius), ueber: Cell::new(false), tat: RefCell::new(None) };
+        let d = FlaecheDaten { fuellung: Cell::new(fuellung), radius: Cell::new(radius), rahmen: Cell::new(None), ueber: Cell::new(false), tat: RefCell::new(None) };
         let v = Self::alloc(mtm).set_ivars(d);
         // SAFETY: vorgesehener Initialisierer von NSView.
         let v: Retained<Self> = unsafe { msg_send![super(v), initWithFrame: NSRect::ZERO] };
@@ -232,6 +230,10 @@ impl Flaeche {
         if self.ivars().fuellung.replace(f) != f {
             self.setNeedsDisplay(true);
         }
+    }
+
+    pub fn rahmen(&self, f: Farbe) {
+        self.ivars().rahmen.set(Some(f));
     }
 
     /// Setzt `inhalt` mit Rand hinein.
