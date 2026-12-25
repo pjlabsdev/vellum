@@ -340,7 +340,7 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
 /// Lädt alle Modelle wie die App auf einem neuen Mac, nach `ziel/Modelle`, und prüft, dass sie danach als vorhanden gelten.
 pub fn holen(ziel: &Path) -> Result<(), String> {
     use vellum::mac::{genau, holen};
-    for (name, paket) in [("parakeet-ultra", &holen::SPRACHE), ("cohere-2", &holen::GENAU), ("korrektur-deutsch", &holen::KORREKTUR)] {
+    for (name, paket) in [("parakeet-ultra", &holen::SPRACHE), ("cohere-2", &holen::GENAU)] {
         let (uhr, zuletzt) = (Instant::now(), std::cell::Cell::new(0));
         holen::holen(paket, &ziel.join("Modelle").join(name), |a| {
             let zehntel = (a * 10.0) as u32;
@@ -351,7 +351,7 @@ pub fn holen(ziel: &Path) -> Result<(), String> {
         println!("{name}: fertig nach {:.0} s", uhr.elapsed().as_secs_f64());
     }
     let m = ziel.join("Modelle");
-    if !genau::da(&m.join("cohere-2")) || !vellum::verbesserer::da(&m.join("korrektur-deutsch")) {
+    if !genau::da(&m.join("cohere-2")) {
         return Err("Modell unvollständig".into());
     }
     Ok(())

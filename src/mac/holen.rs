@@ -24,11 +24,6 @@ pub const GENAU: Paket = Paket {
     quelle: "https://huggingface.co/PJlabs/cohere-transcribe-2.0-coreml-6bit/resolve/e6e51df892e1ba45791843d364a0aee79e781150/",
     liste: include_str!("../../daten/cohere-2.liste"),
 };
-/// Das eigene Korrekturmodell von PJ Labs, dieselbe Fassung wie in Vellum 1.
-pub const KORREKTUR: Paket = Paket {
-    quelle: "https://huggingface.co/PJlabs/vellum-de-local/resolve/main/correction-t5-onnx/",
-    liste: include_str!("../../daten/korrektur-deutsch.liste"),
-};
 
 impl Paket {
     fn dateien(&self) -> impl Iterator<Item = (u64, &'static str, &'static str)> {
@@ -110,8 +105,6 @@ fn laden(url: &str, ziel: &Path, stand: impl Fn(u64)) -> Result<(), String> {
 mod tests {
     #[test]
     fn liste_ist_vollstaendig() {
-        let namen: Vec<_> = super::KORREKTUR.dateien().collect();
-        assert!(crate::verbesserer::TEILE.iter().all(|t| namen.iter().any(|d| d.2 == *t && d.0 > 0 && d.1.len() == 64)));
         let namen: Vec<_> = super::GENAU.dateien().collect();
         assert!(super::super::genau::TEILE.iter().all(|t| namen.iter().any(|d| d.2.starts_with(t) && d.0 > 0 && d.1.len() == 64)));
         let namen: Vec<_> = super::SPRACHE.dateien().collect();

@@ -13,9 +13,8 @@ const JE_SEKUNDE: f64 = 60.0;
 const MASSSTAB: f64 = 4.0;
 
 /// Je Auftritt die Zustände mit ihrer Dauer in Sekunden.
-const FOLGE: [&[(Bild, f64)]; 3] = [
+const FOLGE: [&[(Bild, f64)]; 2] = [
     &[(Bild::Hoert, 3.4), (Bild::Erkennt, 0.6), (Bild::Fertig, 1.2)],
-    &[(Bild::Korrigiert, 0.9), (Bild::Verbessert, 1.2)],
     &[(Bild::Hinweis, 1.4)],
 ];
 

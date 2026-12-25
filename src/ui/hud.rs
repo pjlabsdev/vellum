@@ -1,20 +1,24 @@
-//! Kleine Anzeige am unteren Bildschirmrand: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
+//! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
-use crate::bewegung::{self, BREIT, HALB, HOCH, Linie, Pegel, Szene};
+use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
 use crate::mac::aufnahme::Ton;
+use crate::mac::ort::{Beobachter, Fund};
+use crate::platz::{self, Kasten, Platz, Umgebung};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_core_graphics::{CGContext, CGLineCap, CGLineJoin};
 use objc2_foundation::{NSAffineTransform, NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 /// So viel Ton zählt für die Lautstärke: 60 ms.
 const FENSTER: usize = 960;
-/// Abstand zum unteren Bildschirmrand.
-const UNTEN: f64 = 28.0;
+/// So lange wartet das Erscheinen auf die Lage des Textfelds. Die meisten Apps antworten in wenigen Millisekunden.
+const GEDULD: Duration = Duration::from_millis(150);
+/// So träge gleitet die Anzeige an einen neuen Platz.
+const TRAEGE: f64 = 0.07;
 
 /// Lautstärke auf 0 bis 1: von −55 dB (Raumruhe) bis −15 dB (nahe, laute Stimme).
 fn laut(stueck: &[f32]) -> f64 {
@@ -30,9 +34,6 @@ pub enum Bild {
     Hoert,
     Erkennt,
     Fertig,
-    Korrigiert,
-    Verbessert,
-    Unveraendert,
     Hinweis,
 }
 
@@ -40,16 +41,15 @@ impl Bild {
     fn szene(self) -> Szene {
         match self {
             Bild::Hoert => Szene::Hoeren,
-            Bild::Erkennt | Bild::Korrigiert => Szene::Warten,
+            Bild::Erkennt => Szene::Warten,
             Bild::Hinweis => Szene::Ausruf,
-            _ => Szene::Haken,
+            Bild::Fertig => Szene::Haken,
         }
     }
 
     /// Farbe des Zeichens. Es ist nur ein dünner Strich, darum auf Hell dunkler als die Systemfarben.
     fn farbe(self, dunkel: bool) -> Retained<NSColor> {
         match (self, dunkel) {
-            (Bild::Unveraendert, _) => NSColor::secondaryLabelColor(),
             (Bild::Hinweis, true) => rgb(0xffa640),
             (Bild::Hinweis, false) => rgb(0xd9770a),
             (_, true) => rgb(0x3ddc6a),
@@ -57,28 +57,19 @@ impl Bild {
         }
     }
 
-    /// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab. Die Korrektur ist indigo.
-    fn verlauf(self, dunkel: bool) -> [Retained<NSColor>; 2] {
-        match (self == Bild::Korrigiert, dunkel) {
-            (false, true) => [0xcbb5ff, 0x9268f2],
-            (false, false) => [0x9a6bea, 0x6a3bb4],
-            (true, true) => [0xbcc2ff, 0x7b82f5],
-            (true, false) => [0x7a7ff0, 0x4a48b8],
-        }
-        .map(rgb)
-    }
-
     fn ansage(self) -> &'static str {
         match self {
             Bild::Hoert => "Aufnahme läuft",
             Bild::Erkennt => "Text wird erkannt",
             Bild::Fertig => "Text eingefügt",
-            Bild::Korrigiert => "Text wird korrigiert",
-            Bild::Verbessert => "Text korrigiert",
-            Bild::Unveraendert => "Keine Änderung nötig",
             Bild::Hinweis => "Hinweis in Vellum",
         }
     }
+}
+
+/// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab.
+fn linienfarben(dunkel: bool) -> [Retained<NSColor>; 2] {
+    if dunkel { [0xcbb5ff, 0x9268f2] } else { [0x9a6bea, 0x6a3bb4] }.map(rgb)
 }
 
 fn rgb(w: u32) -> Retained<NSColor> {
@@ -92,8 +83,7 @@ pub struct Ablauf {
     /// Das Bild im Augenblick des letzten Wechsels.
     von: Option<bewegung::Bild>,
     zu: Option<Bild>,
-    /// Zuletzt gezeigte Linie und zuletzt gezeigtes Zeichen; beim Übergang sind beide zu sehen.
-    linie: Option<Bild>,
+    /// Zuletzt gezeigtes Zeichen; beim Übergang zur Linie ist es noch zu sehen.
     zeichen: Option<Bild>,
     seit: f64,
     uhr: f64,
@@ -105,7 +95,9 @@ impl Ablauf {
     fn wechseln(&mut self, b: Bild) {
         self.von = self.bild();
         (self.zu, self.seit) = (Some(b), 0.0);
-        *(if b.szene().zeichen() { &mut self.zeichen } else { &mut self.linie }) = Some(b);
+        if b.szene().zeichen() {
+            self.zeichen = Some(b);
+        }
         if b == Bild::Hoert {
             self.pegel = Pegel::default();
         }
@@ -144,24 +136,17 @@ define_class!(
             t.translateXBy_yBy(r.width / 2.0, r.height / 2.0);
             t.scaleBy(r.height / HOCH);
             t.concat();
-            if b.zeichen < 1.0 {
-                let [mitte, seite] = a.linie.unwrap_or(Bild::Hoert).verlauf(dunkel);
-                for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
-                    faden(&c, l, &mitte, &seite);
-                }
-                if b.licht.1 > 0.01 {
-                    licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
-                }
+            let [mitte, seite] = linienfarben(dunkel);
+            let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
+            for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
+                faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
             }
-            if b.zeichen > 0.0 {
-                let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
-                zug(&c, &b.linien[0]);
-                farbe.colorWithAlphaComponent(farbe.alphaComponent() * b.zeichen).setStroke();
-                CGContext::stroke_path(Some(&c));
-                if b.tupfer > 0.01 {
-                    farbe.setFill();
-                    kreis((0.0, -6.6), 1.7 * b.tupfer).fill();
-                }
+            if b.licht.1 > 0.01 {
+                licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
+            }
+            if b.tupfer > 0.01 {
+                farbe.setFill();
+                kreis((0.0, -6.6), 1.7 * b.tupfer).fill();
             }
         }
     }
@@ -181,19 +166,27 @@ fn zug(c: &CGContext, l: &Linie) {
     CGContext::set_line_join(c, CGLineJoin::Round);
 }
 
-/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich.
-fn faden(c: &CGContext, l: &Linie, mitte: &NSColor, seite: &NSColor) {
-    let (m, s, e) = (mitte.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(0.0));
-    let farben = NSArray::from_slice(&[&*e, &*s, &*m, &*s, &*e]);
-    let orte = [0.0, 0.2, 0.5, 0.8, 1.0];
-    // SAFETY: Zu jeder der fünf Farben gibt es einen Ort.
-    let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &farben, orte.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
-    let Some(g) = g else { return };
+/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich. Je mehr sie Zeichen ist, desto weiter ist dessen
+/// Farbe von links her durchgelaufen, und desto fester sind die Enden.
+fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen: f64) {
+    const ORTE: [f64; 13] = [0.0, 0.1, 0.2, 0.275, 0.35, 0.425, 0.5, 0.575, 0.65, 0.725, 0.8, 0.9, 1.0];
+    let mischen = |a: &NSColor, b: &NSColor, k: f64| a.blendedColorWithFraction_ofColor(k, b).unwrap_or_else(|| b.retain());
+    let farben = ORTE.map(|v| {
+        let rand = 1.0 - (2.0 * v - 1.0).abs();
+        let f = mischen(&mischen(seite, mitte, ((rand - 0.4) / 0.6).max(0.0)), farbe, bewegung::faerbung(v, zeichen));
+        let sichtbar = (rand / 0.4).min(1.0);
+        f.colorWithAlphaComponent(f.alphaComponent() * l.deckkraft * (sichtbar + (1.0 - sichtbar) * zeichen))
+    });
+    // SAFETY: Zu jeder Farbe gibt es einen Ort.
+    let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &NSArray::from_retained_slice(&farben), ORTE.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
+    let (Some(g), Some(von), Some(bis)) = (g, l.punkte.first(), l.punkte.last()) else { return };
     CGContext::save_g_state(Some(c));
     zug(c, l);
     CGContext::replace_path_with_stroked_path(Some(c));
     CGContext::clip(Some(c));
-    g.drawFromPoint_toPoint_options(NSPoint::new(-HALB, 0.0), NSPoint::new(HALB, 0.0), NSGradientDrawingOptions::empty());
+    // Die runden Enden ragen über den ersten und letzten Punkt hinaus.
+    let weiter = NSGradientDrawingOptions::DrawsBeforeStartingLocation | NSGradientDrawingOptions::DrawsAfterEndingLocation;
+    g.drawFromPoint_toPoint_options(NSPoint::new(von.0, von.1), NSPoint::new(bis.0, bis.1), weiter);
     CGContext::restore_g_state(Some(c));
 }
 
@@ -239,7 +232,11 @@ pub struct Hud {
     auftritt: Cell<Instant>,
     geht: Cell<bool>,
     zuletzt: Cell<Instant>,
-    /// Mitte unten auf dem Bildschirm.
+    /// Sieht nach dem Textfeld, solange die Anzeige steht.
+    beobachter: RefCell<Option<Beobachter>>,
+    fund: Cell<Option<Fund>>,
+    platz: Cell<Option<Platz>>,
+    /// Unten in der Mitte, wo sie gerade steht; beim Umziehen gleitet sie zum neuen Platz.
     ort: Cell<NSPoint>,
 }
 
@@ -262,7 +259,7 @@ impl Hud {
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         f.setContentView(Some(&grund(mtm, &buehne, r)));
         let jetzt = Instant::now();
-        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
     pub fn zeigen(&self, b: Bild) {
@@ -280,9 +277,13 @@ impl Hud {
         }
         self.buehne.setAccessibilityLabel(Some(&ns(b.ansage())));
         if !sichtbar {
-            if let Some(s) = NSScreen::mainScreen(self.fenster.mtm()) {
-                let s = s.visibleFrame();
-                self.ort.set(NSPoint::new(s.origin.x + s.size.width / 2.0, s.origin.y + UNTEN));
+            let b = Beobachter::starten();
+            let fund = b.fund(GEDULD);
+            self.beobachter.replace(Some(b));
+            self.fund.set(fund);
+            self.platz.set(platz_fuer(fund));
+            if let Some(p) = self.platz.get() {
+                self.ort.set(unten(&p.kasten));
             }
             self.geht.set(false);
             self.auftritt.set(Instant::now());
@@ -307,11 +308,31 @@ impl Hud {
         if self.geht.get() && self.auftritt.get().elapsed().as_secs_f64() > 0.2 {
             self.geht.set(false);
             self.fenster.orderOut(None);
+            self.beobachter.take();
             return false;
         }
+        self.umziehen(dt);
         self.setzen();
         self.buehne.setNeedsDisplay(true);
         true
+    }
+
+    /// Die Anzeige bleibt stehen, auch wenn die Maus wandert. Sie weicht nur, wenn das Feld in sie hineinwächst, das Fenster umzieht
+    /// oder die App ihr Feld erst jetzt verrät.
+    fn umziehen(&self, dt: f64) {
+        let fund = self.beobachter.borrow().as_ref().and_then(|b| b.fund(Duration::ZERO));
+        if fund != self.fund.get() && !self.geht.get() {
+            let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
+            let u = umgebung(fund, self.fenster.mtm());
+            if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
+                self.platz.set(platz_fuer(fund));
+            }
+        }
+        let Some(p) = self.platz.get() else { return };
+        let (o, ziel) = (self.ort.get(), unten(&p.kasten));
+        let ruhig = self.buehne.ivars().borrow().ruhig;
+        let k = if ruhig || (o.x - ziel.x).hypot(o.y - ziel.y) < 0.3 { 1.0 } else { 1.0 - (-dt / TRAEGE).exp() };
+        self.ort.set(NSPoint::new(o.x + (ziel.x - o.x) * k, o.y + (ziel.y - o.y) * k));
     }
 
     fn setzen(&self) {
@@ -319,6 +340,8 @@ impl Hud {
         let breite = a.bild().map_or(BREIT, |b| b.breite);
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
+        // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
+        let y = if self.platz.get().is_some_and(|p| p.oben) { -y } else { y };
         let o = self.ort.get();
         let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH));
         // Das Fenster nur anfassen, wenn sich etwas bewegt: Das ist der teure Teil.
@@ -328,6 +351,12 @@ impl Hud {
         if self.fenster.alphaValue() != deckkraft {
             self.fenster.setAlphaValue(deckkraft);
         }
+    }
+
+    /// Fund und Platz in Worten, für die Platzprobe.
+    pub fn befund(&self) -> String {
+        let f = self.fenster.frame();
+        format!("{:?}\n{:?}\nsteht bei {:.0} {:.0}, {:.0} breit", self.fund.get(), self.platz.get(), f.origin.x, f.origin.y, f.size.width)
     }
 
     /// Inhalt der Anzeige für die Prüfbilder, ohne sie auf den Bildschirm zu holen. Das Glas dahinter malt nur das System
@@ -358,6 +387,31 @@ impl Hud {
         }
         aussen
     }
+}
+
+fn unten(k: &Kasten) -> NSPoint {
+    NSPoint::new(k.mitte().0, k.y)
+}
+
+fn als_kasten(r: NSRect) -> Kasten {
+    Kasten::neu(r.origin.x, r.origin.y, r.size.width, r.size.height)
+}
+
+/// Rechnet den Fund in die Lage um, in der AppKit misst: vom unteren Rand des Hauptbildschirms nach oben.
+fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
+    let hoehe = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
+    let drehen = |k: Kasten| Kasten { y: hoehe - k.y - k.h, ..k };
+    let f = fund.unwrap_or_default();
+    let m = NSEvent::mouseLocation();
+    Umgebung { feld: f.feld.map(drehen), marke: f.marke.map(drehen), maus: (m.x, m.y) }
+}
+
+/// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
+fn platz_fuer(fund: Option<Fund>) -> Option<Platz> {
+    let mtm = MainThreadMarker::new()?;
+    let u = umgebung(fund, mtm);
+    let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
+    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT, HOCH)))
 }
 
 /// Glas ab macOS 26, davor das Material der Systemanzeigen.

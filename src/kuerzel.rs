@@ -6,8 +6,6 @@ pub enum Signal {
     Start,
     Stopp,
     Abbruch,
-    /// Markierten Text korrigieren.
-    Korrektur,
 }
 
 const ESCAPE: u16 = 53;
@@ -21,18 +19,15 @@ pub enum Druck {
 pub struct Kuerzel {
     pub kombination: Kombination,
     pub modus: Modus,
-    /// Kombination für die Korrektur; `None`, wenn sie ausgeschaltet ist.
-    pub korrektur: Option<Kombination>,
     /// Ausgeschaltet oder während eine neue Kombination aufgenommen wird, gehen alle Tasten durch.
     pub aktiv: bool,
     gehalten: bool,
     laeuft: bool,
-    korrektur_gehalten: bool,
 }
 
 impl Kuerzel {
-    pub fn neu(kombination: Kombination, modus: Modus, korrektur: Option<Kombination>) -> Self {
-        Self { kombination, modus, korrektur, aktiv: true, gehalten: false, laeuft: false, korrektur_gehalten: false }
+    pub fn neu(kombination: Kombination, modus: Modus) -> Self {
+        Self { kombination, modus, aktiv: true, gehalten: false, laeuft: false }
     }
 
     /// Meldet eine Aufnahme, die anders begonnen oder beendet wurde, etwa über das Menü.
@@ -45,21 +40,6 @@ impl Kuerzel {
         if taste == ESCAPE && self.laeuft && art == (Druck::Ab { wiederholt: false }) {
             (self.laeuft, self.gehalten) = (false, false);
             return (Some(Signal::Abbruch), true);
-        }
-        if let Some(k) = self.korrektur.filter(|k| k.taste == taste) {
-            match art {
-                // Während einer Aufnahme bleibt der Druck ohne Wirkung, soll aber auch kein Zeichen in den Text setzen.
-                Druck::Ab { wiederholt: false } if self.aktiv && !self.gehalten && zusatz & ZUSATZ == k.zusatz => {
-                    self.korrektur_gehalten = true;
-                    return ((!self.laeuft).then_some(Signal::Korrektur), true);
-                }
-                Druck::Ab { wiederholt: true } if self.korrektur_gehalten => return (None, true),
-                Druck::Auf if self.korrektur_gehalten => {
-                    self.korrektur_gehalten = false;
-                    return (None, true);
-                }
-                _ => {}
-            }
         }
         if taste != self.kombination.taste || !self.aktiv && !self.gehalten {
             return (None, false);
@@ -87,7 +67,7 @@ impl Kuerzel {
     /// Das System hat Ereignisse ausgelassen. Ein verpasstes Loslassen darf die Aufnahme nicht endlos laufen lassen.
     pub fn aussetzer(&mut self) -> Option<Signal> {
         let stopp = self.gehalten && self.modus == Modus::Halten && self.laeuft;
-        (self.gehalten, self.korrektur_gehalten) = (false, false);
+        self.gehalten = false;
         self.laeuft &= !stopp;
         stopp.then_some(Signal::Stopp)
     }
@@ -108,13 +88,13 @@ pub fn anzeige(k: Kombination, zeichen: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::einstellungen::{BEFEHL, UMSCHALT, WAHL};
+    use crate::einstellungen::{BEFEHL, WAHL};
     const K: Kombination = Kombination { taste: 6, zusatz: WAHL };
     const AB: Druck = Druck::Ab { wiederholt: false };
 
     #[test]
     fn halten() {
-        let mut k = Kuerzel::neu(K, Modus::Halten, None);
+        let mut k = Kuerzel::neu(K, Modus::Halten);
         assert_eq!(k.druck(AB, 6, 0), (None, false));
         assert_eq!(k.druck(AB, 6, WAHL | BEFEHL), (None, false));
         assert_eq!(k.druck(AB, 6, WAHL | 0x100), (Some(Signal::Start), true));
@@ -126,7 +106,7 @@ mod tests {
 
     #[test]
     fn escape_bricht_nur_eine_aufnahme_ab() {
-        let mut k = Kuerzel::neu(K, Modus::Umschalten, None);
+        let mut k = Kuerzel::neu(K, Modus::Umschalten);
         assert_eq!(k.druck(AB, ESCAPE, 0), (None, false));
         k.druck(AB, 6, WAHL);
         k.druck(Druck::Auf, 6, 0);
@@ -136,38 +116,21 @@ mod tests {
 
     #[test]
     fn ausgeschaltet_geht_alles_durch() {
-        let mut k = Kuerzel::neu(K, Modus::Halten, None);
+        let mut k = Kuerzel::neu(K, Modus::Halten);
         k.aktiv = false;
         assert_eq!(k.druck(AB, 6, WAHL), (None, false));
     }
 
     #[test]
     fn umschalten_und_aussetzer() {
-        let mut k = Kuerzel::neu(K, Modus::Umschalten, None);
+        let mut k = Kuerzel::neu(K, Modus::Umschalten);
         assert_eq!(k.druck(AB, 6, WAHL).0, Some(Signal::Start));
         assert_eq!(k.druck(Druck::Auf, 6, WAHL), (None, true));
         assert_eq!(k.druck(AB, 6, WAHL).0, Some(Signal::Stopp));
         assert_eq!(k.aussetzer(), None);
-        let mut k = Kuerzel::neu(K, Modus::Halten, None);
+        let mut k = Kuerzel::neu(K, Modus::Halten);
         k.druck(AB, 6, WAHL);
         assert_eq!(k.aussetzer(), Some(Signal::Stopp));
         assert_eq!(anzeige(K, "z"), "⌥Z");
-    }
-
-    /// Beide Kombinationen liegen ab Werk auf derselben Taste.
-    #[test]
-    fn korrektur_einmal_je_druck() {
-        let zusatz = WAHL | UMSCHALT;
-        let mut k = Kuerzel::neu(K, Modus::Halten, Some(Kombination { taste: 6, zusatz }));
-        assert_eq!(k.druck(AB, 6, zusatz), (Some(Signal::Korrektur), true));
-        assert_eq!(k.druck(Druck::Ab { wiederholt: true }, 6, zusatz), (None, true));
-        assert_eq!(k.druck(Druck::Auf, 6, 0), (None, true));
-        assert_eq!(k.druck(AB, 6, WAHL), (Some(Signal::Start), true));
-        assert_eq!(k.druck(Druck::Auf, 6, WAHL), (Some(Signal::Stopp), true));
-        k.laeuft(true);
-        assert_eq!(k.druck(AB, 6, zusatz), (None, true));
-        k.druck(Druck::Auf, 6, 0);
-        k.aktiv = false;
-        assert_eq!(k.druck(AB, 6, zusatz), (None, false));
     }
 }

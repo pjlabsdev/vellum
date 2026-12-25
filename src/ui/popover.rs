@@ -188,7 +188,7 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun) -> Vec<Retained<NSView>>
             k("checkmark.seal.fill", Farbe::Akzent, "Genau hören", &genau.0, genau.1, genau.2),
         ],
         [
-            k("wand.and.stars", Farbe::Indigo, "Korrektur", if s.e.auswahl { &s.auswahl_kombination } else { "Aus" }, s.e.auswahl, Aktion::Seite(Seite::Korrektur)),
+            k("clock.fill", Farbe::Orange, "Verlauf", if s.e.verlauf { "Diktate merken" } else { "Aus" }, s.e.verlauf, Aktion::Seite(Seite::Verlauf)),
             k("character.book.closed.fill", Farbe::Tuerkis, "Wörterbuch", &worte, !s.e.korrekturen.is_empty(), Aktion::Seite(Seite::Woerterbuch)),
         ],
     ];

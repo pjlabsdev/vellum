@@ -27,22 +27,6 @@ impl Tafel {
         Self::in_form(w, innen, passt(innen, w.len() / innen))
     }
 
-    /// `w` hat eine Zeile je Eingabewert, so stehen sie in den ONNX-Dateien.
-    pub fn aus_zeilen(w: Vec<f16>, innen: usize) -> Self {
-        let breite = w.len() / innen;
-        if !passt(innen, breite) {
-            return Self { werte: w, innen, breite, gekachelt: false };
-        }
-        let mut werte = vec![f16::ZERO; w.len()];
-        for (k, kachel) in werte.chunks_exact_mut(SPALTEN * innen).enumerate() {
-            for (aus, zwei) in kachel.chunks_exact_mut(2 * SPALTEN).zip(w.chunks_exact(2 * breite)) {
-                let (a, b) = (&zwei[k * SPALTEN..][..SPALTEN], &zwei[breite + k * SPALTEN..][..SPALTEN]);
-                aus.as_chunks_mut::<2>().0.iter_mut().zip(a.iter().zip(b)).for_each(|(z, (a, b))| *z = [*a, *b]);
-            }
-        }
-        Self { werte, innen, breite, gekachelt: true }
-    }
-
     fn in_form(w: &[f16], innen: usize, gekachelt: bool) -> Self {
         let breite = w.len() / innen;
         let mut t = Self { werte: vec![f16::ZERO; w.len()], innen, breite, gekachelt };
@@ -77,29 +61,20 @@ impl Tafel {
 
     /// `x` mal Tafel; `x` hat `innen` Werte je Zeile und wird zum Rechnen halb so breit.
     pub fn mal(&self, x: &[f32]) -> Vec<f32> {
-        self.rechnen(x, |x, y| self.kacheln(&Vec::<f16>::from_f32_slice(x), y, kern::rechnen))
-    }
-
-    /// Wie `mal`, ohne `x` zu runden. Das Korrekturmodell braucht das: Mit gerundetem `x` war eine von 491 Antworten anders.
-    pub fn mal_breit(&self, x: &[f32]) -> Vec<f32> {
-        self.rechnen(x, |x, y| self.kacheln(x, y, kern::rechnen_breit))
-    }
-
-    fn rechnen(&self, x: &[f32], kacheln: impl Fn(&[f32], &mut [f32])) -> Vec<f32> {
         assert!(x.len().is_multiple_of(self.innen));
         let mut y = vec![0.0; x.len() / self.innen * self.breite];
         if self.gekachelt {
-            kacheln(x, &mut y);
+            self.kacheln(&Vec::<f16>::from_f32_slice(x), &mut y);
         } else {
             crate::algebra::mal_halb(x, &self.werte, self.innen, &mut y);
         }
         y
     }
 
-    fn kacheln<T: Copy + Default>(&self, x: &[T], y: &mut [f32], rechnen: fn(&[T], &[f16], usize, &mut [f32], usize)) {
+    fn kacheln(&self, x: &[f16], y: &mut [f32]) {
         let (n, zeilen) = (self.innen, x.len() / self.innen);
         // Je 16 Zeilen: erst von allen die ersten beiden Werte, dann von allen die nächsten.
-        let mut paare = vec![T::default(); zeilen.div_ceil(ZEILEN) * ZEILEN * n];
+        let mut paare = vec![f16::ZERO; zeilen.div_ceil(ZEILEN) * ZEILEN * n];
         for (block, z) in paare.chunks_exact_mut(ZEILEN * n).zip(x.chunks(ZEILEN * n)) {
             for (i, z) in z.chunks_exact(n).enumerate() {
                 for (p, w) in block.chunks_exact_mut(2 * ZEILEN).zip(z.chunks_exact(2)) {
@@ -109,7 +84,7 @@ impl Tafel {
         }
         for (k, w) in self.werte.chunks_exact(SPALTEN * n).enumerate() {
             for (b, p) in paare.chunks_exact(ZEILEN * n).enumerate() {
-                rechnen(p, w, (zeilen - b * ZEILEN).min(ZEILEN), &mut y[b * ZEILEN * self.breite + k * SPALTEN..], self.breite);
+                kern::rechnen(p, w, (zeilen - b * ZEILEN).min(ZEILEN), &mut y[b * ZEILEN * self.breite + k * SPALTEN..], self.breite);
             }
         }
     }
@@ -139,122 +114,83 @@ mod kern {
         *DA
     }
 
-    /// Ein Kern: `$schritt` rechnet je zwei Zeilen der Gewichte, alles andere ist beiden gleich.
-    macro_rules! kern {
-        ($(#[$doku:meta])* $name:ident, $art:ty, $weiter:literal, [$($schritt:literal),+ $(,)?]) => {
-            $(#[$doku])*
-            pub fn $name(paare: &[$art], kachel: &[f16], zeilen: usize, y: &mut [f32], weit: usize) {
-                let n = paare.len() / (2 * ZEILEN);
-                assert!(da() && n > 0 && paare.len() == n * 2 * ZEILEN && kachel.len() == n * 2 * SPALTEN);
-                assert!((1..=ZEILEN).contains(&zeilen) && y.len() >= (zeilen - 1) * weit + SPALTEN);
-                // SAFETY: Alle Längen oben geprüft. `smstart` leert die Vektoren und Prädikate, deshalb gelten alle als überschrieben. Den
-                // Speicher des Rechenwerks (ZA) benutzt außerhalb dieses Blocks niemand auf diesem Faden.
-                unsafe {
-                    asm!(
-                        ".arch_extension sme2",
-                        "smstart",
-                        "ptrue p0.b",
-                        "ptrue pn8.b",
-                        "zero {{za}}",
-                        // Vier Teiltafeln zu 16 mal 16; je Schritt kommen zu jeder die Produkte zweier Zeilen der Gewichte dazu.
-                        "2:",
-                        "ld1h {{z4.h-z7.h}}, pn8/z, [{w}]",
-                        $($schritt,)+
-                        $weiter,
-                        "add {w}, {w}, #256",
-                        "subs {n}, {n}, #1",
-                        "b.ne 2b",
-                        "mov w12, #0",
-                        "3:",
-                        "st1w {{za0h.s[w12, 0]}}, p0, [{y}]",
-                        "add {t}, {y}, #64",
-                        "st1w {{za1h.s[w12, 0]}}, p0, [{t}]",
-                        "add {t}, {y}, #128",
-                        "st1w {{za2h.s[w12, 0]}}, p0, [{t}]",
-                        "add {t}, {y}, #192",
-                        "st1w {{za3h.s[w12, 0]}}, p0, [{t}]",
-                        "add {y}, {y}, {weit}",
-                        "add w12, w12, #1",
-                        "cmp w12, {zeilen:w}",
-                        "b.lo 3b",
-                        "smstop",
-                        x = inout(reg) paare.as_ptr() => _,
-                        w = inout(reg) kachel.as_ptr() => _,
-                        n = inout(reg) n => _,
-                        y = inout(reg) y.as_mut_ptr() => _,
-                        weit = in(reg) weit * 4,
-                        zeilen = in(reg) zeilen,
-                        t = out(reg) _,
-                        out("x12") _,
-                        out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
-                        out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
-                        out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
-                        out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
-                        out("p0") _, out("p1") _, out("p2") _, out("p3") _, out("p4") _, out("p5") _, out("p6") _, out("p7") _,
-                        out("p8") _, out("p9") _, out("p10") _, out("p11") _, out("p12") _, out("p13") _, out("p14") _, out("p15") _,
-                        options(nostack)
-                    );
-                }
-            }
-        };
-    }
-
-    kern! {
-        /// Bis zu 16 Zeilen aus `paare` mal eine Kachel, nach `y` mit `weit` Werten je Zeile.
-        rechnen, f16, "add {x}, {x}, #64", [
-            "ld1h {{z0.h}}, p0/z, [{x}]",
-            "fmopa za0.s, p0/m, p0/m, z0.h, z4.h",
-            "fmopa za1.s, p0/m, p0/m, z0.h, z5.h",
-            "fmopa za2.s, p0/m, p0/m, z0.h, z6.h",
-            "fmopa za3.s, p0/m, p0/m, z0.h, z7.h",
-        ]
-    }
-
-    kern! {
-        /// Dasselbe in voller Breite: Die Gewichte werden erst im Rechenwerk ausgepackt, je zwei verschränkte Zeilen zu zweimal 16 Werten.
-        rechnen_breit, f32, "add {x}, {x}, #128", [
-            "ld2w {{z0.s, z1.s}}, p0/z, [{x}]",
-            "fcvt z16.s, p0/m, z4.h",
-            "fcvt z17.s, p0/m, z5.h",
-            "fcvt z18.s, p0/m, z6.h",
-            "fcvt z19.s, p0/m, z7.h",
-            "fcvtlt z20.s, p0/m, z4.h",
-            "fcvtlt z21.s, p0/m, z5.h",
-            "fcvtlt z22.s, p0/m, z6.h",
-            "fcvtlt z23.s, p0/m, z7.h",
-            "fmopa za0.s, p0/m, p0/m, z0.s, z16.s",
-            "fmopa za1.s, p0/m, p0/m, z0.s, z17.s",
-            "fmopa za2.s, p0/m, p0/m, z0.s, z18.s",
-            "fmopa za3.s, p0/m, p0/m, z0.s, z19.s",
-            "fmopa za0.s, p0/m, p0/m, z1.s, z20.s",
-            "fmopa za1.s, p0/m, p0/m, z1.s, z21.s",
-            "fmopa za2.s, p0/m, p0/m, z1.s, z22.s",
-            "fmopa za3.s, p0/m, p0/m, z1.s, z23.s",
-        ]
+    /// Bis zu 16 Zeilen aus `paare` mal eine Kachel, nach `y` mit `weit` Werten je Zeile.
+    pub fn rechnen(paare: &[f16], kachel: &[f16], zeilen: usize, y: &mut [f32], weit: usize) {
+        let n = paare.len() / (2 * ZEILEN);
+        assert!(da() && n > 0 && paare.len() == n * 2 * ZEILEN && kachel.len() == n * 2 * SPALTEN);
+        assert!((1..=ZEILEN).contains(&zeilen) && y.len() >= (zeilen - 1) * weit + SPALTEN);
+        // SAFETY: Alle Längen oben geprüft. `smstart` leert die Vektoren und Prädikate, deshalb gelten alle als überschrieben. Den
+        // Speicher des Rechenwerks (ZA) benutzt außerhalb dieses Blocks niemand auf diesem Faden.
+        unsafe {
+            asm!(
+                ".arch_extension sme2",
+                "smstart",
+                "ptrue p0.b",
+                "ptrue pn8.b",
+                "zero {{za}}",
+                // Vier Teiltafeln zu 16 mal 16; je Schritt kommen zu jeder die Produkte zweier Zeilen der Gewichte dazu.
+                "2:",
+                "ld1h {{z4.h-z7.h}}, pn8/z, [{w}]",
+                "ld1h {{z0.h}}, p0/z, [{x}]",
+                "fmopa za0.s, p0/m, p0/m, z0.h, z4.h",
+                "fmopa za1.s, p0/m, p0/m, z0.h, z5.h",
+                "fmopa za2.s, p0/m, p0/m, z0.h, z6.h",
+                "fmopa za3.s, p0/m, p0/m, z0.h, z7.h",
+                "add {x}, {x}, #64",
+                "add {w}, {w}, #256",
+                "subs {n}, {n}, #1",
+                "b.ne 2b",
+                "mov w12, #0",
+                "3:",
+                "st1w {{za0h.s[w12, 0]}}, p0, [{y}]",
+                "add {t}, {y}, #64",
+                "st1w {{za1h.s[w12, 0]}}, p0, [{t}]",
+                "add {t}, {y}, #128",
+                "st1w {{za2h.s[w12, 0]}}, p0, [{t}]",
+                "add {t}, {y}, #192",
+                "st1w {{za3h.s[w12, 0]}}, p0, [{t}]",
+                "add {y}, {y}, {weit}",
+                "add w12, w12, #1",
+                "cmp w12, {zeilen:w}",
+                "b.lo 3b",
+                "smstop",
+                x = inout(reg) paare.as_ptr() => _,
+                w = inout(reg) kachel.as_ptr() => _,
+                n = inout(reg) n => _,
+                y = inout(reg) y.as_mut_ptr() => _,
+                weit = in(reg) weit * 4,
+                zeilen = in(reg) zeilen,
+                t = out(reg) _,
+                out("x12") _,
+                out("v0") _, out("v1") _, out("v2") _, out("v3") _, out("v4") _, out("v5") _, out("v6") _, out("v7") _,
+                out("v8") _, out("v9") _, out("v10") _, out("v11") _, out("v12") _, out("v13") _, out("v14") _, out("v15") _,
+                out("v16") _, out("v17") _, out("v18") _, out("v19") _, out("v20") _, out("v21") _, out("v22") _, out("v23") _,
+                out("v24") _, out("v25") _, out("v26") _, out("v27") _, out("v28") _, out("v29") _, out("v30") _, out("v31") _,
+                out("p0") _, out("p1") _, out("p2") _, out("p3") _, out("p4") _, out("p5") _, out("p6") _, out("p7") _,
+                out("p8") _, out("p9") _, out("p10") _, out("p11") _, out("p12") _, out("p13") _, out("p14") _, out("p15") _,
+                options(nostack)
+            );
+        }
     }
 }
 
 #[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
 mod kern {
     use super::{SPALTEN, ZEILEN};
-    use half::{f16, slice::HalfFloatSliceExt};
+    use half::f16;
 
     pub fn da() -> bool {
         false
     }
 
     /// Dasselbe in schlichtem Rust, für die Tests.
-    pub fn rechnen_breit(paare: &[f32], kachel: &[f16], zeilen: usize, y: &mut [f32], weit: usize) {
+    pub fn rechnen(paare: &[f16], kachel: &[f16], zeilen: usize, y: &mut [f32], weit: usize) {
         for z in 0..zeilen {
             for s in 0..SPALTEN {
                 let schritte = paare.chunks_exact(2 * ZEILEN).zip(kachel.chunks_exact(2 * SPALTEN));
-                y[z * weit + s] = schritte.map(|(p, w)| p[2 * z] * w[2 * s].to_f32() + p[2 * z + 1] * w[2 * s + 1].to_f32()).sum();
+                y[z * weit + s] = schritte.map(|(p, w)| p[2 * z].to_f32() * w[2 * s].to_f32() + p[2 * z + 1].to_f32() * w[2 * s + 1].to_f32()).sum();
             }
         }
-    }
-
-    pub fn rechnen(paare: &[f16], kachel: &[f16], zeilen: usize, y: &mut [f32], weit: usize) {
-        rechnen_breit(&paare.to_f32_vec(), kachel, zeilen, y, weit);
     }
 }
 
@@ -274,9 +210,6 @@ mod tests {
             for gekachelt in [false, cfg!(not(target_os = "macos")) || kern::da()] {
                 let t = Tafel::in_form(&w, innen, gekachelt);
                 assert_eq!(t.mal(&x), soll);
-                assert_eq!(t.mal_breit(&x), soll);
-                let gedreht = (0..innen).flat_map(|i| w.chunks(innen).map(move |z| z[i])).collect();
-                assert!(gekachelt != kern::da() || Tafel::aus_zeilen(gedreht, innen).werte == t.werte);
                 assert_eq!(t.spalte(70).collect::<Vec<_>>(), w[70 * innen..71 * innen].to_f32_vec());
             }
         }
