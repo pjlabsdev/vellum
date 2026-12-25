@@ -159,6 +159,17 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
             aufnehmen(&f.fenster, &datei(&format!("haupt-{name}"), dunkel))?;
         }
     }
+    // Schmal, breit und wieder zurück: Der Umbruch muss jedes Mal folgen.
+    let zuerst = f.fenster.contentLayoutRect().size;
+    let klein = f.fenster.contentMinSize();
+    for (name, g) in [("schmal", klein), ("breit", NSSize::new(1300.0, 760.0)), ("zurueck", NSSize::new(zuerst.width, 680.0))] {
+        f.fenster.setContentSize(g);
+        for (seite, s) in seitenstaende().iter().filter(|s| ["seite-uebersicht", "seite-diktat", "seite-verlauf", "seite-modelle"].contains(&s.0)) {
+            f.zeigen(s, &tun);
+            warten(0.35);
+            aufnehmen(&f.fenster, &datei(&format!("breite-{name}-{seite}"), true))?;
+        }
+    }
     f.fenster.close();
     Ok(())
 }
@@ -184,7 +195,11 @@ pub fn alle(ordner: &Path) -> Result<(), String> {
     let (tun, felder): (Tun, _) = (Rc::new(|_| {}), seiten::Felder::neu(mtm));
     let mut alle = ansichten(mtm, &h);
     // Das Wörterbuch hat nur ein Paar Eingabefelder, deshalb steht es in genau einer Ansicht.
-    alle.extend(seitenstaende().iter().map(|(name, s)| (*name, seiten::bauen(mtm, &h, s, &tun, &felder))));
+    alle.extend(seitenstaende().iter().map(|(name, s)| {
+        let v = seiten::bauen(mtm, &h, s, &tun, &felder);
+        breite(&v, seiten::SPALTE);
+        (*name, v)
+    }));
     for (name, v) in alle {
         for dunkel in [false, true] {
             // Erst in einem Fenster zeichnen Schalter und Knöpfe vollständig; es wird nie gezeigt.

@@ -3,7 +3,7 @@ pub use super::flaeche::{Farbe, Flaeche, Fuellung};
 pub use super::kurve::Kurve;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::{NSArray, NSEdgeInsets, NSObjectProtocol, NSSize, NSString};
 use std::cell::RefCell;
@@ -130,13 +130,39 @@ pub fn text(mtm: MainThreadMarker, t: &str, s: Schrift, leise: bool) -> Retained
     f
 }
 
-/// Text, der umbricht, höchstens `breit` Punkte breit.
+define_class!(
+    // SAFETY: Überschrieben wird nur die Größe, der Aufruf geht an die Oberklasse weiter.
+    #[unsafe(super(NSTextField, NSControl, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumAbsatz"]
+    struct Absatz;
+
+    impl Absatz {
+        /// Der Umbruch folgt der Breite, die das Fenster gerade lässt.
+        #[unsafe(method(setFrameSize:))]
+        fn neue_groesse(&self, g: NSSize) {
+            // SAFETY: Aufruf der Oberklasse.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: g] };
+            if g.width > 0.0 && (self.preferredMaxLayoutWidth() - g.width).abs() > 0.5 {
+                self.setPreferredMaxLayoutWidth(g.width);
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Absatz {}
+);
+
+/// Text, der umbricht. `breit` gilt, bis die Anordnung die wirkliche Breite kennt.
 pub fn absatz(mtm: MainThreadMarker, t: &str, s: Schrift, leise: bool, breit: f64) -> Retained<NSTextField> {
-    let f = NSTextField::wrappingLabelWithString(&ns(t), mtm);
+    let _ = mtm;
+    // SAFETY: Die Klassenmethode erzeugt ein Objekt der Klasse, an der sie gerufen wird.
+    let f: Retained<Absatz> = unsafe { msg_send![Absatz::class(), wrappingLabelWithString: &*ns(t)] };
+    let f: Retained<NSTextField> = Retained::into_super(f);
     f.setFont(Some(&s.ns()));
     f.setTextColor(Some(&farbig(leise)));
     f.setPreferredMaxLayoutWidth(breit);
     f.setSelectable(false);
+    f.setContentCompressionResistancePriority_forOrientation(250.0, NSLayoutConstraintOrientation::Horizontal);
     f
 }
 
@@ -201,6 +227,20 @@ pub fn gleich_breit(mtm: MainThreadMarker, teile: &[&NSView], abstand: f64) -> R
     let s = reihe(mtm, teile, abstand);
     s.setDistribution(NSStackViewDistribution::FillEqually);
     s
+}
+
+/// Zeile, in der `worte` den Platz bekommt, den die anderen Teile lassen.
+pub fn fuellzeile(mtm: MainThreadMarker, links: &NSView, worte: &NSStackView, rechts: Option<&NSView>, abstand: f64) -> Retained<NSStackView> {
+    let mut teile: Vec<&NSView> = vec![links, worte];
+    if let Some(r) = rechts {
+        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
+        r.setContentHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
+        teile.push(r);
+    }
+    worte.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+    let z = reihe(mtm, &teile, abstand);
+    z.setDistribution(NSStackViewDistribution::Fill);
+    z
 }
 
 pub fn luft(mtm: MainThreadMarker) -> Retained<NSView> {
@@ -279,29 +319,9 @@ pub fn kachelkopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, wert:
 
 /// Kopf einer Seite: großes Symbol, der Zustand in Worten und rechts, was man damit tun kann.
 pub fn seitenkopf(mtm: MainThreadMarker, bild: &NSView, titel: &str, satz: &str, rechts: Option<&NSView>, breit: f64) -> Retained<NSView> {
-    let worte = spalte(mtm, &[&text(mtm, titel, Schrift::Titel, false), &absatz(mtm, satz, Schrift::Zeile, true, breit - 28.0 - 58.0 - rechts.map_or(0.0, |r| r.fittingSize().width + 14.0))], 2.0);
-    let (links, luft) = (reihe(mtm, &[bild, &worte], 14.0), luft(mtm));
-    let mut teile: Vec<&NSView> = vec![&links, &luft];
-    if let Some(r) = rechts {
-        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
-        teile.push(r);
-    }
-    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&reihe(mtm, &teile, 0.0), 14.0, 14.0, 14.0))
-}
-
-/// Zeile in der Seitenleiste des Hauptfensters, mit Zahl am Ende, wenn dort etwas zu tun ist.
-pub fn leistenzeile(mtm: MainThreadMarker, titel: &str, sym: &str, offen: usize, gewaehlt: bool, tat: impl Fn() + 'static) -> Retained<Flaeche> {
-    let s = symbol(mtm, sym, 13.0, &Farbe::Akzent.ns());
-    breite(&s, 20.0);
-    let (t, luft) = (text(mtm, titel, Schrift::Koerper, false), luft(mtm));
-    let zahl = (offen > 0).then(|| text(mtm, &offen.to_string(), Schrift::Unterzeile, true));
-    let mut teile: Vec<&NSView> = vec![&s, &t, &luft];
-    if let Some(z) = &zahl {
-        teile.push(z);
-    }
-    let f = Flaeche::neu(mtm, if gewaehlt { Fuellung::Zeigen } else { Fuellung::Leer }, 8.0).mit(&reihe(mtm, &teile, 6.0), 6.0, 8.0, 6.0);
-    f.knopf(&if offen > 0 { format!("{titel}, {offen} offen") } else { titel.into() }, Some(gewaehlt), tat);
-    f
+    let breit = breit - 28.0 - 58.0 - rechts.map_or(0.0, |r| r.fittingSize().width + 14.0);
+    let worte = volle_spalte(mtm, &[&text(mtm, titel, Schrift::Titel, false), &absatz(mtm, satz, Schrift::Zeile, true, breit)], 2.0);
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&fuellzeile(mtm, bild, &worte, rechts, 14.0), 14.0, 14.0, 14.0))
 }
 
 /// Hinweis auf orangem Grund, bei Bedarf mit Erklärung und dem Knopf, der hilft.
@@ -316,10 +336,13 @@ pub fn hinweis(mtm: MainThreadMarker, titel: &str, satz: Option<&str>, knopf: Op
     }
     teile.extend(knopf);
     let worte = spalte(mtm, &teile, 3.0);
+    for v in std::iter::once(&t).chain(&satz) {
+        an(&v.widthAnchor().constraintEqualToAnchor(&worte.widthAnchor()));
+    }
     if knopf.is_some() && let Some(t) = &satz {
         worte.setCustomSpacing_afterView(7.0, t);
     }
-    let r = reihe(mtm, &[&s, &worte], 8.0);
+    let r = fuellzeile(mtm, &s, &worte, None, 8.0);
     r.setAlignment(NSLayoutAttribute::Top);
     Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Orange), 12.0).mit(&r, 10.0, 12.0, 10.0)
 }

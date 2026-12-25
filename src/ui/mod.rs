@@ -7,6 +7,7 @@ pub mod film;
 pub mod flaeche;
 pub mod hud;
 pub mod kurve;
+pub mod leiste;
 pub mod platzprobe;
 pub mod popover;
 pub mod seiten;
@@ -22,6 +23,11 @@ pub enum Aktion {
     Modus(Modus),
     Kopieren(String),
     Seite(Seite),
+    /// Zur vorigen Seite oder wieder vor.
+    Zurueck,
+    Vor,
+    /// Setzt die Schreibmarke in die Suche im Verlauf.
+    Suchen,
     Beenden,
     Mikrofon,
     Bedienungshilfen,

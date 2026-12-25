@@ -1,17 +1,22 @@
 //! Das Hauptfenster: Seitenleiste, Werkzeugleiste mit Suche und rechts die gewählte Seite. Es entsteht erst beim ersten Öffnen.
 use super::bausteine::*;
+use super::leiste::{Besucht, Leiste};
 use super::seiten::{self, Felder, SPALTE};
 use super::{Aktion, Seite, Stand, Tun, popover};
 use crate::mac::diktat::Zustand;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::{NSArray, NSNotification, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 const LEISTE: f64 = 190.0;
+/// Platz links und rechts neben der Spalte.
+const RAND: f64 = 20.0;
+/// Breiter wird die Spalte nicht.
+const HOECHSTENS: f64 = 900.0;
 const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 680.0);
 
 define_class!(
@@ -33,6 +38,7 @@ define_class!(
 );
 
 struct WaechterDaten {
+    blaettern: Retained<NSToolbarItemGroup>,
     suche: Retained<NSSearchToolbarItem>,
     zu: Box<dyn Fn()>,
 }
@@ -57,8 +63,12 @@ define_class!(
     unsafe impl NSToolbarDelegate for Waechter {
         #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
         fn stueck(&self, _: &NSToolbar, name: &NSToolbarItemIdentifier, _: bool) -> Option<Retained<NSToolbarItem>> {
-            let s = &self.ivars().suche;
-            (*s.itemIdentifier() == *name).then(|| Retained::into_super(s.clone()))
+            let (b, s) = (&self.ivars().blaettern, &self.ivars().suche);
+            if *b.itemIdentifier() == *name {
+                Some(Retained::into_super(b.clone()))
+            } else {
+                (*s.itemIdentifier() == *name).then(|| Retained::into_super(s.clone()))
+            }
         }
 
         #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
@@ -77,14 +87,16 @@ impl Waechter {
     fn stuecke(&self) -> Retained<NSArray<NSToolbarItemIdentifier>> {
         // SAFETY: Konstanten von AppKit.
         let (trenner, luft) = unsafe { (NSToolbarSidebarTrackingSeparatorItemIdentifier, NSToolbarFlexibleSpaceItemIdentifier) };
-        NSArray::from_slice(&[trenner, luft, &self.ivars().suche.itemIdentifier()])
+        NSArray::from_slice(&[trenner, &self.ivars().blaettern.itemIdentifier(), luft, &self.ivars().suche.itemIdentifier()])
     }
 }
 
 pub struct Fenster {
     mtm: MainThreadMarker,
     pub fenster: Retained<NSWindow>,
-    leiste: Retained<Blatt>,
+    leiste: Leiste,
+    blaettern: Retained<NSToolbarItemGroup>,
+    besucht: RefCell<Besucht>,
     blatt: Retained<Blatt>,
     rollen: Retained<NSScrollView>,
     suche: Retained<NSSearchToolbarItem>,
@@ -94,8 +106,6 @@ pub struct Fenster {
     halter: RefCell<Halter>,
     /// Seite und Prüfwert dessen, was gerade zu sehen ist.
     zeigt: Cell<Option<(Seite, u64)>>,
-    /// Seite und offene Punkte, für die die Seitenleiste gebaut ist.
-    leiste_zeigt: Cell<Option<(Seite, [usize; 6])>>,
 }
 
 fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
@@ -142,7 +152,32 @@ impl Fenster {
         let (t, da) = (tun.clone(), feld.clone());
         fest.verbinden(&feld, move |_| t(Aktion::Suche(da.stringValue().to_string())));
 
-        let w = Waechter::alloc(mtm).set_ivars(WaechterDaten { suche: suche.clone(), zu: Box::new(zu) });
+        let t = tun.clone();
+        let ziel = fest.ziel(mtm, move |g| {
+            let vor = g.downcast_ref::<NSToolbarItemGroup>().is_some_and(|g| g.selectedIndex() == 1);
+            t(if vor { Aktion::Vor } else { Aktion::Zurueck });
+        });
+        let pfeile = ["chevron.left", "chevron.right"].map(|p| NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(p), None).unwrap_or_default());
+        // SAFETY: `los:` nimmt den Absender entgegen, das Ziel hält `fest`.
+        let blaettern = unsafe {
+            NSToolbarItemGroup::groupWithItemIdentifier_images_selectionMode_labels_target_action(
+                &ns("blaettern"),
+                &NSArray::from_retained_slice(&pfeile),
+                NSToolbarItemGroupSelectionMode::Momentary,
+                Some(&NSArray::from_retained_slice(&[ns("Zurück"), ns("Vorwärts")])),
+                Some(&ziel),
+                Some(sel!(los:)),
+                mtm,
+            )
+        };
+        blaettern.setNavigational(true);
+        blaettern.setAutovalidates(false);
+        for (p, name) in blaettern.subitems().iter().zip(["Zurück", "Vorwärts"]) {
+            p.setAutovalidates(false);
+            p.setToolTip(Some(&ns(name)));
+        }
+
+        let w = Waechter::alloc(mtm).set_ivars(WaechterDaten { blaettern: blaettern.clone(), suche: suche.clone(), zu: Box::new(zu) });
         // SAFETY: gewöhnliches `init`.
         let waechter: Retained<Waechter> = unsafe { msg_send![super(w), init] };
         let werkzeuge = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm), &ns("haupt"));
@@ -150,7 +185,7 @@ impl Fenster {
         werkzeuge.setAllowsUserCustomization(false);
         werkzeuge.setDisplayMode(NSToolbarDisplayMode::IconOnly);
 
-        let leiste = blatt(mtm);
+        let leiste = Leiste::neu(mtm);
         let rechts = blatt(mtm);
         rechts.setTranslatesAutoresizingMaskIntoConstraints(false);
         let rollen = NSScrollView::new(mtm);
@@ -163,7 +198,7 @@ impl Fenster {
         an(&rechts.widthAnchor().constraintEqualToAnchor(&sicht.widthAnchor()));
 
         let (links_c, rechts_c) = (NSViewController::new(mtm), NSViewController::new(mtm));
-        links_c.setView(&leiste);
+        links_c.setView(&leiste.ansicht);
         rechts_c.setView(&rollen);
         let teilung = NSSplitViewController::new(mtm);
         let links = NSSplitViewItem::sidebarWithViewController(&links_c);
@@ -184,16 +219,18 @@ impl Fenster {
         // Lage und Größe vom letzten Mal, falls es eines gab.
         fenster.setFrameAutosaveName(&ns("haupt"));
         fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
-        Self { mtm, fenster, leiste, blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None), leiste_zeigt: Cell::new(None) }
+        Self { mtm, fenster, leiste, blaettern, besucht: RefCell::default(), blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
     }
 
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
     pub fn zeigen(&self, s: &Stand, tun: &Tun) {
         // Die Übersicht sagt es selbst, groß und mit Symbol.
         self.fenster.setSubtitle(&ns(&if s.seite == Seite::Uebersicht { String::new() } else { popover::kurz(s) }));
-        let leiste = (s.seite, seiten::ALLE.map(|a| seiten::offen(s, a.0)));
-        if self.leiste_zeigt.replace(Some(leiste)) != Some(leiste) {
-            self.leiste_bauen(s, tun);
+        self.leiste.zeigen(s, tun);
+        self.besucht.borrow_mut().besuchen(s.seite);
+        let (zurueck, vor) = self.besucht.borrow().geht();
+        for (p, geht) in self.blaettern.subitems().iter().zip([zurueck, vor]) {
+            p.setEnabled(geht);
         }
         let neu = (s.seite, pruefwert(s));
         let vorher = self.zeigt.get();
@@ -212,6 +249,11 @@ impl Fenster {
         ersetzen(&self.blatt, &spalte);
         an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 16.0));
         an(&spalte.centerXAnchor().constraintEqualToAnchor(&self.blatt.centerXAnchor()));
+        // Breite Fenster geben den Seiten mehr Platz, bis die Zeilen schwer zu lesen wären.
+        let breit = spalte.widthAnchor().constraintEqualToAnchor_constant(&self.blatt.widthAnchor(), -2.0 * RAND);
+        breit.setPriority(900.0);
+        an(&breit);
+        an(&spalte.widthAnchor().constraintLessThanOrEqualToConstant(HOECHSTENS));
         an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -24.0));
         self.fenster.layoutIfNeeded();
         if !gleiche_seite {
@@ -233,31 +275,13 @@ impl Fenster {
         self.halter.replace(h);
     }
 
-    fn leiste_bauen(&self, s: &Stand, tun: &Tun) {
-        let mtm = self.mtm;
-        let mut zeilen: Vec<Retained<Flaeche>> = Vec::new();
-        let mut seiten = seiten::ALLE.iter();
-        for (i, (gruppe, anzahl)) in seiten::GRUPPEN.iter().enumerate() {
-            let t = text(mtm, gruppe, Schrift::UnterzeileMittel, true);
-            zeilen.push(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&t, if i == 0 { 0.0 } else { 12.0 }, 8.0, 3.0));
-            for &(seite, name, sym) in seiten.by_ref().take(*anzahl) {
-                let t = tun.clone();
-                zeilen.push(leistenzeile(mtm, name, sym, seiten::offen(s, seite), seite == s.seite, move || t(Aktion::Seite(seite))));
-            }
-        }
-        let zeilen: Vec<&NSView> = zeilen.iter().map(|z| &***z).collect();
-        let liste = volle_spalte(mtm, &zeilen, 1.0);
-        let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Klein, true);
-        ersetzen(&self.leiste, &liste);
-        self.leiste.addSubview(&fassung);
-        fassung.setTranslatesAutoresizingMaskIntoConstraints(false);
-        let frei = self.leiste.safeAreaLayoutGuide();
-        an(&liste.topAnchor().constraintEqualToAnchor_constant(&frei.topAnchor(), 6.0));
-        an(&fassung.bottomAnchor().constraintEqualToAnchor_constant(&frei.bottomAnchor(), -12.0));
-        for (v, rand) in [(&**liste, 10.0), (&***fassung, 18.0)] {
-            an(&v.leadingAnchor().constraintEqualToAnchor_constant(&frei.leadingAnchor(), rand));
-            an(&v.trailingAnchor().constraintEqualToAnchor_constant(&frei.trailingAnchor(), -rand));
-        }
+    /// Seite, zu der „Zurück“ oder „Vorwärts“ führt.
+    pub fn blaettern(&self, vor: bool) -> Option<Seite> {
+        self.besucht.borrow_mut().blaettern(vor)
+    }
+
+    pub fn suchen(&self) {
+        self.suche.beginSearchInteraction();
     }
 
     /// Das Wort ist aufgenommen, die Felder sind wieder frei.
@@ -272,6 +296,7 @@ impl Fenster {
         self.blatt.setSubviews(&NSArray::new());
         self.suche.searchField().setStringValue(&ns(""));
         self.halter.take();
+        self.besucht.take();
         self.zeigt.set(None);
     }
 }
