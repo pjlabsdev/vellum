@@ -1,0 +1,258 @@
+//! Hört das Diktat mit Cohere Transcribe 2 noch einmal, auf einem eigenen Faden und auf der Neural Engine. Damit am Ende nur
+//! der Schluss fehlt, hört es volle Stücke schon während der Aufnahme und in jeder Sprechpause alles bis dahin. Der Text des
+//! schnellen Modells dient ihm als Entwurf, das spart die meisten Durchgänge beim Schreiben.
+use crate::cohere::STUECK;
+use crate::cohere_gross::{CohereGross, FENSTER};
+use crate::schnitt::teilen;
+use crate::stille;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::time::{Duration, Instant};
+
+pub const TEILE: [&str; 4] = ["CohereEncoder.mlmodelc", "CohereCrossKV.mlmodelc", "CohereDecoderStep.mlmodelc", "tokenizer.json"];
+/// Nach dieser Pause gibt Vellum das Modell frei, denn geladen belegt es 2,4 GB. Neu geladen ist es in unter 1 s, während das nächste
+/// Diktat schon läuft; nur beim allerersten Mal richtet macOS es minutenlang ein.
+const BEHALTEN: Duration = Duration::from_secs(60);
+/// Ist das geladene Fenster zu diesem Teil gefüllt, kommt das nächste. Das dauert unter 1 s. Früher hieße, dass ein Diktat, das gerade noch
+/// gepasst hätte, im größeren und langsameren Fenster gehört wird. Stattdessen in Stücken von 10 s zu hören, wäre schneller, macht aber mehr
+/// Fehler, weil der Zusammenhang fehlt: 3,86 statt 3,01 % auf den 363 Aufnahmen des Entwicklungssatzes.
+const VOLL: f64 = 0.9;
+
+type Antwort = Result<String, String>;
+
+enum Auftrag {
+    Hoeren(Stueck),
+    /// Das Modell für Aufnahmen dieser Längen bereithalten.
+    Bereit(&'static [usize]),
+}
+
+struct Stueck {
+    ton: Vec<f32>,
+    entwurf: String,
+    an: Sender<Antwort>,
+    /// Gesetzt, wenn die Antwort niemanden mehr interessiert, bevor sie an der Reihe ist.
+    hinfaellig: Arc<AtomicBool>,
+}
+
+struct Offen {
+    antwort: Receiver<Antwort>,
+    hinfaellig: Arc<AtomicBool>,
+}
+
+impl Drop for Offen {
+    fn drop(&mut self) {
+        self.hinfaellig.store(true, Ordering::Relaxed);
+    }
+}
+
+pub struct Genau {
+    ordner: PathBuf,
+    los: Sender<Auftrag>,
+}
+
+pub fn da(ordner: &Path) -> bool {
+    TEILE.iter().all(|t| ordner.join(t).exists())
+}
+
+impl Genau {
+    pub fn starten(ordner: PathBuf) -> Result<Self, String> {
+        let (los, kommt) = channel();
+        let wo = ordner.clone();
+        std::thread::Builder::new().name("genau".into()).spawn(move || laufen(&kommt, &wo)).map_err(|e| e.to_string())?;
+        Ok(Self { ordner, los })
+    }
+
+    /// Lädt alle Fenster im Hintergrund, eines nach dem anderen. Beim ersten Mal nach der Installation richtet macOS sie dabei ein, das dauert
+    /// Minuten. Danach ist es bei jedem Start unnötig und belegte nur für eine gute Minute bis zu 3 GB.
+    pub fn vorbereiten(&self) {
+        if da(&self.ordner) && !eingerichtet(&self.ordner) {
+            let _ = self.los.send(Auftrag::Bereit(&FENSTER));
+        }
+    }
+
+    /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt.
+    pub fn zuhoeren(&self) -> Option<Zuhoeren> {
+        da(&self.ordner).then(|| {
+            let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
+            Zuhoeren { los: self.los.clone(), ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
+        })
+    }
+}
+
+/// Wofür macOS die Fenster eingerichtet hat: Es fängt bei einem neuen Programm und einem neuen System von vorn an.
+fn umgebung() -> Option<String> {
+    let programm = std::fs::metadata(std::env::current_exe().ok()?).and_then(|m| m.modified()).ok()?;
+    let system = std::fs::read_to_string("/System/Library/CoreServices/SystemVersion.plist").ok()?;
+    Some(format!("{programm:?}\n{system}"))
+}
+
+fn eingerichtet(ordner: &Path) -> bool {
+    // Räumt jemand die Caches auf, ist auch das Eingerichtete weg.
+    let cache = std::env::var_os("HOME").is_some_and(|h| Path::new(&h).join("Library/Caches/de.pjlabs.vellum2/com.apple.e5rt.e5bundlecache").exists());
+    cache && umgebung().is_some_and(|u| std::fs::read_to_string(ordner.join("eingerichtet")).is_ok_and(|e| e == u))
+}
+
+/// Ein laufendes Diktat aus Sicht des genauen Modells.
+pub struct Zuhoeren {
+    los: Sender<Auftrag>,
+    ab: usize,
+    /// Welches aus `FENSTER` zuletzt bestellt wurde.
+    fenster: usize,
+    offen: Vec<Offen>,
+    texte: RefCell<Vec<String>>,
+    vorgehoert: Option<Vorgehoert>,
+    /// Der Rest nach dem Ende ist schon bestellt.
+    alles: bool,
+}
+
+/// Der offene Rest, in einer Sprechpause schon einmal gehört.
+struct Vorgehoert {
+    bis: usize,
+    pegel: f32,
+    offen: Offen,
+    text: Option<Antwort>,
+}
+
+impl Vorgehoert {
+    fn gilt(&self, samples: &[f32]) -> bool {
+        stille::weiter_still(&samples[self.bis..], self.pegel)
+    }
+}
+
+impl Zuhoeren {
+    /// Hört, was schon feststeht: volle Stücke und in einer Sprechpause alles bis dahin. `samples` ist immer die ganze
+    /// Aufnahme bis jetzt, `entwurf` der schnelle Text dazu.
+    pub fn vorab(&mut self, samples: &[f32], entwurf: &str) {
+        self.volle(samples, entwurf);
+        let offen = (samples.len() - self.ab) as f64;
+        let passt = FENSTER.iter().position(|&f| offen < f as f64 * VOLL).unwrap_or(FENSTER.len() - 1);
+        if passt != self.fenster {
+            self.fenster = passt;
+            let _ = self.los.send(Auftrag::Bereit(&FENSTER[passt..=passt]));
+        }
+        if self.vorgehoert.as_ref().is_some_and(|v| !v.gilt(samples)) {
+            self.vorgehoert = None;
+        }
+        if self.vorgehoert.is_none() && let Some(pegel) = stille::pause(&samples[self.ab..], stille::VERDACHT) {
+            self.vorgehoert = Some(Vorgehoert { bis: samples.len(), pegel, offen: self.schicken(&stille::verlaengert(&samples[self.ab..]), entwurf), text: None });
+        }
+    }
+
+    /// In einer Pause: Ist die Antwort für alles bis dahin da? Dann wie weit sie reicht und der ganze Text, je Pause einmal. Auf bloßen
+    /// Verdacht hin kommt noch nichts, sonst stünde mitten im Satz kurz ein Punkt.
+    pub fn in_der_pause(&mut self, laenge: usize) -> Option<(usize, String)> {
+        let v = self.vorgehoert.as_mut().filter(|v| v.text.is_none() && laenge >= v.bis + stille::PAUSE - stille::VERDACHT)?;
+        v.text = v.offen.antwort.try_recv().ok();
+        let (bis, Some(Ok(neu))) = (v.bis, v.text.clone()) else { return None };
+        let mut alle = self.fertig(Duration::ZERO)?.ok()?;
+        if !alle.is_empty() {
+            alle.push(' ');
+        }
+        alle.push_str(neu.trim());
+        Some((bis, alle))
+    }
+
+    /// Wird gerade eine Pause gehört, deren Antwort noch aussteht?
+    pub fn wartet(&self) -> bool {
+        self.vorgehoert.as_ref().is_some_and(|v| v.text.is_none())
+    }
+
+    /// Nach dem Ende der Aufnahme: der Rest, wenn er nicht schon vorgehört ist.
+    pub fn rest(&mut self, samples: &[f32], entwurf: &str) {
+        if std::mem::replace(&mut self.alles, true) {
+            return;
+        }
+        self.volle(samples, entwurf);
+        let offen = match self.vorgehoert.take().filter(|v| v.gilt(samples)) {
+            Some(Vorgehoert { text: Some(t), .. }) => {
+                let (an, antwort) = channel();
+                let _ = an.send(t);
+                Offen { antwort, hinfaellig: Arc::default() }
+            }
+            Some(v) => v.offen,
+            None => self.schicken(&samples[self.ab..], entwurf),
+        };
+        self.offen.push(offen);
+    }
+
+    fn volle(&mut self, samples: &[f32], entwurf: &str) {
+        let ab = self.ab;
+        let teile = teilen(&samples[ab..], STUECK);
+        for t in &teile[..teile.len() - 1] {
+            self.vorgehoert = None;
+            let offen = self.schicken(&samples[ab + t.start..ab + t.end], entwurf);
+            self.offen.push(offen);
+            self.ab = ab + t.end;
+        }
+    }
+
+    fn schicken(&self, ton: &[f32], entwurf: &str) -> Offen {
+        let (an, antwort) = channel();
+        let hinfaellig = Arc::<AtomicBool>::default();
+        let _ = self.los.send(Auftrag::Hoeren(Stueck { ton: ton.to_vec(), entwurf: entwurf.into(), an, hinfaellig: hinfaellig.clone() }));
+        Offen { antwort, hinfaellig }
+    }
+
+    /// Der ganze Text, sobald alle Stücke da sind; `None`, wenn es länger dauert als `warten`.
+    pub fn fertig(&self, warten: Duration) -> Option<Antwort> {
+        let mut texte = self.texte.borrow_mut();
+        while let Some(r) = self.offen.get(texte.len()) {
+            match r.antwort.recv_timeout(warten) {
+                Ok(Ok(t)) => texte.push(t),
+                Ok(Err(e)) => return Some(Err(e)),
+                Err(RecvTimeoutError::Timeout) => return None,
+                Err(RecvTimeoutError::Disconnected) => return Some(Err("Das genaue Modell antwortet nicht.".into())),
+            }
+        }
+        let texte: Vec<&str> = texte.iter().map(|t| t.trim()).filter(|t| !t.is_empty()).collect();
+        Some(Ok(texte.join(" ")))
+    }
+}
+
+fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path) {
+    crate::vorrang::nehmen();
+    let mut modell: Option<CohereGross> = None;
+    loop {
+        let r = if modell.is_some() { kommt.recv_timeout(BEHALTEN) } else { kommt.recv().map_err(|_| RecvTimeoutError::Disconnected) };
+        let a = match r {
+            Ok(Auftrag::Hoeren(s)) if s.hinfaellig.load(Ordering::Relaxed) => continue,
+            Ok(a) => a,
+            Err(RecvTimeoutError::Timeout) => {
+                modell = None;
+                crate::speicher::zurueckgeben();
+                continue;
+            }
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let uhr = Instant::now();
+        let geladen = match modell.as_mut() {
+            Some(m) => Ok(m),
+            None => CohereGross::laden(ordner).map(|m| {
+                // Beim Auspacken der Gewichte fällt viel an, das niemand mehr braucht.
+                crate::speicher::zurueckgeben();
+                modell.insert(m)
+            }),
+        };
+        let laden = uhr.elapsed();
+        match a {
+            // Ein Fehler zeigt sich beim Hören noch einmal, dort hat er einen Empfänger.
+            Auftrag::Bereit(laengen) => {
+                let uhr = Instant::now();
+                let r = geladen.and_then(|m| laengen.iter().try_for_each(|&l| m.bereithalten(l)));
+                if r.is_ok() && laengen.len() == FENSTER.len() && let Some(u) = umgebung() {
+                    let _ = std::fs::write(ordner.join("eingerichtet"), u);
+                }
+                if std::env::var_os("VELLUM_ZEITEN").is_some() {
+                    eprintln!("Fenster für {:.0} s nach {:.0} ms bereit", laengen[0] as f64 / 16_000.0, (uhr.elapsed() + laden).as_secs_f64() * 1000.0);
+                }
+            }
+            Auftrag::Hoeren(s) => {
+                // Wartet niemand mehr, weil schon das nächste Diktat läuft, ist die Antwort ohne Belang.
+                let _ = s.an.send(geladen.and_then(|m| m.erkennen(&s.ton, &s.entwurf)));
+            }
+        }
+    }
+}

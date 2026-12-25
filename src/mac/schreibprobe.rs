@@ -1,0 +1,70 @@
+//! `vellum --schreibprobe KENNUNG DATEI`: schreibt mit demselben Weg wie ein Diktat in das Feld im Fokus und notiert, was ankam.
+//! Läuft in der App selbst, weil nur sie die Freigabe dafür hat. In ein Feld, in dem schon etwas steht, schreibt die Probe nie.
+use super::einfuegen::{self, vorn};
+use crate::live::{Sitzung, Zielfeld};
+use std::fmt::Write;
+use std::time::{Duration, Instant};
+
+const SCHRITTE: [&str; 5] = [
+    "Heute prüfen wir",
+    "Heute prüfen wir die Größe von zwölf Übungen",
+    "Heute prüfen wir die Größe von zwölf Übungen und",
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben",
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.",
+];
+
+pub fn laufen(kennung: &str, datei: &str) {
+    let mut b = String::new();
+    let r = proben(kennung, &mut b);
+    let _ = writeln!(b, "{kennung}: {}", r.map_or_else(|e| format!("FEHLER {e}"), |()| "gut".into()));
+    if let Err(e) = std::fs::write(datei, b) {
+        eprintln!("{datei}: {e}");
+    }
+}
+
+fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
+    let bis = Instant::now() + Duration::from_secs(8);
+    while vorn().is_none_or(|v| v.kennung != kennung) {
+        if Instant::now() > bis {
+            return Err("App nicht vorn".into());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    for (runde, zurueck) in [("zurücknehmen", true), ("stehen lassen", false)] {
+        let uhr = Instant::now();
+        let z = einfuegen::ziel().map_err(|e| format!("kein Ziel: {e:?}, {}", einfuegen::befund()))?;
+        let _ = writeln!(b, "{kennung}: Feld gefunden nach {:.0} ms", uhr.elapsed().as_secs_f64() * 1000.0);
+        let mut feld = z.feld;
+        if feld.lesen().is_none_or(|s| s.text.iter().any(|c| *c != 10)) {
+            return Err(format!("Feld nicht leer oder nicht lesbar, {}", einfuegen::befund()));
+        }
+        let mut s = Sitzung::beginnen(feld).map_err(|e| format!("{runde}: Beginn {e:?}"))?;
+        let mut zeiten = Vec::new();
+        for t in SCHRITTE {
+            let uhr = Instant::now();
+            if z.am_ende && t != SCHRITTE[4] {
+                continue;
+            }
+            if let Err(e) = s.setzen(t) {
+                // Derselbe Ausweg wie im Diktat, wenn ein Webfeld alles nur weiterreicht.
+                let schon = s.verschluckt().filter(|_| z.nur_hinten).ok_or_else(|| format!("{runde}: „{t}“ {e:?}, {}", einfuegen::befund()))?;
+                let _ = writeln!(b, "{kennung}: verschluckt, weiter mit Tasten");
+                let feld: Box<dyn Zielfeld> = Box::new(super::tasten::Tasten::neu(z.pid, true, &schon));
+                s = Sitzung::fortsetzen(feld, &schon).ok_or("Fenster gewechselt")?;
+            }
+            zeiten.push(format!("{:.1}", uhr.elapsed().as_secs_f64() * 1000.0));
+            // So viel Abstand wie zwischen zwei Zwischenständen.
+            std::thread::sleep(Duration::from_millis(80));
+        }
+        let _ = writeln!(b, "{kennung}: {runde}, nur hinten {}, am Ende {}, ms je Schritt {}", z.nur_hinten, z.am_ende, zeiten.join(" "));
+        // Ohne Rücktaste lässt sich nichts zurücknehmen; dann zählt die eine Runde.
+        if z.am_ende {
+            break;
+        }
+        if zurueck {
+            s.zuruecknehmen().map_err(|e| format!("Zurücknehmen {e:?}"))?;
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+    Ok(())
+}

@@ -1,0 +1,124 @@
+//! Das Ende eines Diktats: den genauen Text holen, einsetzen und merken.
+use super::super::genau::Zuhoeren;
+use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand};
+use crate::abschluss;
+use crate::korrektur;
+use crate::live::{Sitzung, Zielfeld};
+use crate::mitschrift::Mitschrift;
+use crate::stille;
+use crate::verlauf::{Verlauf, jetzt};
+use std::time::{Duration, Instant};
+
+/// So lange darf das genaue Modell nach dem Ende brauchen, etwa wenn es erst geladen wird. Danach bleibt der schnelle Text.
+const GEDULD: Duration = Duration::from_secs(6);
+/// So lange wartet das Ende auf den genauen Text allein. Das meiste steht ja schon mitgeschrieben da; mit dem schnellen Modell noch einmal
+/// zu hören, hielte den genauen nur auf. So kam er bei einem Diktat von 11,6 s erst nach 424 ms, während nebenher ein Genom gerechnet wurde.
+const GLEICH: Duration = Duration::from_millis(500);
+
+impl Arbeiter {
+    /// Der genaue Text, falls er gleich da ist. Das schnelle Modell hört den Schluss dann gar nicht mehr: Beide teilen sich die Neural
+    /// Engine, und sein Text stünde nur für einen Augenblick da.
+    fn gleich_genau(&mut self, m: &Mitschrift, samples: &[f32], zuhoeren: &mut Option<Zuhoeren>) -> Option<String> {
+        let (z, entwurf) = (zuhoeren.as_mut()?, m.text());
+        if entwurf.is_empty() {
+            return None;
+        }
+        z.rest(samples, &entwurf);
+        let genau = z.fertig(GLEICH)?;
+        if std::env::var_os("VELLUM_ZEITEN").is_some() {
+            let n = |t: &str| t.split_whitespace().count();
+            eprintln!("genau: {:?}, fest bis {:.1} s", genau.as_ref().map(|g| (n(&entwurf), n(g), abschluss::waehlen(&entwurf, g))), m.bis() as f64 / 16_000.0);
+        }
+        // Ob gut oder verworfen, mehr kommt nicht.
+        *zuhoeren = None;
+        let genau = korrektur::anwenden(&self.e.korrekturen, &genau.ok()?).trim().to_string();
+        abschluss::waehlen(&entwurf, &genau).then_some(genau)
+    }
+
+    pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut am_ende: Option<Sitzung<Box<dyn Zielfeld>>>, mut zuhoeren: Option<Zuhoeren>) {
+        self.zeigen(|l| (l.zustand, l.ton) = (Zustand::Erkennt, None));
+        let uhr = Instant::now();
+        let ms = || uhr.elapsed().as_secs_f64() * 1000.0;
+        let kurz = samples.len() < MINDESTENS;
+        let genau = if kurz { None } else { self.gleich_genau(&m, &samples, &mut zuhoeren) };
+        let gleich = genau.is_some();
+        let text = match genau {
+            Some(t) => Ok(t),
+            None if kurz => Ok(String::new()),
+            None => self.erkennen(&mut m, &samples).map(|_| m.text()),
+        };
+        let erkannt = ms();
+        let mut text = match text {
+            Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
+            r => {
+                if let Some(s) = sitzung.as_mut() {
+                    let _ = s.zuruecknehmen();
+                }
+                return self.fertig(|l| {
+                    l.text.clear();
+                    l.hinweis = Some(r.err().map_or("Keine Sprache erkannt.".into(), |e| format!("Erkennung fehlgeschlagen: {e}")));
+                });
+            }
+        };
+        let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&text));
+        let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&text).is_ok()) || self.weitertippen(&mut sitzung, web);
+        let drin = ms();
+        if let Some(genau) = zuhoeren.and_then(|mut z| {
+            z.rest(&samples, &text);
+            self.zeigen(|l| l.text = text.clone());
+            self.abwarten(z)
+        }) {
+            let genau = korrektur::anwenden(&self.e.korrekturen, &genau).trim().to_string();
+            if genau != text && abschluss::waehlen(&text, &genau) {
+                // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
+                if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&genau) > ZURUECK_IM_WEB)) {
+                    let _ = s.setzen(&genau);
+                }
+                text = genau;
+            }
+        }
+        if let Some(s) = am_ende.as_mut() {
+            eingefuegt = s.setzen(&text).is_ok();
+        }
+        if std::env::var_os("VELLUM_ZEITEN").is_some() {
+            let s = samples.len() as f64 / 16_000.0;
+            let still = stille::still_am_ende(&samples) as f64 / 16.0;
+            eprintln!("{s:.1} s Ton, davon am Ende {still:.0} ms still: erkannt {erkannt:.0} ms (gleich genau: {gleich}), im Feld {drin:.0} ms ({aufwand} Zeichen zurück, Web {web}), fertig {:.0} ms", ms());
+        }
+        let unklar = sitzung.as_ref().is_some_and(|s| s.unbestaetigt());
+        let gemerkt = if self.e.verlauf { Verlauf::neu(&self.ordner, self.e.aufbewahrung).anfuegen(&text, jetzt()) } else { Ok(()) };
+        self.fertig(|l| {
+            l.text = text;
+            l.erkennung_ms = Some(erkannt);
+            l.nicht_eingefuegt = !eingefuegt;
+            if unklar {
+                l.hinweis = Some("Ob der Text im Zielfeld ankam, ließ sich nicht prüfen. Hier steht er vollständig.".into());
+            } else if !eingefuegt && l.hinweis.is_none() {
+                l.hinweis = Some("Der Text wurde nicht eingefügt und lässt sich hier kopieren.".into());
+            } else if let Err(e) = gemerkt {
+                l.hinweis = Some(e);
+            }
+        });
+    }
+
+    /// Wartet auf das genaue Modell. Escape oder ein neues Diktat beenden das Warten; der schnelle Text steht ja schon da.
+    fn abwarten(&mut self, z: Zuhoeren) -> Option<String> {
+        let bis = Instant::now() + GEDULD;
+        while Instant::now() < bis {
+            if let Some(r) = z.fertig(Duration::from_millis(15)) {
+                return r.ok();
+            }
+            match self.kommt.try_recv() {
+                Ok(b @ Befehl::Start) => {
+                    self.vorgemerkt = Some(b);
+                    return None;
+                }
+                Ok(Befehl::Abbruch) => return None,
+                Ok(Befehl::Neu(e)) => self.e = *e,
+                Ok(Befehl::Laden) => self.vorgemerkt = Some(Befehl::Laden),
+                Ok(Befehl::Stopp) | Err(_) => {}
+            }
+        }
+        None
+    }
+}

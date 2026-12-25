@@ -1,0 +1,145 @@
+//! Der Wortteil von Parakeet TDT, ganz in Rust: zwei LSTM-Schichten als Gedächtnis und das Netz, das aus Klang und
+//! Gedächtnis das nächste Wortstück und seine Dauer wählt.
+//!
+//! Core ML bräuchte dafür zwei Aufrufe je Wortstück. Der Klangteil wird hier für alle Rahmen auf einmal umgerechnet,
+//! damit bleibt je Schritt nur eine kleine Matrix übrig.
+use crate::algebra::{groesster, mal_transponiert, mal_vektor};
+use crate::gewichte::Gewichte;
+use std::path::Path;
+
+pub const KLANG: usize = 1024;
+const H: usize = 640;
+const STUECKE: usize = 8193;
+pub const LEER: usize = 8192;
+const AUSGANG: usize = STUECKE + 5;
+/// Mehr Stücke in einem Rahmen (80 ms) gibt es in echter Sprache nicht; das schützt vor Endlosschleifen.
+const HOECHSTENS_JE_RAHMEN: usize = 10;
+
+struct Lstm {
+    ein: Vec<f32>,
+    rueck: Vec<f32>,
+    schwelle: Vec<f32>,
+}
+
+#[derive(Clone)]
+pub struct Zustand {
+    h: [Vec<f32>; 2],
+    c: [Vec<f32>; 2],
+    /// Beitrag des Gedächtnisses zur Entscheidung, schon umgerechnet.
+    vorhersage: Vec<f32>,
+}
+
+pub struct Tdt {
+    einbettung: Vec<f32>,
+    schichten: [Lstm; 2],
+    klang: (Vec<f32>, Vec<f32>),
+    gedaechtnis: (Vec<f32>, Vec<f32>),
+    ausgang: (Vec<f32>, Vec<f32>),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stueck {
+    pub id: u32,
+    pub rahmen: u32,
+}
+
+fn sigmoid(x: f32) -> f32 {
+    1.0 / (1.0 + (-x).exp())
+}
+
+impl Lstm {
+    fn schritt(&self, x: &[f32], h: &mut [f32], c: &mut [f32]) {
+        let mut t = self.schwelle.clone();
+        mal_vektor(&self.ein, x, &mut t);
+        mal_vektor(&self.rueck, h, &mut t);
+        // Reihenfolge im Core-ML-Paket: Eingang, Vergessen, Ausgang, Zelle.
+        let (i, rest) = t.split_at(H);
+        let (f, rest) = rest.split_at(H);
+        let (o, z) = rest.split_at(H);
+        for k in 0..H {
+            c[k] = sigmoid(f[k]) * c[k] + sigmoid(i[k]) * z[k].tanh();
+            h[k] = sigmoid(o[k]) * c[k].tanh();
+        }
+    }
+}
+
+impl Tdt {
+    pub fn laden(ordner: &Path) -> Result<Self, String> {
+        let d = Gewichte::laden(&ordner.join("Decoder.mlmodelc"))?;
+        let j = Gewichte::laden(&ordner.join("JointDecisionv3.mlmodelc"))?;
+        let lstm = |a: u8, b: u8, s: u8| -> Result<Lstm, String> {
+            Ok(Lstm {
+                ein: d.f16(&format!("concat_{a}_to_fp16"), &[4 * H, H])?,
+                rueck: d.f16(&format!("concat_{b}_to_fp16"), &[4 * H, H])?,
+                schwelle: d.f16(&format!("concat_{s}_to_fp16"), &[4 * H])?,
+            })
+        };
+        let paar = |name: &str, aus: usize, ein: usize| -> Result<_, String> {
+            Ok((
+                j.f16(&format!("joint_module_{name}_weight_to_fp16"), &[aus, ein])?,
+                j.f16(&format!("joint_module_{name}_bias_to_fp16"), &[aus])?,
+            ))
+        };
+        Ok(Self {
+            einbettung: d.f16("module_prediction_embed_weight_to_fp16", &[STUECKE, H])?,
+            schichten: [lstm(1, 2, 0)?, lstm(4, 5, 3)?],
+            klang: paar("enc", H, KLANG)?,
+            gedaechtnis: paar("pred", H, H)?,
+            ausgang: paar("joint_net_2", AUSGANG, H)?,
+        })
+    }
+
+    pub fn anfang(&self) -> Zustand {
+        let leer = || [vec![0.0; H], vec![0.0; H]];
+        let mut z = Zustand { h: leer(), c: leer(), vorhersage: vec![0.0; H] };
+        self.merken(&mut z, LEER);
+        z
+    }
+
+    pub fn merken(&self, z: &mut Zustand, id: usize) {
+        self.schichten[0].schritt(&self.einbettung[id * H..][..H], &mut z.h[0], &mut z.c[0]);
+        let x = z.h[0].clone();
+        self.schichten[1].schritt(&x, &mut z.h[1], &mut z.c[1]);
+        z.vorhersage.copy_from_slice(&self.gedaechtnis.1);
+        mal_vektor(&self.gedaechtnis.0, &z.h[1], &mut z.vorhersage);
+    }
+
+    /// Ausgabe der letzten Schicht, für den Abgleich mit dem Core-ML-Paket.
+    pub fn letzte_schicht(z: &Zustand) -> &[f32] {
+        &z.h[1]
+    }
+
+    /// `klang`: Rahmen für Rahmen je 1024 Werte. Gibt die Stücke mit ihrem Rahmen zurück und führt den Zustand fort.
+    pub fn lesen(&self, klang: &[f32], z: &mut Zustand) -> Vec<Stueck> {
+        let rahmen = klang.len() / KLANG;
+        let mut hoeren = vec![0.0; rahmen * H];
+        mal_transponiert(&klang[..rahmen * KLANG], &self.klang.0, KLANG, &mut hoeren);
+        let mut stuecke = Vec::new();
+        let (mut t, mut im_rahmen) = (0, 0);
+        let mut innen = vec![0.0f32; H];
+        let mut wahl = vec![0.0f32; AUSGANG];
+        while t < rahmen {
+            for (k, x) in innen.iter_mut().enumerate() {
+                *x = (hoeren[t * H + k] + self.klang.1[k] + z.vorhersage[k]).max(0.0);
+            }
+            wahl.copy_from_slice(&self.ausgang.1);
+            mal_vektor(&self.ausgang.0, &innen, &mut wahl);
+            let id = groesster(&wahl[..STUECKE]);
+            let dauer = groesster(&wahl[STUECKE..]);
+            if id == LEER {
+                t += dauer.max(1);
+                im_rahmen = 0;
+                continue;
+            }
+            stuecke.push(Stueck { id: id as u32, rahmen: t as u32 });
+            self.merken(z, id);
+            t += dauer;
+            im_rahmen = if dauer == 0 { im_rahmen + 1 } else { 0 };
+            if im_rahmen >= HOECHSTENS_JE_RAHMEN {
+                t += 1;
+                im_rahmen = 0;
+            }
+        }
+        stuecke
+    }
+}

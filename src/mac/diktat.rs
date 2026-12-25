@@ -1,0 +1,320 @@
+//! Der Ablauf eines Diktats auf einem eigenen Faden: aufnehmen, laufend erkennen, einfügen, merken.
+mod ende;
+use super::aufnahme::{self, Aufnahme, Freigabe, Ton};
+use super::einfuegen::{self, KeinFeld};
+use super::tasten::Tasten;
+use super::genau::{Genau, Zuhoeren};
+use crate::abschluss;
+use crate::coreml::Einheit;
+use crate::einstellungen::Einstellungen;
+use crate::korrektur;
+use crate::mitschrift::Mitschrift;
+use crate::live::{Ende, Sitzung, Zielfeld};
+use crate::parakeet::{FENSTER, Parakeet};
+use crate::stabil::frisch;
+use crate::stille;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+/// Abstand der Zwischenstände. Einer kostet rund 55 ms auf der Neural Engine; dauert es länger, bleibt mindestens `ATEM` Pause.
+/// Mit 80 statt 250 ms steht ein Wort im Mittel 90 statt 163 ms nach dem Aussprechen da (samt `stabil`).
+const TAKT: Duration = Duration::from_millis(80);
+const ATEM: Duration = Duration::from_millis(8);
+/// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
+const GENUG: usize = 4;
+/// Kürzere Aufnahmen sind ein versehentlicher Druck, kein Diktat.
+const MINDESTENS: usize = 16_000 * 3 / 10;
+/// Webeditoren nehmen Korrekturen nur Taste für Taste an. Mehr Zeichen zurückzugehen, stört mehr, als es hilft.
+const ZURUECK_IM_WEB: usize = 300;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Zustand {
+    Laedt,
+    OhneModell,
+    Bereit,
+    Aufnahme,
+    Erkennt,
+}
+
+/// Was die Oberfläche zeigt.
+#[derive(Clone)]
+pub struct Lage {
+    pub zustand: Zustand,
+    pub text: String,
+    pub ziel: Option<String>,
+    pub hinweis: Option<String>,
+    /// Das letzte Diktat steht nicht im Zielfeld, sondern wartet hier darauf, kopiert zu werden.
+    pub nicht_eingefuegt: bool,
+    pub erkennung_ms: Option<f64>,
+    pub ton: Option<Ton>,
+    pub seit: Option<Instant>,
+}
+
+enum Befehl {
+    Start,
+    Stopp,
+    Abbruch,
+    Neu(Box<Einstellungen>),
+    Laden,
+}
+
+#[derive(Clone)]
+pub struct Diktat {
+    befehle: Sender<Befehl>,
+    lage: Arc<Mutex<Lage>>,
+}
+
+fn sperren(m: &Mutex<Lage>) -> MutexGuard<'_, Lage> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+impl Diktat {
+    /// `geaendert` läuft auf dem Faden des Diktats, sobald sich die Lage ändert.
+    pub fn starten(ordner: PathBuf, modell: PathBuf, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
+        let (befehle, kommt) = channel();
+        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erkennung_ms: None, ton: None, seit: None };
+        let lage = Arc::new(Mutex::new(lage));
+        let mut arbeiter = Arbeiter { kommt, lage: lage.clone(), geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0 };
+        std::thread::Builder::new().name("diktat".into()).spawn(move || arbeiter.laufen()).map_err(|e| e.to_string())?;
+        Ok(Self { befehle, lage })
+    }
+
+    pub fn lage(&self) -> Lage {
+        sperren(&self.lage).clone()
+    }
+
+    /// Der Ton der laufenden Aufnahme, ohne den Rest der Lage zu kopieren.
+    pub fn ton(&self) -> Option<Ton> {
+        sperren(&self.lage).ton.clone()
+    }
+
+    // Der Arbeiter endet nur mit dem Programm, ein Sendefehler ist dann ohne Belang.
+    pub fn start(&self) {
+        let _ = self.befehle.send(Befehl::Start);
+    }
+    pub fn stopp(&self) {
+        let _ = self.befehle.send(Befehl::Stopp);
+    }
+    pub fn abbruch(&self) {
+        let _ = self.befehle.send(Befehl::Abbruch);
+    }
+    pub fn einstellen(&self, e: Einstellungen) {
+        let _ = self.befehle.send(Befehl::Neu(Box::new(e)));
+    }
+    /// Das Modell ist neu da, etwa nach dem Herunterladen.
+    pub fn laden(&self) {
+        let _ = self.befehle.send(Befehl::Laden);
+    }
+}
+
+struct Arbeiter {
+    kommt: Receiver<Befehl>,
+    lage: Arc<Mutex<Lage>>,
+    geaendert: Box<dyn Fn() + Send>,
+    ordner: PathBuf,
+    modell: PathBuf,
+    genau: Genau,
+    /// Ein neues Diktat, das begann, während das vorige noch genauer gehört wurde.
+    vorgemerkt: Option<Befehl>,
+    e: Einstellungen,
+    erkenner: Option<Parakeet>,
+    /// Die App, in die das laufende Diktat schreibt.
+    ziel_pid: i32,
+}
+
+/// Alle Teile des Modells liegen vor.
+pub fn modell_da(ordner: &Path) -> bool {
+    ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
+}
+
+impl Arbeiter {
+    fn zeigen(&self, aendern: impl FnOnce(&mut Lage)) {
+        aendern(&mut sperren(&self.lage));
+        (self.geaendert)();
+    }
+
+    fn laufen(&mut self) {
+        crate::vorrang::nehmen();
+        self.laden();
+        while let Some(b) = self.vorgemerkt.take().or_else(|| self.kommt.recv().ok()) {
+            match b {
+                Befehl::Start if self.erkenner.is_some() => self.diktieren(),
+                Befehl::Neu(e) => {
+                    if e.genau && !self.e.genau {
+                        self.genau.vorbereiten();
+                    }
+                    self.e = *e;
+                }
+                Befehl::Laden => self.laden(),
+                Befehl::Start => self.zeigen(|l| l.hinweis = Some("Das Sprachmodell ist noch nicht geladen.".into())),
+                Befehl::Stopp | Befehl::Abbruch => {}
+            }
+        }
+    }
+
+    fn laden(&mut self) {
+        if !modell_da(&self.modell) {
+            self.zeigen(|l| l.zustand = Zustand::OhneModell);
+            return;
+        }
+        self.zeigen(|l| l.zustand = Zustand::Laedt);
+        // Einmal warmlaufen, damit nicht das erste Diktat das Einrichten bezahlt.
+        let geladen = Parakeet::laden(&self.modell, Einheit::CpuUndNeuralEngine).and_then(|mut p| p.erkennen(&[0.0; 16_000]).map(|_| p));
+        match geladen {
+            Ok(p) => {
+                self.erkenner = Some(p);
+                if self.e.genau {
+                    self.genau.vorbereiten();
+                }
+                self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::Bereit, None));
+            }
+            Err(e) => self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, Some(format!("Das Sprachmodell lässt sich nicht laden: {e}")))),
+        }
+    }
+
+    /// Hört mit dem schnellen Modell weiter. Zurück kommt, wie viele Wörter am Ende noch zu frisch sind.
+    fn erkennen(&mut self, m: &mut Mitschrift, samples: &[f32]) -> Result<usize, String> {
+        let p = self.erkenner.as_mut().ok_or("Kein Sprachmodell")?;
+        let mut neu = 0;
+        m.hoeren(samples, FENSTER, |s| {
+            let (text, enden) = p.mit_zeiten(s)?;
+            neu = frisch(&enden, s.len() as f64 / 16_000.0);
+            Ok(text)
+        }, |t| korrektur::anwenden(&self.e.korrekturen, t))?;
+        Ok(neu)
+    }
+
+    fn diktieren(&mut self) {
+        match aufnahme::freigabe() {
+            Freigabe::Erteilt => {}
+            Freigabe::Offen => {
+                aufnahme::erbitten(|_| {});
+                return;
+            }
+            Freigabe::Verweigert => {
+                self.zeigen(|l| l.hinweis = Some("Vellum darf das Mikrofon nicht benutzen. Freigeben kannst du es in den Systemeinstellungen unter Datenschutz.".into()));
+                return;
+            }
+        }
+        // Zuerst das Mikrofon, dann das Zielfeld suchen, damit die erste Silbe nicht fehlt.
+        let aufnahme = match Aufnahme::starten() {
+            Ok(a) => a,
+            Err(e) => return self.zeigen(|l| l.hinweis = Some(e)),
+        };
+        let ton = aufnahme.ton();
+        self.zeigen(|l| {
+            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
+        });
+        let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren()).flatten();
+        let (mut sitzung, mut web, mut am_ende) = (None, false, None);
+        match einfuegen::ziel() {
+            Ok(z) => {
+                (web, self.ziel_pid) = (z.nur_hinten, z.pid);
+                sitzung = Sitzung::beginnen(z.feld).ok();
+                if z.am_ende {
+                    am_ende = sitzung.take();
+                }
+                self.zeigen(|l| l.ziel = Some(z.app));
+            }
+            Err(KeinFeld::Kennwort) => {
+                aufnahme.stoppen();
+                return self.fertig(|l| l.hinweis = Some("In Kennwortfelder diktiert Vellum nicht.".into()));
+            }
+            Err(KeinFeld::KeinTextfeld) => self.zeigen(|l| l.hinweis = Some("Kein Textfeld ausgewählt. Der Text bleibt hier und lässt sich kopieren.".into())),
+            Err(KeinFeld::OhneFreigabe) => self.zeigen(|l| l.hinweis = Some("Zum Einfügen fehlt die Freigabe. Klick im Vellum-Menü auf „Einfügen“. Der Text bleibt hier.".into())),
+        }
+        let mut mitschrift = Mitschrift::default();
+        if self.mitschreiben(&ton, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
+            self.abschliessen(aufnahme.stoppen(), mitschrift, sitzung, web, am_ende, zuhoeren);
+        } else {
+            aufnahme.stoppen();
+            let zurueck = sitzung.map_or(Ok(()), |mut s| s.zuruecknehmen());
+            self.fertig(|l| {
+                l.text.clear();
+                l.hinweis = zurueck.is_err().then(|| "Abgebrochen. Der bisherige Text steht noch im Zielfeld.".into());
+            });
+        }
+    }
+
+    /// Zeigt Zwischenstände, bis die Aufnahme endet. `false` heißt abgebrochen.
+    fn mitschreiben(&mut self, ton: &Ton, m: &mut Mitschrift, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, zuhoeren: &mut Option<Zuhoeren>) -> bool {
+        let (mut naechster, mut gehoert, mut fehler) = (Instant::now() + TAKT, 0, 0);
+        // Beginn und Pegel der laufenden Sprechpause und wie oft sie schon gehört wurde.
+        let mut pause: Option<(usize, f32, usize)> = None;
+        loop {
+            match self.kommt.recv_timeout(naechster.saturating_duration_since(Instant::now())) {
+                Ok(Befehl::Stopp) => return true,
+                Ok(Befehl::Abbruch) | Err(RecvTimeoutError::Disconnected) => return false,
+                Ok(Befehl::Neu(e)) => {
+                    self.e = *e;
+                    continue;
+                }
+                Ok(Befehl::Start | Befehl::Laden) => continue,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+            let beginn = Instant::now();
+            let laenge = ton.laenge();
+            let samples = if laenge >= MINDESTENS && laenge > gehoert { ton.alles() } else { Vec::new() };
+            pause = match pause {
+                Some((ab, pegel, n)) if samples.is_empty() || stille::weiter_still(&samples[ab..], pegel) => Some((ab, pegel, n + 1)),
+                _ => stille::pause(&samples, stille::PAUSE).map(|pegel| (samples.len(), pegel, 0)),
+            };
+            // In einer Pause ändert sich nach ein paar Ständen nichts mehr; dann ruht das Modell.
+            let ruht = pause.is_some_and(|p| p.2 > GENUG || m.bis() >= p.0);
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht {
+                match self.erkennen(m, &samples) {
+                    Ok(frisch) => {
+                        (gehoert, fehler) = (laenge, 0);
+                        // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
+                        if let Some(t) = m.anzeige(frisch, !web || pause.is_some()) {
+                            self.mitschrift_setzen(sitzung, web, &t);
+                        }
+                    }
+                    Err(_) => fehler += 1,
+                }
+            }
+            // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
+            if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
+                let schnell = m.text();
+                z.vorab(&samples, &schnell);
+                if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
+                    let genau = korrektur::anwenden(&self.e.korrekturen, &genau).trim().to_string();
+                    if abschluss::waehlen(&schnell, &genau) {
+                        self.mitschrift_setzen(sitzung, web, &genau);
+                        m.festlegen(bis, genau);
+                    }
+                }
+            }
+            let takt = if ruht && zuhoeren.as_ref().is_some_and(Zuhoeren::wartet) { ATEM } else { TAKT };
+            naechster = (beginn + takt).max(Instant::now() + ATEM);
+        }
+    }
+
+    fn mitschrift_setzen(&self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str) {
+        self.zeigen(|l| l.text = t.into());
+        // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.
+        let Some(s) = sitzung.as_mut().filter(|s| !(web && s.aufwand(t) > ZURUECK_IM_WEB)) else { return };
+        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web) {
+            self.zeigen(|l| l.hinweis = Some("Live-Eingabe angehalten. Der Text bleibt in der Vorschau.".into()));
+        }
+    }
+
+    /// Ein Webfeld, das Getipptes nur weiterreicht (etwa ein Terminal im Browser), bleibt leer. Dann geht es blind mit Tasten weiter.
+    fn weitertippen(&self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool) -> bool {
+        let Some(schon) = sitzung.as_mut().filter(|_| web).and_then(Sitzung::verschluckt) else { return false };
+        let feld: Box<dyn Zielfeld> = Box::new(Tasten::neu(self.ziel_pid, true, &schon));
+        *sitzung = Sitzung::fortsetzen(feld, &schon);
+        sitzung.is_some()
+    }
+
+    fn fertig(&self, aendern: impl FnOnce(&mut Lage)) {
+        // Folgt schon das nächste Diktat, bleibt „Bereit“ aus: Die Oberfläche hielte die neue Aufnahme sonst für beendet.
+        let zustand = if matches!(self.vorgemerkt, Some(Befehl::Start)) { Zustand::Erkennt } else { Zustand::Bereit };
+        self.zeigen(|l| {
+            (l.zustand, l.ton, l.seit) = (zustand, None, None);
+            aendern(l);
+        });
+    }
+}

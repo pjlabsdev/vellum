@@ -1,0 +1,4 @@
+target.nosync/
+daten.nosync/
+*.teil
+.DS_Store

@@ -1,0 +1,292 @@
+//! Hält alles zusammen: Menüleiste, Fenster, Diktat und Einstellungen. Läuft nur auf dem Hauptfaden.
+use super::bausteine::{Halter, bild, ns};
+use super::hud::{Bild, Hud};
+use super::{Aktion, Seite, Stand, Tun, Wofuer, popover};
+use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
+use crate::korrektur;
+use crate::kuerzel::{Kuerzel, Signal, anzeige};
+use crate::mac::aufnahme::{self, Freigabe};
+use crate::mac::diktat::{Diktat, Zustand};
+use crate::auswahl::Ausgang;
+use crate::mac::nachbessern::{self, Nachbessern};
+use crate::mac::{einfuegen, genau, holen, taste};
+use crate::verlauf::{Verlauf, jetzt};
+use block2::RcBlock;
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
+use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_core_graphics::CGEvent;
+use objc2_foundation::*;
+use objc2_quartz_core::{CAMediaTiming, CATransition};
+use objc2_service_management::{SMAppService, SMAppServiceStatus};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::ptr::NonNull;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+mod aktionen;
+mod menue;
+mod start;
+
+pub use start::starten;
+
+pub const KENNUNG: &str = "de.pjlabs.vellum2";
+
+thread_local! {
+    static HAUPT: Cell<Option<&'static Haupt>> = const { Cell::new(None) };
+}
+
+/// Führt etwas auf dem Hauptfaden aus, von überall aufrufbar.
+fn haupt(tat: impl Fn(&'static Haupt) + Send + 'static) {
+    let block = RcBlock::new(move || {
+        if let Some(h) = HAUPT.get() {
+            tat(h);
+        }
+    });
+    // SAFETY: `tat` ist `Send`; der Block läuft genau einmal auf dem Hauptfaden.
+    unsafe { NSOperationQueue::mainQueue().addOperationWithBlock(&block) };
+}
+
+/// Version aus dem Quelltext und Baunummer aus dem Bündel (Tag und Uhrzeit des Baus, von `scripts/buendel.sh`).
+pub fn fassung() -> String {
+    let bau = NSBundle::mainBundle().objectForInfoDictionaryKey(&ns("CFBundleVersion")).and_then(|b| b.downcast::<NSString>().ok());
+    bau.map_or_else(|| env!("CARGO_PKG_VERSION").into(), |b| format!("{} ({b})", env!("CARGO_PKG_VERSION")))
+}
+
+pub fn ordner() -> PathBuf {
+    let heim = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
+    heim.join("Library/Application Support/Vellum 2")
+}
+
+fn modellordner() -> PathBuf {
+    std::env::var_os("VELLUM_MODELL").map_or_else(|| ordner().join("Modelle/parakeet-ultra"), PathBuf::from)
+}
+
+fn korrekturordner() -> PathBuf {
+    std::env::var_os("VELLUM_KORREKTUR").map_or_else(|| ordner().join("Modelle/korrektur-deutsch"), PathBuf::from)
+}
+
+fn genauordner() -> PathBuf {
+    std::env::var_os("VELLUM_GENAU").map_or_else(|| ordner().join("Modelle/cohere-2"), PathBuf::from)
+}
+
+pub struct Haupt {
+    mtm: MainThreadMarker,
+    status: Retained<NSStatusItem>,
+    pop: Retained<NSPopover>,
+    pop_halter: RefCell<Halter>,
+    pop_inhalt: Retained<NSViewController>,
+    seite: Cell<Seite>,
+    menue_halter: Halter,
+    hud: Hud,
+    diktat: Diktat,
+    nachbessern: Nachbessern,
+    kuerzel: Arc<Mutex<Kuerzel>>,
+    e: RefCell<Einstellungen>,
+    aktiv: Cell<bool>,
+    horcht: Cell<bool>,
+    laedt_modell: Cell<Option<f64>>,
+    laedt_korrektur: Cell<Option<f64>>,
+    laedt_genau: Cell<Option<f64>>,
+    meldung: RefCell<Option<String>>,
+    horcher: RefCell<Option<Retained<AnyObject>>>,
+    horcher_fuer: Cell<Wofuer>,
+    klicks: RefCell<Option<Retained<AnyObject>>>,
+    takt: RefCell<Option<Retained<NSTimer>>>,
+    hud_bis: Cell<Option<Instant>>,
+    vorher: Cell<Zustand>,
+}
+
+impl Haupt {
+    fn sperren(&self) -> std::sync::MutexGuard<'_, Kuerzel> {
+        self.kuerzel.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn stand(&self) -> Stand {
+        let e = self.e.borrow().clone();
+        let seite = self.seite.get();
+        Stand {
+            seite,
+            fassung: fassung(),
+            eintraege: if seite == Seite::Verlauf { self.speicher().laden(jetzt()) } else { Ok(Vec::new()) },
+            lage: self.diktat.lage(),
+            aktiv: self.aktiv.get(),
+            kombination: anzeige(e.kombination, &aktionen::tastenname(e.kombination.taste)),
+            auswahl_kombination: anzeige(e.auswahl_kombination, &aktionen::tastenname(e.auswahl_kombination.taste)),
+            nimmt_kombination_auf: self.horcher.borrow().as_ref().map(|_| self.horcher_fuer.get()),
+            mikrofon: aufnahme::freigabe(),
+            bedienungshilfen: einfuegen::freigegeben(false),
+            // SAFETY: reine Abfrage.
+            anmeldung: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
+            laedt_modell: self.laedt_modell.get(),
+            korrekturmodell: nachbessern::modellordner(&korrekturordner()).is_some(),
+            laedt_korrekturmodell: self.laedt_korrektur.get(),
+            genaues_modell: genau::da(&genauordner()),
+            laedt_genaues_modell: self.laedt_genau.get(),
+            meldung: self.meldung.borrow().clone(),
+            e,
+        }
+    }
+
+    fn tun(&'static self) -> Tun {
+        Rc::new(move |a| self.aktion(a))
+    }
+
+    // ---------------------------------------------------------------- Anzeige
+
+    fn neu_zeichnen(&'static self) {
+        let s = self.stand();
+        if let Some(k) = self.status.button(self.mtm) {
+            let b = bild(popover::statussymbol(&s), 15.0);
+            b.setTemplate(true);
+            k.setImage(Some(&b));
+            let t = format!("Vellum {}: {}", s.fassung, popover::titel(&s));
+            k.setToolTip(Some(&ns(&t)));
+            k.setAccessibilityLabel(Some(&ns(&t)));
+        }
+        if self.pop.isShown() {
+            self.popover_bauen(&s);
+        }
+    }
+
+    fn popover_bauen(&'static self, s: &Stand) {
+        let h = Halter::default();
+        let v = popover::bauen(self.mtm, &h, s, &self.tun());
+        v.layoutSubtreeIfNeeded();
+        let g = v.fittingSize();
+        if self.pop.isShown() {
+            ueberblenden(&self.pop_inhalt.view());
+        }
+        self.pop.setAppearance(popover::ohne_glas(&v).as_deref());
+        self.pop_inhalt.setView(&v);
+        self.pop_inhalt.setPreferredContentSize(g);
+        self.pop.setContentSize(g);
+        self.pop_halter.replace(h);
+    }
+
+    fn speicher(&self) -> Verlauf {
+        Verlauf::neu(&ordner(), self.e.borrow().aufbewahrung)
+    }
+
+    /// Klick auf das Symbol: links das Fenster, rechts das kurze Menü.
+    fn geklickt(&'static self) {
+        let rechts = NSApplication::sharedApplication(self.mtm).currentEvent().is_some_and(|e| e.r#type() == NSEventType::RightMouseUp);
+        if rechts {
+            self.menue_zeigen();
+        } else if self.pop.isShown() {
+            self.popover_schliessen();
+        } else {
+            self.popover_zeigen(Seite::Uebersicht);
+        }
+    }
+
+    fn popover_zeigen(&'static self, seite: Seite) {
+        self.seite.set(seite);
+        let Some(k) = self.status.button(self.mtm) else { return };
+        // Schließt sich das Fenster von selbst, horcht der alte Klickwächter noch.
+        self.popover_schliessen();
+        self.meldung.take();
+        self.popover_bauen(&self.stand());
+        NSApplication::sharedApplication(self.mtm).activate();
+        self.pop.showRelativeToRect_ofView_preferredEdge(k.bounds(), &k, NSRectEdge::MinY);
+        if let Some(w) = self.pop_inhalt.view().window() {
+            w.makeKeyWindow();
+        }
+        let block = RcBlock::new(move |_: NonNull<NSEvent>| self.popover_schliessen());
+        *self.klicks.borrow_mut() = NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown, &block);
+    }
+
+    fn popover_schliessen(&self) {
+        self.pop.close();
+        if let Some(m) = self.klicks.take() {
+            // SAFETY: `m` stammt von `addGlobalMonitor…` und wird genau einmal entfernt.
+            unsafe { NSEvent::removeMonitor(&m) };
+        }
+    }
+
+    // ---------------------------------------------------------------- Ablauf
+
+    /// Das Diktat meldet eine neue Lage.
+    fn lage_neu(&'static self) {
+        let l = self.diktat.lage();
+        let vorher = self.vorher.replace(l.zustand);
+        if l.zustand != vorher {
+            if l.zustand == Zustand::Bereit {
+                self.sperren().laeuft(false);
+            }
+            if self.e.borrow().anzeige {
+                let b = match (vorher, l.zustand) {
+                    (_, Zustand::Aufnahme) => Some(Bild::Hoert),
+                    (_, Zustand::Erkennt) => Some(Bild::Erkennt),
+                    (Zustand::Aufnahme | Zustand::Erkennt, _) => Some(if l.hinweis.is_some() { Bild::Hinweis } else { Bild::Fertig }),
+                    _ => None,
+                };
+                if let Some(b) = b {
+                    self.hud_zeigen(b);
+                }
+            }
+        }
+        self.neu_zeichnen();
+    }
+
+    /// 60 Bilder je Sekunde, aber nur solange die Anzeige zu sehen ist.
+    fn takten(&'static self) {
+        if self.takt.borrow().is_some() {
+            return;
+        }
+        let block = RcBlock::new(move |t: NonNull<NSTimer>| {
+            if self.hud_bis.get().is_some_and(|b| Instant::now() >= b) {
+                self.hud_bis.set(None);
+                self.hud.verbergen();
+            }
+            if !self.hud.takt(self.diktat.ton().as_ref()) {
+                self.takt.take();
+                // SAFETY: AppKit übergibt den laufenden Zeitgeber.
+                unsafe { t.as_ref() }.invalidate();
+            }
+        });
+        // SAFETY: Zeitgeber und Block laufen auf dem Hauptfaden.
+        *self.takt.borrow_mut() = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) });
+    }
+
+    /// Setzt den Abgriff der Tasten, sobald die Bedienungshilfen freigegeben sind.
+    fn horchen(&'static self) {
+        if !self.horcht.get() && einfuegen::freigegeben(false) {
+            // Das Signal geht sofort an das Diktat, der Hauptfaden zieht nur die Anzeige nach.
+            let (d, n) = (self.diktat.clone(), self.nachbessern.clone());
+            let ok = taste::horchen(self.kuerzel.clone(), move |s| match s {
+                Signal::Start => d.start(),
+                Signal::Stopp => d.stopp(),
+                Signal::Abbruch => d.abbruch(),
+                Signal::Korrektur => n.los(),
+            });
+            self.horcht.set(ok.is_ok());
+            self.neu_zeichnen();
+        }
+        if !self.horcht.get() {
+            spaeter(2.0, move || self.horchen());
+        }
+    }
+}
+
+/// Der nächste Wechsel in dieser Ansicht blendet weich über, statt umzuspringen.
+fn ueberblenden(v: &NSView) {
+    let ruhig = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    // SAFETY: Die Hülle des Fensters lebt, solange es gezeigt wird.
+    let Some(huelle) = (unsafe { v.superview() }).filter(|_| !ruhig) else { return };
+    huelle.setWantsLayer(true);
+    if let Some(l) = huelle.layer() {
+        let t = CATransition::animation();
+        t.setDuration(0.18);
+        l.addAnimation_forKey(&t, Some(&ns("wechsel")));
+    }
+}
+
+fn spaeter(sekunden: f64, tat: impl Fn() + 'static) {
+    let block = RcBlock::new(move |_: NonNull<NSTimer>| tat());
+    // SAFETY: Der Zeitgeber läuft auf dem Hauptfaden, von dem aus er gestellt wird.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(sekunden, false, &block) };
+}

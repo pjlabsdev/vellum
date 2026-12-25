@@ -1,0 +1,366 @@
+//! Text in das Feld einer anderen App setzen: native Felder über die Bedienungshilfen, Webeditoren über Tasteneingaben,
+//! die nur an diese App gehen. Ob etwas ankam, entscheidet das Zurücklesen; wo es kein lesbares Feld gibt, tippt (`tasten.rs`).
+mod ziel;
+pub(super) use ziel::befund;
+pub use ziel::{Ziel, ziel};
+
+use crate::live::{Stand, Zielfeld, nur_text};
+use objc2_app_kit::NSWorkspace;
+use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
+use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID};
+use std::ptr::NonNull;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+const LINKS: u16 = 123;
+pub(super) const RUECKSCHRITT: u16 = 51;
+/// Mehr Einheiten nimmt ein einzelnes Tastenereignis nicht zuverlässig mit.
+const STUECK: usize = 20;
+
+const ERWEITERT: &str = "AXEnhancedUserInterface";
+const SCHLAEFER: [&str; 8] =
+    ["com.google.Chrome", "org.chromium.Chromium", "com.microsoft.", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.", "com.openai.atlas"];
+const ERWACHEN: Duration = Duration::from_millis(2500);
+
+/// Zählt jeden Tastendruck, der nicht Vellum gehört. Eigene Tasten gehen direkt an die App und kommen hier nicht vorbei.
+static FREMD: AtomicU64 = AtomicU64::new(0);
+
+pub(super) fn fremde_taste() {
+    FREMD.fetch_add(1, Ordering::Relaxed);
+}
+
+pub(super) fn fremde_tasten() -> u64 {
+    FREMD.load(Ordering::Relaxed)
+}
+
+fn warten(ms: u64) {
+    std::thread::sleep(Duration::from_millis(ms));
+}
+
+/// Sind die Bedienungshilfen freigegeben? Mit `fragen` zeigt macOS bei Bedarf seinen Hinweis.
+pub fn freigegeben(fragen: bool) -> bool {
+    // SAFETY: Schlüssel und Wert haben die Typen, die die Schnittstelle verlangt.
+    unsafe {
+        let d = CFDictionary::from_slices(&[kAXTrustedCheckOptionPrompt], &[CFBoolean::new(fragen)]);
+        AXIsProcessTrustedWithOptions(Some(d.as_opaque()))
+    }
+}
+
+fn wert(e: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
+    let mut aus: *const CFType = std::ptr::null();
+    // SAFETY: `aus` ist ein gültiges Ziel; bei Erfolg gehört uns der Verweis.
+    unsafe {
+        let r = e.copy_attribute_value(&CFString::from_str(name), NonNull::from(&mut aus));
+        (r == AXError::Success).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p)))?
+    }
+}
+
+pub(super) fn als<T: ConcreteType>(e: &AXUIElement, name: &str) -> Option<CFRetained<T>> {
+    wert(e, name)?.downcast::<T>().ok()
+}
+
+fn text(e: &AXUIElement, name: &str) -> Option<String> {
+    Some(als::<CFString>(e, name)?.to_string())
+}
+
+fn setzen(e: &AXUIElement, name: &str, w: &CFType) -> bool {
+    // SAFETY: `w` hat den Typ, den das Attribut erwartet.
+    unsafe { e.set_attribute_value(&CFString::from_str(name), w) == AXError::Success }
+}
+
+fn setzbar(e: &AXUIElement, name: &str) -> bool {
+    let mut ja = 0;
+    // SAFETY: `ja` ist ein gültiges Ziel.
+    let r = unsafe { e.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut ja)) };
+    r == AXError::Success && ja != 0
+}
+
+fn bereich(ab: usize, laenge: usize) -> Option<CFRetained<AXValue>> {
+    let mut r = CFRange { location: ab as isize, length: laenge as isize };
+    // SAFETY: Zeiger und Typangabe passen zusammen.
+    unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&mut r).cast()) }
+}
+
+fn auswahl(e: &AXUIElement) -> Option<(usize, usize)> {
+    let v = als::<AXValue>(e, "AXSelectedTextRange")?;
+    let mut r = CFRange { location: 0, length: 0 };
+    // SAFETY: Zeiger und Typangabe passen zusammen.
+    let gut = unsafe { v.value(AXValueType::CFRange, NonNull::from(&mut r).cast()) };
+    (gut && r.location >= 0 && r.length >= 0).then_some((r.location as usize, r.length as usize))
+}
+
+/// Inhalt des Felds. Webeditoren melden als Wert mitunter einen Platzhalter; dann zählt die gemeldete Zeichenzahl.
+fn inhalt(e: &AXUIElement) -> Option<Vec<u16>> {
+    let anzahl = als::<CFNumber>(e, "AXNumberOfCharacters").and_then(|n| n.as_i64()).and_then(|n| usize::try_from(n).ok());
+    if anzahl == Some(0) {
+        return Some(Vec::new());
+    }
+    if let Some(n) = anzahl {
+        let r = bereich(0, n)?;
+        let mut aus: *const CFType = std::ptr::null();
+        // SAFETY: wie in `wert`.
+        let t = unsafe {
+            let e = e.copy_parameterized_attribute_value(&CFString::from_str("AXStringForRange"), &r, NonNull::from(&mut aus));
+            (e == AXError::Success).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p))).flatten()
+        };
+        if let Some(Ok(t)) = t.map(|t| t.downcast::<CFString>()) {
+            let t: Vec<u16> = t.to_string().encode_utf16().collect();
+            if t.len() == n {
+                return Some(t);
+            }
+        }
+    }
+    Some(text(e, "AXValue")?.encode_utf16().collect())
+}
+
+fn im_web(e: &AXUIElement) -> bool {
+    let mut da = als::<AXUIElement>(e, "AXParent");
+    for _ in 0..64 {
+        let Some(x) = da else { return false };
+        if text(&x, "AXRole").as_deref() == Some("AXWebArea") {
+            return true;
+        }
+        da = als::<AXUIElement>(&x, "AXParent").filter(|p| **p != *x);
+    }
+    false
+}
+
+pub(super) struct Vorn {
+    pub pid: i32,
+    pub name: String,
+    pub kennung: String,
+}
+
+pub(super) fn vorn() -> Option<Vorn> {
+    let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
+    let name = app.localizedName().map(|n| n.to_string()).unwrap_or_default();
+    let kennung = app.bundleIdentifier().map(|n| n.to_string()).unwrap_or_default();
+    Some(Vorn { pid: app.processIdentifier(), name, kennung })
+}
+
+pub(super) fn taste(pid: i32, code: u16, zusatz: CGEventFlags) -> Result<(), String> {
+    let quelle = CGEventSource::new(CGEventSourceStateID::Private);
+    for ab in [true, false] {
+        let e = CGEvent::new_keyboard_event(quelle.as_deref(), code, ab).ok_or("Tastenereignis nicht möglich")?;
+        CGEvent::set_flags(Some(&e), zusatz);
+        CGEvent::post_to_pid(pid, Some(&e));
+    }
+    Ok(())
+}
+
+fn tippen(pid: i32, stueck: &[u16]) -> Result<(), String> {
+    let quelle = CGEventSource::new(CGEventSourceStateID::Private);
+    for ab in [true, false] {
+        let e = CGEvent::new_keyboard_event(quelle.as_deref(), 0, ab).ok_or("Tastenereignis nicht möglich")?;
+        CGEvent::set_flags(Some(&e), CGEventFlags(0));
+        // SAFETY: Zeiger und Länge gehören zu `stueck`.
+        unsafe { CGEvent::keyboard_set_unicode_string(Some(&e), stueck.len() as _, stueck.as_ptr()) };
+        CGEvent::post_to_pid(pid, Some(&e));
+    }
+    Ok(())
+}
+
+pub(super) fn tippen_in_stuecken(pid: i32, text: &str, weiter: impl Fn() -> bool) -> Result<(), String> {
+    let einheiten: Vec<u16> = text.encode_utf16().collect();
+    let mut ab = 0;
+    while ab < einheiten.len() {
+        if !weiter() {
+            return Err("Fokus gewechselt".into());
+        }
+        let mut bis = (ab + STUECK).min(einheiten.len());
+        // Ein Ersatzpaar (Emoji) nie trennen.
+        if bis < einheiten.len() && (0xD800..0xDC00).contains(&einheiten[bis - 1]) {
+            bis -= 1;
+        }
+        tippen(pid, &einheiten[ab..bis])?;
+        ab = bis;
+    }
+    Ok(())
+}
+
+#[derive(Debug, PartialEq)]
+pub enum KeinFeld {
+    OhneFreigabe,
+    KeinTextfeld,
+    Kennwort,
+}
+
+/// Das Textfeld, das beim Beginn des Diktats den Fokus hatte.
+pub struct FremdesFeld {
+    pid: i32,
+    pub app: String,
+    anwendung: CFRetained<AXUIElement>,
+    feld: CFRetained<AXUIElement>,
+    fenster: CFRetained<AXUIElement>,
+    pub web: bool,
+    /// Ein geschriebener Text war schon einmal zurückzulesen.
+    antwortet: bool,
+}
+
+/// Chrome und Word legen ihre Felder erst offen, wenn sich ein Hilfsprogramm meldet. Bis zum ersten Feld dauert es dann einen Moment,
+/// aber nur beim ersten Diktat nach dem Start der App. `true`, wenn sie gerade erst geweckt wurde.
+fn aufwecken(v: &Vorn) -> bool {
+    if !SCHLAEFER.iter().any(|s| v.kennung.starts_with(s)) {
+        return false;
+    }
+    // SAFETY: wie in `suchen`.
+    let a = unsafe { AXUIElement::new_application(v.pid) };
+    als::<CFBoolean>(&a, ERWEITERT).is_some_and(|b| !b.as_bool()) && { setzen(&a, ERWEITERT, CFBoolean::new(true)); true }
+}
+
+impl FremdesFeld {
+    pub fn im_fokus() -> Result<Self, KeinFeld> {
+        if !freigegeben(false) {
+            return Err(KeinFeld::OhneFreigabe);
+        }
+        // Der Baum der Bedienungshilfen wird bei Webinhalten gelegentlich gerade neu aufgebaut, daher ein zweiter Versuch.
+        let r = Self::suchen();
+        if !matches!(r, Err(KeinFeld::KeinTextfeld)) {
+            return r;
+        }
+        let bis = Instant::now() + if vorn().is_some_and(|v| aufwecken(&v)) { ERWACHEN } else { Duration::from_millis(150) };
+        loop {
+            warten(50);
+            match Self::suchen() {
+                Err(KeinFeld::KeinTextfeld) if Instant::now() < bis => {}
+                r => return r,
+            }
+        }
+    }
+
+    fn suchen() -> Result<Self, KeinFeld> {
+        let Vorn { pid, name: app, .. } = vorn().ok_or(KeinFeld::KeinTextfeld)?;
+        // SAFETY: Eine beendete App führt nur zu Fehlern bei den Abfragen.
+        let anwendung = unsafe { AXUIElement::new_application(pid) };
+        // Eine hängende App darf das Diktat nicht sechs Sekunden je Abfrage aufhalten.
+        unsafe { anwendung.set_messaging_timeout(1.0) };
+        // Electron legt die Felder erst offen, wenn ein Hilfsprogramm darum bittet.
+        let wahr = |b: Option<CFRetained<CFBoolean>>| b.is_some_and(|b| b.as_bool());
+        let manuell = als::<CFBoolean>(&anwendung, "AXManualAccessibility");
+        if manuell.is_some() && !wahr(manuell) && setzen(&anwendung, "AXManualAccessibility", CFBoolean::new(true)) {
+            warten(100);
+        }
+        let feld = als::<AXUIElement>(&anwendung, "AXFocusedUIElement").ok_or(KeinFeld::KeinTextfeld)?;
+        if text(&feld, "AXSubrole").as_deref() == Some("AXSecureTextField") {
+            return Err(KeinFeld::Kennwort);
+        }
+        let rolle = text(&feld, "AXRole").unwrap_or_default();
+        let aus = als::<CFBoolean>(&feld, "AXEnabled").is_some_and(|b| !b.as_bool());
+        let fenster = als::<AXUIElement>(&feld, "AXWindow");
+        let (true, false, Some(fenster)) = (matches!(rolle.as_str(), "AXTextArea" | "AXTextField" | "AXComboBox"), aus, fenster) else {
+            return Err(KeinFeld::KeinTextfeld);
+        };
+        let web = im_web(&feld);
+        // Reine Anzeigen melden sich auch als Textfeld, nehmen aber nichts an.
+        if !web && !setzbar(&feld, "AXSelectedText") {
+            return Err(KeinFeld::KeinTextfeld);
+        }
+        Ok(Self { pid, app, anwendung, feld, fenster, web, antwortet: false })
+    }
+
+    fn noch_da(&self) -> bool {
+        vorn().is_some_and(|v| v.pid == self.pid)
+            && als::<AXUIElement>(&self.anwendung, "AXFocusedUIElement").is_some_and(|f| f == self.feld)
+            && als::<AXUIElement>(&self.feld, "AXWindow").is_some_and(|f| f == self.fenster)
+    }
+}
+
+impl Zielfeld for FremdesFeld {
+    fn lesen(&mut self) -> Option<Stand> {
+        if !self.noch_da() {
+            return None;
+        }
+        let (ab, laenge) = auswahl(&self.feld)?;
+        Some(Stand { text: inhalt(&self.feld)?, ab, laenge })
+    }
+
+    fn waehlen(&mut self, ab: usize, laenge: usize) -> bool {
+        if self.web {
+            // Webeditoren bestätigen eine gesetzte Auswahl, ohne sie zu übernehmen. Umschalt und Pfeil links wirken.
+            // Ein Druck kann mehrere Einheiten überspringen (Emoji), deshalb wird nach jedem gelesen.
+            let Some((da, 0)) = auswahl(&self.feld) else { return false };
+            if da != ab + laenge {
+                return false;
+            }
+            let mut bisher = 0;
+            // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, geht alles auf einmal.
+            let einfach = |u: &u16| matches!(*u, 0x20..0x7F | 0xA1..0x300 | 0x2010..0x2028 | 0x20AC);
+            if inhalt(&self.feld).is_some_and(|t| t.get(ab..da).is_some_and(|t| t.iter().all(einfach))) {
+                for _ in 0..laenge {
+                    if taste(self.pid, LINKS, CGEventFlags::MaskShift).is_err() {
+                        return false;
+                    }
+                }
+                // Solange die Auswahl noch wächst, wird gewartet.
+                let mut still = 0;
+                while bisher < laenge && still < 60 && self.noch_da() {
+                    warten(2);
+                    match auswahl(&self.feld) {
+                        Some((a, l)) if l > bisher && a + l == da => (bisher, still) = (l, 0),
+                        _ => still += 1,
+                    }
+                }
+            }
+            while bisher < laenge {
+                if !self.noch_da() || taste(self.pid, LINKS, CGEventFlags::MaskShift).is_err() {
+                    return false;
+                }
+                let neu = (0..40).find_map(|_| {
+                    warten(2);
+                    auswahl(&self.feld).filter(|(a, l)| *l > bisher && a + l == da)
+                });
+                let Some((_, l)) = neu else { return false };
+                bisher = l;
+            }
+            return bisher == laenge;
+        }
+        let Some(r) = bereich(ab, laenge) else { return false };
+        setzen(&self.feld, "AXSelectedTextRange", &r) && (0..20).any(|i| {
+            if i > 0 {
+                warten(2);
+            }
+            auswahl(&self.feld) == Some((ab, laenge))
+        })
+    }
+
+    fn platzhalter_moeglich(&self) -> bool {
+        self.web
+    }
+
+    /// In Webeditoren wandert der Cursor nur Taste für Taste.
+    fn mitten(&self) -> bool {
+        !self.web
+    }
+
+    /// Als Taste gesendet schickt ein Umbruch in manchem Webeditor die Nachricht ab.
+    fn mehrzeilig(&self) -> bool {
+        !self.web
+    }
+
+    fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
+        if self.web {
+            if text.is_empty() {
+                taste(self.pid, RUECKSCHRITT, CGEventFlags(0))?;
+            }
+            tippen_in_stuecken(self.pid, text, || self.noch_da())?;
+        } else {
+            setzen(&self.feld, "AXSelectedText", &CFString::from_str(text));
+        }
+        // Chrome meldet Getipptes unter Last erst nach einer halben Sekunde. Hat das Feld schon einmal geantwortet, lohnt das Warten. Beim ersten
+        // Text könnte es eines sein, das nie antwortet; dann geht es bald mit Tasten weiter.
+        let bis = Instant::now() + Duration::from_millis(if self.web && self.antwortet { 2000 } else { 400 });
+        loop {
+            let da = self.lesen().ok_or("Fokus gewechselt")?;
+            if da == *soll || self.web && (da == nur_text(text) || text.is_empty() && da.text == [10]) {
+                self.antwortet = true;
+                break;
+            }
+            if Instant::now() > bis {
+                break;
+            }
+            warten(4);
+        }
+        Ok(())
+    }
+}

@@ -1,0 +1,122 @@
+//! Parakeet Ultra: Klangteil auf der Neural Engine (festes Fenster von 15 s), Wortteil in Rust.
+use crate::coreml::{Einheit, Feld, Modell, Typ};
+use crate::mel::{BAENDER, Mel, rahmen};
+use crate::tdt::{KLANG, Tdt};
+use crate::wortschatz::Wortschatz;
+use std::path::Path;
+
+pub const FENSTER: usize = 240_000;
+const RAHMEN: usize = 1501;
+
+pub struct Parakeet {
+    vor: Modell,
+    ton: Feld,
+    ton_laenge: Feld,
+    klang: Modell,
+    tdt: Tdt,
+    worte: Wortschatz,
+}
+
+impl Parakeet {
+    pub fn laden(ordner: &Path, einheit: Einheit) -> Result<Self, String> {
+        // Alles zugleich, damit nach dem Start der App nur der langsamste Teil zählt.
+        let (vor, klang, tdt, worte) = std::thread::scope(|s| {
+            let vor = s.spawn(|| Modell::laden(&ordner.join("Preprocessor.mlmodelc"), Einheit::Cpu));
+            let tdt = s.spawn(|| Tdt::laden(ordner));
+            let worte = s.spawn(|| Wortschatz::parakeet(&ordner.join("parakeet_vocab.json")));
+            let klang = Modell::laden(&ordner.join("Encoder.mlmodelc"), einheit);
+            (vor.join(), klang, tdt.join(), worte.join())
+        });
+        let kaputt = |_| "Das Modell wurde nicht geladen".to_string();
+        Ok(Self {
+            vor: vor.map_err(kaputt)??,
+            ton: Feld::neu(&[1, FENSTER], Typ::F32)?,
+            ton_laenge: Feld::neu(&[1], Typ::I32)?,
+            klang: klang?,
+            tdt: tdt.map_err(kaputt)??,
+            worte: worte.map_err(kaputt)??,
+        })
+    }
+
+    /// Mel-Spektrum aus dem Vorprogramm, das dem Modell beiliegt. Es rechnet mit auf 8 Bit gerundeten Tabellen, und der
+    /// Klangteil passt genau dazu: 4,61 statt 4,77 % Wortfehler auf FLEURS dev (363 Aufnahmen), 4,86 statt 4,94 % auf dem Prüfsatz (434).
+    fn spektrum(&mut self, samples: &[f32]) -> Result<[Feld; 2], String> {
+        self.ton.leeren();
+        self.ton.f32_mut()[..samples.len()].copy_from_slice(samples);
+        self.ton_laenge.i32_mut()[0] = samples.len() as i32;
+        self.vor.rechnen(&[("audio_signal", &self.ton), ("audio_length", &self.ton_laenge)], ["mel", "mel_length"])
+    }
+
+    /// Klangbild eines Stücks von höchstens 15 s, Rahmen für Rahmen.
+    pub fn hoeren(&mut self, samples: &[f32]) -> Result<Vec<f32>, String> {
+        let [mel, n] = self.spektrum(samples)?;
+        self.klangbild(&mel, &n)
+    }
+
+    /// Dasselbe mit dem eigenen, genauer gerechneten Spektrum. Nur für den Vergleich in `vellum-validate`.
+    pub fn hoeren_eigen(&mut self, mel: &mut Mel, samples: &[f32]) -> Result<Vec<f32>, String> {
+        let n = rahmen(samples.len()).min(RAHMEN);
+        let werte = mel.rechnen(samples, n);
+        let (mut feld, mut laenge) = (Feld::neu(&[1, BAENDER, RAHMEN], Typ::F32)?, Feld::neu(&[1], Typ::I32)?);
+        feld.leeren();
+        let schritt = feld.schritte()[1];
+        for (b, zeile) in feld.f32_mut().chunks_mut(schritt).enumerate() {
+            for (z, r) in zeile.iter_mut().zip(werte.chunks_exact(BAENDER)) {
+                *z = r[b];
+            }
+        }
+        laenge.i32_mut()[0] = n as i32;
+        self.klangbild(&feld, &laenge)
+    }
+
+    fn klangbild(&self, mel: &Feld, laenge: &Feld) -> Result<Vec<f32>, String> {
+        let [klang, laenge] = self.klang.rechnen(&[("mel", mel), ("mel_length", laenge)], ["encoder", "encoder_length"])?;
+        let gueltig = (laenge.i32()[0].max(0) as usize).min(klang.form()[2]);
+        let schritte = klang.schritte().to_vec();
+        let quelle = klang.f32();
+        let mut dicht = vec![0.0; gueltig * KLANG];
+        for (t, zeile) in dicht.chunks_exact_mut(KLANG).enumerate() {
+            for (k, z) in zeile.iter_mut().enumerate() {
+                *z = quelle[k * schritte[1] + t * schritte[2]];
+            }
+        }
+        Ok(dicht)
+    }
+
+    pub fn erkennen(&mut self, samples: &[f32]) -> Result<String, String> {
+        self.erkennen_mit(samples, Self::hoeren)
+    }
+
+    pub fn erkennen_mit(&mut self, samples: &[f32], mut hoeren: impl FnMut(&mut Self, &[f32]) -> Result<Vec<f32>, String>) -> Result<String, String> {
+        let mut texte = Vec::new();
+        for teil in crate::schnitt::teilen(samples, FENSTER) {
+            let klang = hoeren(self, &samples[teil])?;
+            let stuecke = self.tdt.lesen(&klang, &mut self.tdt.anfang());
+            texte.push(self.worte.text(stuecke.iter().map(|s| s.id)));
+        }
+        texte.retain(|t| !t.is_empty());
+        Ok(texte.join(" "))
+    }
+
+    /// Text eines Stücks von höchstens 15 s und das Ende jedes Worts in Sekunden, auf einen Rahmen (80 ms) genau.
+    pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<(String, Vec<f64>), String> {
+        let klang = self.hoeren(samples)?;
+        let stuecke = self.tdt.lesen(&klang, &mut self.tdt.anfang());
+        let mut enden = Vec::new();
+        for s in &stuecke {
+            let bis = (s.rahmen + 1) as f64 * 0.08;
+            let t = self.worte.text([s.id]);
+            // Satzzeichen erscheinen oft erst in der Pause danach und gehören nicht zur Dauer des Worts.
+            if enden.is_empty() || self.worte.beginnt_wort(s.id) {
+                enden.push(bis);
+            } else if t.chars().any(char::is_alphanumeric) {
+                *enden.last_mut().unwrap() = bis;
+            }
+        }
+        Ok((self.worte.text(stuecke.iter().map(|s| s.id)), enden))
+    }
+
+    pub fn wortteil(&self) -> &Tdt {
+        &self.tdt
+    }
+}

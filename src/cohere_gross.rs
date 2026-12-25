@@ -1,0 +1,158 @@
+//! Cohere Transcribe 2 (groß), auf Tempo gebaut: Der Klangteil läuft auf der Neural Engine, je nach Länge der Aufnahme in der
+//! passenden Fassung aus `zuschneiden`, und den Wortteil rechnet `schreiber` mit dem schnellen Text als Entwurf.
+use crate::cohere::{DEUTSCH, Dauer, ENDE, STUECK, eingabe};
+use crate::coreml::{Einheit, Feld, Modell};
+use crate::mel::Mel;
+use crate::schreiber::{Klang, Schreiber};
+use crate::wortschatz::{Wortschatz, Zerleger};
+use crate::zuschneiden::{ordner_fuer, rahmen, zuschneiden};
+use half::slice::HalfFloatSliceExt;
+use std::path::{Path, PathBuf};
+use std::time::Instant;
+
+/// Längen der Fenster in Sekunden. Wie lang jemand spricht, ist dem Klangteil gleich, es zählt nur das Fenster. Die Neural Engine hat
+/// dabei Stufen bei je 128 Klangrahmen (gut 10 s): 8 s dauern 38 ms, 10 s 41, 11 s 67, 15 s 78, 20 s 87 und 35 s 177. Jedes Fenster
+/// belegt rund 0,8 GB auf der Platte, weil macOS es eigens für die Neural Engine übersetzt.
+const SEKUNDEN: [usize; 3] = [10, 20, 35];
+/// Dasselbe in Klangwerten.
+pub const FENSTER: [usize; 3] = [16_000 * 10, 16_000 * 20, STUECK];
+const GANZ: usize = FENSTER.len() - 1;
+const SCHICHTEN: usize = 8;
+const KOEPFE: usize = 8;
+const KOPF: usize = 128;
+const VORSPANN: [u32; 6] = [13764, 7, 4, 5, 222, DEUTSCH as u32];
+
+struct Hoerer {
+    klang: Modell,
+    quer: Modell,
+}
+
+impl Hoerer {
+    fn rechnen(&self, ein: &Feld, maske: &Feld) -> Result<[Feld; 2], String> {
+        let [gehoert] = self.klang.rechnen(&[("features", ein), ("feature_mask", maske)], ["encoder_hidden"])?;
+        self.quer.rechnen(&[("encoder_hidden", &gehoert)], ["cross_keys", "cross_values"])
+    }
+}
+
+pub struct CohereGross {
+    ordner: PathBuf,
+    mel: Mel,
+    /// Das geladene Fenster. Immer nur eines, denn jedes belegt 2,1 GB, die macOS nicht auslagern kann.
+    hoerer: Option<(usize, Hoerer)>,
+    schreiber: Schreiber,
+    worte: Wortschatz,
+    zerleger: Zerleger,
+    pub dauer: Dauer,
+}
+
+impl CohereGross {
+    pub fn laden(ordner: &Path) -> Result<Self, String> {
+        let ordner = &crate::packen::eng(ordner).unwrap_or_else(|_| ordner.into());
+        // Auf 559 Aufnahmen bis 15 s schreibt das kurze Fenster denselben Text wie das lange, in einem Drittel der Zeit. Gelingt das
+        // Zuschneiden nicht, geht es mit dem langen.
+        for s in &SEKUNDEN[..GANZ] {
+            let _ = zuschneiden(ordner, *s);
+        }
+        let liste = ordner.join("tokenizer.json");
+        Ok(Self {
+            ordner: ordner.into(),
+            mel: Mel::default(),
+            hoerer: None,
+            schreiber: Schreiber::laden(&ordner.join("CohereDecoderStep.mlmodelc"))?,
+            worte: Wortschatz::cohere(&liste)?,
+            zerleger: Zerleger::laden(&liste)?,
+            dauer: Dauer::default(),
+        })
+    }
+
+    /// Kleinstes Fenster, in das `laenge` Werte passen und das auf der Platte liegt. Das längste gibt es immer.
+    fn fenster(&self, laenge: usize) -> usize {
+        (0..GANZ).find(|&i| laenge <= FENSTER[i] && ordner_fuer(&self.ordner, SEKUNDEN[i]).exists()).unwrap_or(GANZ)
+    }
+
+    /// Lädt das Fenster, das für eine Aufnahme dieser Länge am schnellsten ist.
+    pub fn bereithalten(&mut self, laenge: usize) -> Result<(), String> {
+        let i = self.fenster(laenge);
+        if self.hoerer.as_ref().is_some_and(|h| h.0 == i) {
+            return Ok(());
+        }
+        // Erst freigeben, dann laden, damit nie zwei zugleich im Speicher liegen.
+        self.hoerer = None;
+        let o = if i == GANZ { self.ordner.clone() } else { ordner_fuer(&self.ordner, SEKUNDEN[i]) };
+        let laden = |n: &str| Modell::laden(&o.join(n), Einheit::CpuUndNeuralEngine);
+        let h = Hoerer { klang: laden("CohereEncoder.mlmodelc")?, quer: laden("CohereCrossKV.mlmodelc")? };
+        // Einmal mit Stille, damit nicht das erste Diktat das Einrichten bezahlt.
+        let [mel_rahmen, .., klang_rahmen] = rahmen(SEKUNDEN[i]);
+        let (ein, maske, _) = eingabe(&mut self.mel, &[0.0; 16_000], mel_rahmen, klang_rahmen)?;
+        h.rechnen(&ein, &maske)?;
+        self.hoerer = Some((i, h));
+        Ok(())
+    }
+
+    /// `entwurf` ist der Text eines schnelleren Modells, auch wenn er früher beginnt oder weiter reicht. Er ändert nur die Dauer.
+    pub fn erkennen(&mut self, samples: &[f32], entwurf: &str) -> Result<String, String> {
+        let entwurf = self.zerleger.zerlegen(entwurf);
+        let mut texte = Vec::new();
+        for teil in crate::schnitt::teilen(samples, STUECK) {
+            texte.push(self.stueck(&samples[teil], &entwurf)?);
+        }
+        texte.retain(|t| !t.is_empty());
+        Ok(texte.join(" "))
+    }
+
+    fn stueck(&mut self, samples: &[f32], entwurf: &[u32]) -> Result<String, String> {
+        // Ein größeres, schon geladenes Fenster ist schneller als eines, das erst geladen werden muss.
+        if self.hoerer.as_ref().is_none_or(|h| FENSTER[h.0] < samples.len()) {
+            self.bereithalten(samples.len())?;
+        }
+        let (i, h) = self.hoerer.as_ref().ok_or("Klangteil fehlt")?;
+        let ms = |u: Instant| u.elapsed().as_secs_f64() * 1000.0;
+        let (uhr, [mel_rahmen, .., klang_rahmen]) = (Instant::now(), rahmen(SEKUNDEN[*i]));
+        let (ein, maske, gueltig) = eingabe(&mut self.mel, samples, mel_rahmen, klang_rahmen)?;
+        self.dauer.mel = ms(uhr);
+        let uhr = Instant::now();
+        let [k, v] = h.rechnen(&ein, &maske)?;
+        self.dauer.klang = ms(uhr);
+        let uhr = Instant::now();
+        let klang = auspacken(&k, &v, gueltig);
+        self.dauer.quer = ms(uhr);
+        let uhr = Instant::now();
+        let (ids, durchgaenge) = self.schreiber.schreiben(&klang, &VORSPANN, entwurf, ENDE)?;
+        (self.dauer.wort, self.dauer.schritte) = (ms(uhr), durchgaenge);
+        Ok(self.worte.text(ids))
+    }
+}
+
+/// Aus den Feldern von Core ML je Schicht und Kopf die gültigen Rahmen, einer je Zeile. Die Schlüssel liegen dort spaltenweise.
+fn auspacken(k: &Feld, v: &Feld, gueltig: usize) -> Vec<Klang> {
+    let kopf = |s: usize, h: usize| {
+        let (sk, sv) = (k.schritte(), v.schritte());
+        let mut key = vec![0.0; gueltig * KOPF];
+        let mut wert = Vec::with_capacity(gueltig * KOPF);
+        k.lesen(|q| {
+            for i in 0..KOPF {
+                let ab = s * sk[0] + h * sk[1] + i * sk[2];
+                for t in 0..gueltig {
+                    key[t * KOPF + i] = q[ab + t * sk[3]].to_f32();
+                }
+            }
+        });
+        v.lesen(|q| {
+            for t in 0..gueltig {
+                let ab = s * sv[0] + h * sv[1] + t * sv[2];
+                if sv[3] == 1 {
+                    wert.extend(q[ab..ab + KOPF].to_f32_vec());
+                } else {
+                    wert.extend((0..KOPF).map(|i| q[ab + i * sv[3]].to_f32()));
+                }
+            }
+        });
+        (key, wert)
+    };
+    (0..SCHICHTEN)
+        .map(|s| {
+            let (k, v) = (0..KOEPFE).map(|h| kopf(s, h)).unzip();
+            Klang { k, v }
+        })
+        .collect()
+}

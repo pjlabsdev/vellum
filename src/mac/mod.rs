@@ -1,0 +1,11 @@
+//! Alles, was nur mit dem laufenden macOS geht: Mikrofon, Tasten, fremde Textfelder.
+pub mod aufnahme;
+pub mod diktat;
+pub mod einfuegen;
+pub mod genau;
+pub mod holen;
+pub mod nachbessern;
+pub mod schreibprobe;
+pub mod taste;
+pub mod tasten;
+
