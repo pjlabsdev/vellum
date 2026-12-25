@@ -11,7 +11,7 @@ use crate::stille;
 use crate::takt::{ANFANG, LUFT, MITTEN};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
@@ -24,6 +24,24 @@ const BEHALTEN: Duration = Duration::from_secs(60);
 /// gepasst hätte, im größeren und langsameren Fenster gehört wird. Stattdessen in Stücken von 10 s zu hören, wäre schneller, macht aber mehr
 /// Fehler, weil der Zusammenhang fehlt: 3,86 statt 3,01 % auf den 363 Aufnahmen des Entwicklungssatzes.
 const VOLL: f64 = 0.9;
+
+/// Arbeitet das Modell so lange an einem einzigen Auftrag, lädt macOS es gerade ungewöhnlich langsam oder richtet es doch neu ein. Am
+/// 25.12. dauerte das bei einem Diktat 86 s statt einer halben. Darauf zu warten, lohnt nicht.
+const STECKT: Duration = Duration::from_millis(1500);
+
+/// Seit wann das Modell am laufenden Auftrag arbeitet.
+#[derive(Clone, Default)]
+struct Arbeit(Arc<Mutex<Option<Instant>>>);
+
+impl Arbeit {
+    fn setzen(&self, seit: Option<Instant>) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = seit;
+    }
+
+    fn steckt(&self) -> bool {
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|s| s.elapsed() > STECKT)
+    }
+}
 
 type Antwort = Result<String, String>;
 
@@ -58,6 +76,7 @@ pub struct Genau {
     los: Sender<Auftrag>,
     /// macOS richtet das Modell gerade ein, das dauert Minuten. So lange hörte es kein Diktat rechtzeitig zu Ende.
     richtet_ein: Arc<AtomicBool>,
+    arbeit: Arbeit,
 }
 
 pub fn da(ordner: &Path) -> bool {
@@ -68,9 +87,10 @@ impl Genau {
     pub fn starten(ordner: PathBuf) -> Result<Self, String> {
         let (los, kommt) = channel();
         let (wo, richtet_ein) = (ordner.clone(), Arc::<AtomicBool>::default());
-        let r = richtet_ein.clone();
-        std::thread::Builder::new().name("genau".into()).spawn(move || laufen(&kommt, &wo, &r)).map_err(|e| e.to_string())?;
-        Ok(Self { ordner, los, richtet_ein })
+        let (r, arbeit) = (richtet_ein.clone(), Arbeit::default());
+        let a = arbeit.clone();
+        std::thread::Builder::new().name("genau".into()).spawn(move || laufen(&kommt, &wo, &r, &a)).map_err(|e| e.to_string())?;
+        Ok(Self { ordner, los, richtet_ein, arbeit })
     }
 
     /// Lädt alle Fenster im Hintergrund, eines nach dem anderen. Beim ersten Mal nach der Installation richtet macOS sie dabei ein, das dauert
@@ -82,7 +102,7 @@ impl Genau {
     }
 
     pub fn richtet_ein(&self) -> bool {
-        self.richtet_ein.load(Ordering::Relaxed)
+        self.richtet_ein.load(Ordering::Relaxed) || self.arbeit.steckt()
     }
 
     /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt oder macOS es erst einrichtet. Dann bleibt es beim schnellen
@@ -90,7 +110,7 @@ impl Genau {
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
         (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), alles: false }
+            Zuhoeren { los: self.los.clone(), arbeit: self.arbeit.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), alles: false }
         })
     }
 }
@@ -111,6 +131,7 @@ fn eingerichtet(ordner: &Path) -> bool {
 /// Ein laufendes Diktat aus Sicht des genauen Modells.
 pub struct Zuhoeren {
     los: Sender<Auftrag>,
+    arbeit: Arbeit,
     sprache: Sprache,
     ab: usize,
     /// Welches aus `FENSTER` zuletzt bestellt wurde.
@@ -235,6 +256,11 @@ impl Zuhoeren {
         self.vorgehoert.as_ref().is_some_and(|v| v.text.is_none())
     }
 
+    /// Kommt in absehbarer Zeit keine Antwort?
+    pub fn steckt(&self) -> bool {
+        self.arbeit.steckt()
+    }
+
     /// Nach dem Ende der Aufnahme: der Rest, wenn er nicht schon vorgehört ist.
     pub fn rest(&mut self, samples: &[f32], entwurf: &str) {
         if std::mem::replace(&mut self.alles, true) {
@@ -289,10 +315,11 @@ impl Zuhoeren {
     }
 }
 
-fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
+fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool, arbeit: &Arbeit) {
     crate::vorrang::nehmen();
     let mut modell: Option<CohereGross> = None;
     loop {
+        arbeit.setzen(None);
         let r = if modell.is_some() { kommt.recv_timeout(BEHALTEN) } else { kommt.recv().map_err(|_| RecvTimeoutError::Disconnected) };
         let a = match r {
             Ok(Auftrag::Hoeren(s)) if s.hinfaellig.load(Ordering::Relaxed) => continue,
@@ -305,6 +332,7 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
             }
             Err(RecvTimeoutError::Disconnected) => return,
         };
+        arbeit.setzen(Some(Instant::now()));
         if modell.is_none() || matches!(a, Auftrag::Bereit(_)) {
             GENAU.laedt();
         }

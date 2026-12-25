@@ -1,5 +1,6 @@
-//! `vellum --platzprobe KENNUNG DATEI`: zeigt die Diktatanzeige drei Sekunden lang dort, wo sie bei einem Diktat in der App vorn stünde,
-//! und notiert, was über das Feld bekannt war. Schreibt nichts in die App. Läuft in Vellum selbst, weil nur es die Freigabe dafür hat.
+//! `vellum --platzprobe KENNUNG DATEI`: zeigt die Diktatanzeige fünf Sekunden lang dort, wo sie bei einem Diktat in der App vorn stünde,
+//! und notiert, was über das Feld bekannt war. Schreibt nichts in die App. Gezählt wird, sobald die App ihr Feld nennt, höchstens zehn
+//! Sekunden nach dem Zeigen. Läuft in Vellum selbst, weil nur es die Freigabe dafür hat.
 use super::hud::{Bild, Hud};
 use crate::mac::{einfuegen, ort};
 use objc2::MainThreadMarker;
@@ -27,8 +28,13 @@ pub fn laufen(kennung: &str, datei: &str) {
     hud.zeigen(Bild::Hoert);
     let _ = writeln!(b, "gezeigt nach {:.0} ms", uhr.elapsed().as_secs_f64() * 1000.0);
     let mut vorher = String::new();
-    while uhr.elapsed() < Duration::from_secs(3) {
+    let mut bekannt = None;
+    while uhr.elapsed() < Duration::from_secs(10) && bekannt.is_none_or(|b: Instant| b.elapsed() < Duration::from_secs(5)) {
         hud.takt(None);
+        if bekannt.is_none() && hud.feld_bekannt() {
+            bekannt = Some(Instant::now());
+            let _ = writeln!(b, "Feld bekannt nach {:.0} ms", uhr.elapsed().as_secs_f64() * 1000.0);
+        }
         let jetzt = hud.befund();
         // Nur Änderungen, sobald sie zur Ruhe gekommen sind.
         if jetzt != vorher {

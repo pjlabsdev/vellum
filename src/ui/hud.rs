@@ -509,10 +509,12 @@ impl Hud {
         let fund = self.beobachter.borrow().as_ref().and_then(|b| b.fund(Duration::ZERO));
         let wartet = self.besser.get().is_some_and(|b| b.elapsed() >= RUHE);
         if (fund != self.fund.get() || wartet) && !self.geht.get() {
-            let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
+            let wach = fund.is_some_and(|f| f.fenster.is_none());
+            let vorher = self.fund.replace(fund);
+            let neu_entdeckt = wach && vorher.is_none_or(|f| f.fenster.is_some() || f.feld.is_none() && fund.is_some_and(|f| f.feld.is_some()));
             let mtm = self.fenster.mtm();
             let u = umgebung(fund, mtm);
-            let ziel = match self.platz.get().filter(|_| !neu_entdeckt) {
+            let ziel = match self.platz.get().filter(|_| wach && !neu_entdeckt) {
                 Some((p, alt)) => schirm_fuer(&u, mtm).map(|s| (platz::folgen(&p, &alt, &u, s), u)),
                 None => platz_fuer(fund, self.groesse()),
             };
@@ -557,6 +559,11 @@ impl Hud {
         if self.fenster.alphaValue() != deckkraft {
             self.fenster.setAlphaValue(deckkraft);
         }
+    }
+
+    /// Nennt die App ihr Feld oder die Schreibmarke schon? Für die Platzprobe.
+    pub fn feld_bekannt(&self) -> bool {
+        self.fund.get().is_some_and(|f| f.fenster.is_none())
     }
 
     /// Fund und Platz in Worten, für die Platzprobe.
@@ -707,11 +714,15 @@ fn als_kasten(r: NSRect) -> Kasten {
 
 /// Rechnet den Fund in die Lage um, in der AppKit misst: vom unteren Rand des Hauptbildschirms nach oben.
 fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
-    let hoehe = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
-    let drehen = |k: Kasten| Kasten { y: hoehe - k.y - k.h, ..k };
     let f = fund.unwrap_or_default();
     let m = NSEvent::mouseLocation();
-    Umgebung { feld: f.feld.map(drehen), marke: f.marke.map(drehen), maus: (m.x, m.y) }
+    Umgebung { feld: f.feld.map(|k| umdrehen(k, mtm)), marke: f.marke.map(|k| umdrehen(k, mtm)), maus: (m.x, m.y) }
+}
+
+/// Aus der Zählung von oben in die von unten.
+fn umdrehen(k: Kasten, mtm: MainThreadMarker) -> Kasten {
+    let hoehe = NSScreen::screens(mtm).firstObject().map_or(0.0, |s| s.frame().size.height);
+    Kasten { y: hoehe - k.y - k.h, ..k }
 }
 
 fn schirm_fuer(u: &Umgebung, mtm: MainThreadMarker) -> Option<Kasten> {
@@ -723,7 +734,12 @@ fn schirm_fuer(u: &Umgebung, mtm: MainThreadMarker) -> Option<Kasten> {
 fn platz_fuer(fund: Option<Fund>, groesse: (f64, f64)) -> Option<(Platz, Umgebung)> {
     let mtm = MainThreadMarker::new()?;
     let u = umgebung(fund, mtm);
-    Some((platz::platz(&u, schirm_fuer(&u, mtm)?, groesse), u))
+    let schirm = schirm_fuer(&u, mtm)?;
+    let p = match fund.and_then(|f| f.fenster) {
+        Some(f) => platz::vorlaeufig(&umdrehen(f, mtm), u.maus, schirm, groesse),
+        None => platz::platz(&u, schirm, groesse),
+    };
+    Some((p, u))
 }
 
 define_class!(

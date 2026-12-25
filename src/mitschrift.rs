@@ -30,14 +30,18 @@ pub struct Mitschrift {
     gezeigt: String,
 }
 
-/// `genau` samt dem, was `schnell` danach noch hört. `None`, wenn sich keine gemeinsame Stelle findet.
-fn anstuecken(genau: &str, schnell: &str) -> Option<String> {
+/// `genau` samt dem, was `schnell` danach noch hört; die ersten `davor` Wörter von `genau` kennt `schnell` nicht. `None`, wenn sich keine
+/// gemeinsame Stelle findet.
+fn anstuecken(genau: &str, schnell: &str, davor: usize) -> Option<String> {
     let (g, s): (Vec<&str>, Vec<&str>) = (genau.split_whitespace().collect(), schnell.split_whitespace().collect());
     let gleich = |a: &str, b: &str| kern(a) == kern(b);
     for weg in 0..SUCHEN.min(g.len().saturating_sub(1)) {
         let [.., a, b] = g[..g.len() - weg] else { break };
-        // Zwei Wörter in Folge, möglichst weit hinten.
-        if let Some(i) = s.windows(2).rposition(|f| gleich(f[0], a) && gleich(f[1], b)) {
+        // Zwei Wörter in Folge, möglichst dort, wo sie der Zahl nach stehen müssten. Weiter hinten kommen dieselben zwei in einem langen Text
+        // leicht noch einmal vor, und alles dazwischen fiele weg.
+        let etwa = (g.len() - weg - 2).saturating_sub(davor);
+        let stellen = s.windows(2).enumerate().filter(|(_, f)| gleich(f[0], a) && gleich(f[1], b)).map(|(i, _)| i);
+        if let Some(i) = stellen.min_by_key(|i| i.abs_diff(etwa)).filter(|i| i.abs_diff(etwa) <= SUCHEN + etwa / 8) {
             let neu = s.get(i + 2 + weg..).unwrap_or_default();
             // Den Satz schließt das genaue Modell immer erst einmal ab.
             let g = if neu.is_empty() { genau } else { genau.trim_end_matches(['.', '?', '!']) };
@@ -66,6 +70,13 @@ impl Mitschrift {
         verbinden(&self.fest, &self.rest)
     }
 
+    /// Der Text am Ende, wenn das genaue Modell nicht rechtzeitig fertig wird. So weit es schon mitgehört hat, bleibt seine Fassung, denn
+    /// die steht bereits im Feld. Mit `text` würde dort alles ab dem ersten abweichenden Wort neu geschrieben.
+    pub fn am_ende(&self) -> String {
+        let davor = self.fest.split_whitespace().count();
+        self.mitgehoert.as_ref().and_then(|(_, t)| anstuecken(t, &self.rest, davor)).unwrap_or_else(|| self.text())
+    }
+
     /// So viele Wörter können in `text` noch fehlen, wenn die Aufnahme inzwischen `laenge` Werte lang ist.
     pub fn ungehoert(&self, laenge: usize) -> usize {
         (laenge.saturating_sub(self.gehoert.max(self.bis)) * HOECHSTENS).div_ceil(16_000)
@@ -75,7 +86,7 @@ impl Mitschrift {
     pub fn anzeige(&mut self, laenge: usize, frisch: usize, vorn: bool) -> Option<String> {
         let neu = match (&self.mitgehoert, &mut self.genau) {
             (Some((bis, _)), _) if laenge < bis + VERALTET => None,
-            (Some((_, t)), Some(s)) => anstuecken(t, &self.rest).and_then(|t| s.neu(&t, frisch, false)),
+            (Some((_, t)), Some(s)) => anstuecken(t, &self.rest, self.fest.split_whitespace().count()).and_then(|t| s.neu(&t, frisch, false)),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
         self.zeigen(neu)
@@ -162,10 +173,29 @@ mod tests {
 
     #[test]
     fn stueckt_an_gemeinsamer_stelle_an() {
-        assert_eq!(anstuecken("Das ist der", "das ist der Text").as_deref(), Some("Das ist der Text"));
-        assert_eq!(anstuecken("Geht das auf?", "geht das auf nächste").as_deref(), Some("Geht das auf nächste"));
-        assert_eq!(anstuecken("Das ist der", "ganz was anderes"), None);
-        assert_eq!(anstuecken("Das", "Das ist"), None);
-        assert_eq!(anstuecken("Das ist der", "das ist").as_deref(), Some("Das ist der"));
+        assert_eq!(anstuecken("Das ist der", "das ist der Text", 0).as_deref(), Some("Das ist der Text"));
+        assert_eq!(anstuecken("Geht das auf?", "geht das auf nächste", 0).as_deref(), Some("Geht das auf nächste"));
+        assert_eq!(anstuecken("Das ist der", "ganz was anderes", 0), None);
+        assert_eq!(anstuecken("Das", "Das ist", 0), None);
+        assert_eq!(anstuecken("Das ist der", "das ist", 0).as_deref(), Some("Das ist der"));
+    }
+
+    #[test]
+    fn kommt_ein_wortpaar_noch_einmal_vor_faellt_nichts_weg() {
+        let lang = "wir gehen und dann reden wir noch lange über alles was heute wichtig war und dann essen wir";
+        assert_eq!(anstuecken("Wir gehen und dann", lang, 0).as_deref(), Some("Wir gehen und dann reden wir noch lange über alles was heute wichtig war und dann essen wir"));
+        // Nur weit weg vorhanden: lieber gar nicht anstücken.
+        assert_eq!(anstuecken("Los und dann", "a b c d e f g h i j k l und dann", 0), None);
+        // Was schon festliegt, hört das schnelle nicht noch einmal.
+        assert_eq!(anstuecken("Eins zwei drei vier fünf sechs sieben acht neun. Und dann", "und dann weiter", 9).as_deref(), Some("Eins zwei drei vier fünf sechs sieben acht neun. Und dann weiter"));
+    }
+
+    #[test]
+    fn am_ende_bleibt_was_das_genaue_schon_schrieb() {
+        let mut m = Mitschrift::default();
+        m.mitgehoert(14_000, "Wasser läuft über den".into(), true);
+        m.hoeren(&[0.0; 40_000], 48_000, |_| Ok("Wasser lauft über den Darm und dann".into()), |t| t.into()).unwrap();
+        assert_eq!(m.am_ende(), "Wasser läuft über den Darm und dann");
+        assert_eq!(m.text(), "Wasser lauft über den Darm und dann");
     }
 }

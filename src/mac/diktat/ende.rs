@@ -2,6 +2,7 @@
 use super::super::genau::Zuhoeren;
 use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren, genauer};
 use crate::abschluss;
+use crate::anhang::ergaenzt;
 use crate::leistung::{self, Bilanz};
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
@@ -9,8 +10,9 @@ use crate::stille;
 use crate::verlauf::{Verlauf, jetzt};
 use std::time::{Duration, Instant};
 
-/// So lange darf das genaue Modell nach dem Ende brauchen, etwa wenn es erst geladen wird. Danach bleibt der schnelle Text.
-const GEDULD: Duration = Duration::from_secs(6);
+/// So lange darf das genaue Modell nach dem Ende noch brauchen, etwa wenn es erst geladen wird. Danach bleibt der schnelle Text. Der steht
+/// schon da, und so lange dreht sich die Pille.
+const GEDULD: Duration = Duration::from_secs(2);
 /// So lange wartet das Ende auf den genauen Text allein. Das meiste steht ja schon mitgeschrieben da; mit dem schnellen Modell noch einmal
 /// zu hören, hielte den genauen nur auf. So kam er bei einem Diktat von 11,6 s erst nach 424 ms, während nebenher ein Genom gerechnet wurde.
 const GLEICH: Duration = Duration::from_millis(500);
@@ -20,7 +22,7 @@ impl Arbeiter {
     /// Engine, und sein Text stünde nur für einen Augenblick da.
     fn gleich_genau(&mut self, m: &Mitschrift, samples: &[f32], zuhoeren: &mut Option<Zuhoeren>) -> Option<String> {
         let (z, entwurf) = (zuhoeren.as_mut()?, m.text());
-        if entwurf.is_empty() {
+        if entwurf.is_empty() || z.steckt() {
             return None;
         }
         z.rest(samples, &entwurf);
@@ -45,7 +47,7 @@ impl Arbeiter {
         let text = match genau {
             Some(t) => Ok(t),
             None if kurz => Ok(String::new()),
-            None => self.erkennen(&mut m, &samples).map(|_| m.text()),
+            None => self.erkennen(&mut m, &samples).map(|_| m.am_ende()),
         };
         let erkannt = ms();
         let text = match text {
@@ -63,7 +65,15 @@ impl Arbeiter {
         // Verglichen wird das Gehörte, geschrieben das Ausgeführte.
         let mut fertig = ausfuehren(&self.e, &text, false);
         let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&fertig));
-        let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&fertig).is_ok()) || self.weitertippen(&mut sitzung, web, &fertig);
+        // Ließ sich nur die Stelle nicht markieren, lohnt ein zweiter Versuch.
+        let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&fertig).is_ok() || !s.beendet() && s.setzen(&fertig).is_ok()) || self.weitertippen(&mut sitzung, web, &fertig);
+        let mut abweichend = false;
+        if !eingefuegt && let Some(s) = sitzung.as_mut().filter(|s| !s.beendet()) {
+            // Dann kommt wenigstens dazu, was hinten noch fehlt.
+            let ganz = ergaenzt(s.eigenes(), &fertig);
+            eingefuegt = s.setzen(&ganz).is_ok();
+            abweichend = eingefuegt;
+        }
         let drin = ms();
         let genau = zuhoeren.and_then(|mut z| {
             z.rest(&samples, &text);
@@ -74,7 +84,7 @@ impl Arbeiter {
             fertig = ausfuehren(&self.e, &genau, false);
             // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
             if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
-                let _ = s.setzen(&fertig);
+                abweichend &= s.setzen(&fertig).is_err();
             }
         }
         // „Lösch das“ nach dem einzigen Satz, oder nur ein „ähm“: Dann steht alles wieder wie vor dem Diktat.
@@ -85,7 +95,6 @@ impl Arbeiter {
                 l.hinweis = Some(if steht { "Gelöscht. Der bisherige Text steht noch im Zielfeld." } else { "Von diesem Diktat bleibt nichts übrig." }.into());
             });
         }
-        let mut abweichend = false;
         if let Some(a) = anhang.as_mut() {
             eingefuegt = a.fertig(&fertig).is_ok();
             abweichend = eingefuegt && !a.gleicht(&fertig);
@@ -124,7 +133,7 @@ impl Arbeiter {
     /// Wartet auf das genaue Modell. Escape oder ein neues Diktat beenden das Warten; der schnelle Text steht ja schon da.
     fn abwarten(&mut self, z: Zuhoeren) -> Option<String> {
         let bis = Instant::now() + GEDULD;
-        while Instant::now() < bis {
+        while Instant::now() < bis && !z.steckt() {
             if let Some(r) = z.fertig(Duration::from_millis(15)) {
                 return r.ok();
             }

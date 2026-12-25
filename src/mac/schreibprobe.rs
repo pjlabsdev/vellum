@@ -80,6 +80,9 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
             std::thread::sleep(Duration::from_millis(80));
         }
         let _ = writeln!(b, "{kennung}: {runde}, nur hinten {}, ms je Schritt {}", z.nur_hinten, zeiten.join(" "));
+        if zurueck && z.nur_hinten {
+            lang(b, kennung, &mut s)?;
+        }
         if zurueck {
             s.zuruecknehmen().map_err(|e| format!("Zurücknehmen {e:?}"))?;
             std::thread::sleep(Duration::from_millis(200));
@@ -94,6 +97,19 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
         let _ = writeln!(b, "{kennung}: Anschluss verschluckt, „{schon}“ ist getippt");
     }
     if kennung == TERMINAL { wechsel(b, z.pid) } else { Ok(()) }
+}
+
+/// Ein langes Diktat, bei dem sich am Ende das erste Wort ändert. In einem Webeditor muss dafür alles markiert und neu geschrieben werden.
+fn lang(b: &mut String, kennung: &str, s: &mut Sitzung<Box<dyn Zielfeld>>) -> Result<(), String> {
+    let rest = " schreiben wir einen ziemlich langen Text über Übungen, Größen und Straßen, so wie er beim Reden entsteht.".repeat(12);
+    let mut zeiten = Vec::new();
+    for anfang in ["Zuerst", "Zuletzt", "Zuerst"] {
+        let uhr = Instant::now();
+        s.setzen(&format!("{anfang}{rest}")).map_err(|e| format!("langer Text: {e:?}"))?;
+        zeiten.push(format!("{:.0}", uhr.elapsed().as_secs_f64() * 1000.0));
+    }
+    let _ = writeln!(b, "{kennung}: {} Zeichen ganz neu geschrieben, ms {}", rest.chars().count(), zeiten.join(" "));
+    Ok(())
 }
 
 /// Klickt jemand während des Diktats oder wechselt den Tab, darf danach nichts mehr ankommen. Der neue Tab schließt sich am Ende wieder.
