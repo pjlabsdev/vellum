@@ -21,8 +21,8 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Abstand der Zwischenstände. Einer kostet rund 55 ms auf der Neural Engine; dauert es länger, bleibt mindestens `ATEM` Pause.
-/// Mit 80 statt 250 ms steht ein Wort im Mittel 90 statt 163 ms nach dem Aussprechen da (samt `stabil`).
+/// Abstand der Zwischenstände. Einer kostet rund 18 ms, nach langem Reden ohne Pause 35; dauert es länger, bleibt mindestens `ATEM` Pause.
+/// Ein Wort steht so im Mittel 26 ms nach dem Aussprechen da. Mit 40 ms wären es 23, bei etwas mehr Flackern und doppelter Rechenzeit.
 const TAKT: Duration = Duration::from_millis(80);
 /// So oft wird nach einem Diktat nachgesehen, ob ein Modell lange genug geruht hat.
 const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
