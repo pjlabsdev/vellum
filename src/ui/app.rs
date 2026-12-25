@@ -101,6 +101,7 @@ pub struct Haupt {
     takt: RefCell<Option<Retained<NSTimer>>>,
     hud_bis: Cell<Option<Instant>>,
     vorher: Cell<Zustand>,
+    versuche: Cell<u64>,
 }
 
 impl Haupt {
@@ -183,6 +184,8 @@ impl Haupt {
         self.popover_schliessen();
         if self.seite.replace(seite) != seite {
             self.meldung.take();
+            // Die Zeile dafür ist weg, und der Horcher verschluckte sonst jede Taste, auch in der Suche.
+            self.kombination_abbrechen();
         }
         let f = self.fenster.get_or_init(|| Fenster::neu(self.mtm, &self.tun(), || haupt(|h| h.fenster_zu())));
         self.fenster_offen.set(true);
@@ -202,6 +205,12 @@ impl Haupt {
         self.fenster_zeigen(Seite::Uebersicht);
     }
 
+    /// Beim Laden ist Vellum in einer Sekunde so weit, nach einer neuen Fassung dauert es länger.
+    fn modell_laedt(&'static self) {
+        self.sperren().laeuft(false);
+        self.hud_zeigen(Bild::Hinweis);
+    }
+
     fn fenster_zu(&'static self) {
         // Wieder geöffnet, bevor das Schließen verarbeitet war.
         if self.fenster.get().is_none_or(|f| f.fenster.isVisible()) {
@@ -213,9 +222,7 @@ impl Haupt {
         }
         self.suche.take();
         self.gelesen.take();
-        if self.horcher.borrow().is_some() {
-            self.kombination_fertig(None);
-        }
+        self.kombination_abbrechen();
         self.dock_richten();
     }
 
@@ -286,9 +293,16 @@ impl Haupt {
     fn lage_neu(&'static self) {
         let l = self.diktat.lage();
         let vorher = self.vorher.replace(l.zustand);
+        if self.versuche.replace(l.versuche) != l.versuche && l.zustand == Zustand::Bereit {
+            self.sperren().laeuft(false);
+            // Gescheitert, bevor die Aufnahme zu sehen war: Der Hinweis stünde sonst nur im Menü.
+            if vorher == Zustand::Bereit && l.hinweis.is_some() && self.e.borrow().anzeige {
+                self.hud_zeigen(Bild::Hinweis);
+            }
+        }
         if l.zustand != vorher {
-            if l.zustand == Zustand::Bereit {
-                self.sperren().laeuft(false);
+            if l.zustand == Zustand::Aufnahme {
+                self.sperren().laeuft(true);
             }
             if self.e.borrow().anzeige {
                 let b = match (vorher, l.zustand) {
@@ -332,6 +346,7 @@ impl Haupt {
             let d = self.diktat.clone();
             let ok = taste::horchen(self.kuerzel.clone(), move |s| match s {
                 Signal::Start if d.ohne_modell() => haupt(|h| h.modell_fehlt()),
+                Signal::Start if d.laedt() => haupt(|h| h.modell_laedt()),
                 Signal::Start => d.start(),
                 Signal::Stopp => d.stopp(),
                 Signal::Abbruch => d.abbruch(),

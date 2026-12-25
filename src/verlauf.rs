@@ -5,6 +5,7 @@ use aes_gcm::aead::{Aead, AeadCore, KeyInit, OsRng, rand_core::RngCore};
 use aes_gcm::{Aes256Gcm, Key, Nonce};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 
 /// Sekunden vom 1.1.1970 bis zum 1.1.2001, dem Nullpunkt der Zeitangaben in Vellum 1.
 const APPLE_NULL: f64 = 978_307_200.0;
@@ -16,6 +17,13 @@ pub struct Eintrag {
     /// Sekunden seit dem 1.1.2001.
     #[serde(rename = "createdAt")]
     pub zeit: f64,
+}
+
+/// Das Diktat hängt an, während die Oberfläche lädt oder löscht. Gleichzeitig ginge ein Eintrag verloren.
+static EINER: Mutex<()> = Mutex::new(());
+
+fn allein() -> MutexGuard<'static, ()> {
+    EINER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 pub fn jetzt() -> f64 {
@@ -56,6 +64,11 @@ impl Verlauf {
     }
 
     pub fn laden(&self, jetzt: f64) -> Result<Vec<Eintrag>, String> {
+        let _allein = allein();
+        self.lesen(jetzt)
+    }
+
+    fn lesen(&self, jetzt: f64) -> Result<Vec<Eintrag>, String> {
         let Some(roh) = dateien::lesen(&self.datei)? else { return Ok(Vec::new()) };
         let chiffre = self.schluessel_lesen()?.ok_or("Der Schlüssel des Verlaufs fehlt.")?;
         if roh.len() < 28 {
@@ -88,20 +101,23 @@ impl Verlauf {
         dateien::schreiben(&self.datei, &aus)
     }
 
-    /// Ein unlesbarer Verlauf wird nie überschrieben: `laden` scheitert dann vorher.
+    /// Ein unlesbarer Verlauf wird nie überschrieben: `lesen` scheitert dann vorher.
     pub fn anfuegen(&self, text: &str, jetzt: f64) -> Result<(), String> {
-        let mut alle = self.laden(jetzt)?;
+        let _allein = allein();
+        let mut alle = self.lesen(jetzt)?;
         alle.push(Eintrag { id: kennung(), text: text.into(), zeit: jetzt });
         self.schreiben(&alle)
     }
 
     pub fn loeschen(&self, id: &str, jetzt: f64) -> Result<(), String> {
-        let mut alle = self.laden(jetzt)?;
+        let _allein = allein();
+        let mut alle = self.lesen(jetzt)?;
         alle.retain(|e| e.id != id);
         self.schreiben(&alle)
     }
 
     pub fn alles_loeschen(&self) -> Result<(), String> {
+        let _allein = allein();
         for p in [&self.datei, &self.schluessel] {
             match std::fs::remove_file(p) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(format!("{}: {e}", p.display())),
@@ -142,6 +158,18 @@ mod tests {
         assert!(v.laden(31.0 * tag).unwrap().is_empty());
         v.alles_loeschen().unwrap();
         assert!(!o.join("verlauf.bin").exists() && !o.join("verlauf.key").exists());
+    }
+
+    #[test]
+    fn gleichzeitig_geht_nichts_verloren() {
+        let o = dateien::testordner("verlauf-zugleich");
+        std::thread::scope(|s| {
+            for i in 0..4 {
+                let o = &o;
+                s.spawn(move || (0..10).for_each(|n| Verlauf::neu(o, 0).anfuegen(&format!("{i}/{n}"), 1.0).unwrap()));
+            }
+        });
+        assert_eq!(Verlauf::neu(&o, 0).laden(1.0).unwrap().len(), 40);
     }
 
     #[test]

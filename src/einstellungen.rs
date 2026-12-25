@@ -111,7 +111,11 @@ impl Einstellungen {
     /// Eine beschädigte Datei ist ein Fehler und wird nicht still durch Vorgaben ersetzt.
     pub fn laden(ordner: &Path) -> Result<Self, String> {
         let Some(roh) = dateien::lesen(&datei(ordner))? else { return Ok(Self::default()) };
-        let mut e: Self = serde_json::from_slice(&roh).map_err(|e| format!("Einstellungen unlesbar: {e}"))?;
+        let mut e: Self = serde_json::from_slice(&roh).map_err(|e| {
+            // Die nächste Änderung schreibt die Datei neu. Das Wörterbuch darin soll dann nicht verloren sein.
+            let _ = dateien::schreiben(&ordner.join("einstellungen.beschaedigt.json"), &roh);
+            format!("Einstellungen unlesbar: {e}")
+        })?;
         if !AUFBEWAHRUNG.contains(&e.aufbewahrung) {
             e.aufbewahrung = 30;
         }
@@ -141,5 +145,6 @@ mod tests {
         assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.glas == Glas::Milch && t.groesse == Groesse::Mittel && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
+        assert_eq!(std::fs::read(o.join("einstellungen.beschaedigt.json")).unwrap(), b"{");
     }
 }

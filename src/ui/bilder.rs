@@ -16,8 +16,8 @@ use objc2_foundation::{NSPoint, NSRect, NSSize};
 use std::path::Path;
 use std::rc::Rc;
 
-fn stand(zustand: Zustand) -> Stand {
-    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
+pub(super) fn stand(zustand: Zustand) -> Stand {
+    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None, versuche: 0 };
     Stand {
         seite: Seite::Uebersicht,
         fassung: concat!(env!("CARGO_PKG_VERSION"), " (Muster)").into(),

@@ -77,6 +77,11 @@ impl<D: Dokument> Zielfeld for Abschnitt<D> {
         geht
     }
 
+    /// Der Stand enthält nur den eigenen Abschnitt, deshalb wird das Dokument gefragt.
+    fn davor(&mut self, _: &Stand) -> Option<char> {
+        self.dok.text(self.anfang.checked_sub(1)?, self.anfang)?.chars().last()
+    }
+
     fn mitten(&self) -> bool {
         true
     }

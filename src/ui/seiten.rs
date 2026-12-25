@@ -12,7 +12,7 @@ use objc2_app_kit::*;
 use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
 
 /// Mehr Einträge auf einmal machen den Aufbau träge; ältere bleiben gespeichert.
-const HOECHSTENS: usize = 200;
+const HOECHSTENS: usize = 50;
 /// Breite der Spalte im Fenster, wie es zuerst aufgeht.
 pub const SPALTE: f64 = 620.0;
 

@@ -1,0 +1,218 @@
+//! Ein Affe an der Oberfläche: klickt zufällig auf alles, was es gibt, und stellt dazwischen beliebige Lagen her. Gemeldet werden Teile,
+//! die seitlich aus dem Fenster ragen, langsame Schritte und wachsender Speicher. Ein Absturz nennt Saat und Schritt.
+use super::bausteine::{Halter, ns};
+use super::fenster::Fenster;
+use super::flaeche::Flaeche;
+use super::hud::{Bild, Hud};
+use super::{Aktion, Seite, Stand, Tun, bilder, popover, seiten};
+use crate::einstellungen::{AUFBEWAHRUNG, Kombination};
+use crate::korrektur;
+use crate::mac::aufnahme::Freigabe;
+use crate::mac::diktat::Zustand;
+use crate::verlauf::{Eintrag, jetzt};
+use objc2::rc::{Retained, autoreleasepool};
+use objc2::MainThreadMarker;
+use objc2_app_kit::*;
+use objc2_foundation::{NSDate, NSPoint, NSRunLoop};
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::time::Instant;
+
+struct Zufall(u64);
+
+impl Zufall {
+    fn zahl(&mut self, bis: usize) -> usize {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) as usize % bis
+    }
+
+    fn ja(&mut self) -> bool {
+        self.zahl(2) == 0
+    }
+
+    fn text(&mut self) -> String {
+        const TEXTE: [&str; 8] = ["", "Hallo", "Donaudampfschifffahrtsgesellschaftskapitänsmützenabzeichenverordnung", "👨‍👩‍👧 e\u{301} ß", "Zeile\nnoch eine\n\n", "https://beispiel.example/ein/sehr/langer/pfad/ohne/jedes/leerzeichen/darin/der/nicht/umbricht", "שלום مرحبا", "Ein ganzer Satz, der gesprochen wurde. "];
+        let t = TEXTE[self.zahl(TEXTE.len())];
+        if self.zahl(6) == 0 { t.repeat(200) } else { t.repeat(1 + self.zahl(3)) }
+    }
+}
+
+/// Was Vellum bei dieser Aktion tut, soweit es die Anzeige betrifft. Nichts davon verlässt dieses Programm.
+fn folgen(s: &mut Stand, a: Aktion) {
+    match a {
+        Aktion::StartStopp => s.lage.zustand = if s.lage.zustand == Zustand::Aufnahme { Zustand::Erkennt } else { Zustand::Aufnahme },
+        Aktion::Aktiv(an) => s.aktiv = an,
+        Aktion::Modus(m) => s.e.modus = m,
+        Aktion::Seite(seite) => s.seite = seite,
+        Aktion::Suchen => s.seite = Seite::Verlauf,
+        Aktion::Glas(g) => s.e.glas = g,
+        Aktion::Groesse(g) => s.e.groesse = g,
+        Aktion::KombinationAufnehmen => s.nimmt_kombination_auf ^= true,
+        Aktion::Genau(an) => s.e.genau = an,
+        Aktion::Live(an) => s.e.live = an,
+        Aktion::Sprache(x) => s.e.sprache = x,
+        Aktion::Sprachbefehle(an) => s.e.sprachbefehle = an,
+        Aktion::OhneFuellwoerter(an) => s.e.ohne_fuellwoerter = an,
+        Aktion::Anzeige(an) => s.e.anzeige = an,
+        Aktion::Anmeldung(an) => s.anmeldung = an,
+        Aktion::VerlaufFuehren(an) => s.e.verlauf = an,
+        Aktion::Aufbewahrung(t) => s.e.aufbewahrung = t,
+        Aktion::VerlaufLoeschen => s.eintraege = Ok(Vec::new()),
+        Aktion::Suche(t) => s.suche = t,
+        Aktion::Dock(an) => s.e.dock = an,
+        Aktion::EintragLoeschen(id) => _ = s.eintraege.as_mut().map(|e| e.retain(|e| e.id != id)),
+        Aktion::KorrekturNeu(von, nach) => s.meldung = korrektur::anlegen(&mut s.e.korrekturen, &von, &nach).err().map(String::from),
+        Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
+        Aktion::ModellHolen => s.laedt_modell = Some(0.0),
+        Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
+        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
+    }
+}
+
+/// Etwas, das von außen kommt: ein Zwischenstand, ein Fehler, ein Download.
+fn geschehen(z: &mut Zufall, s: &mut Stand) {
+    match z.zahl(9) {
+        0 => s.lage.zustand = [Zustand::OhneModell, Zustand::Laedt, Zustand::Bereit, Zustand::Aufnahme, Zustand::Erkennt][z.zahl(5)],
+        1 => s.lage.text = z.text(),
+        2 => s.lage.hinweis = z.ja().then(|| z.text()),
+        3 => (s.lage.ziel, s.lage.nicht_eingefuegt) = (z.ja().then(|| z.text()), z.ja()),
+        4 => s.meldung = z.ja().then(|| z.text()),
+        5 => (s.laedt_modell, s.laedt_genaues_modell) = (z.ja().then(|| z.zahl(101) as f64 / 100.0), z.ja().then(|| z.zahl(101) as f64 / 100.0)),
+        6 => (s.mikrofon, s.bedienungshilfen, s.genaues_modell) = ([Freigabe::Offen, Freigabe::Erteilt, Freigabe::Verweigert][z.zahl(3)], z.ja(), z.ja()),
+        7 => {
+            let n = if z.zahl(4) == 0 { 300 } else { z.zahl(6) };
+            s.eintraege = if z.zahl(8) == 0 { Err(z.text()) } else { Ok((0..n).map(|i| Eintrag { id: i.to_string(), text: z.text(), zeit: jetzt() - z.zahl(9_000_000) as f64 }).collect()) };
+        }
+        _ => {
+            let k = Kombination { taste: z.zahl(128) as u16, zusatz: (z.zahl(16) as u64) << 17 };
+            (s.e.kombination, s.kombination) = (k, crate::kuerzel::anzeige(k, "Y"));
+            s.e.aufbewahrung = AUFBEWAHRUNG[z.zahl(AUFBEWAHRUNG.len())];
+        }
+    }
+}
+
+fn alle(v: &NSView, aus: &mut Vec<Retained<NSView>>) {
+    for k in v.subviews().iter().filter(|k| !k.isHidden()) {
+        alle(&k, aus);
+        aus.push(k);
+    }
+}
+
+/// Betätigt ein Steuerelement so, wie es ein Klick täte. Menüs würden auf eine Auswahl warten, darum wählt der Affe dort selbst.
+fn betaetigen(z: &mut Zufall, v: &NSView) {
+    if let Some(p) = v.downcast_ref::<NSPopUpButton>() {
+        p.selectItemAtIndex(z.zahl(p.numberOfItems().max(1) as usize) as isize);
+        // SAFETY: genau das Ziel und die Aktion, die das Element selbst benutzt.
+        unsafe { p.sendAction_to(p.action(), p.target().as_deref()) };
+    } else if let Some(p) = v.downcast_ref::<NSSegmentedControl>() {
+        p.setSelectedSegment(z.zahl(p.segmentCount().max(1) as usize) as isize);
+        // SAFETY: wie oben.
+        unsafe { p.sendAction_to(p.action(), p.target().as_deref()) };
+    } else if let Some(f) = v.downcast_ref::<NSTextField>() {
+        f.setStringValue(&ns(&z.text()));
+    } else if let Some(f) = v.downcast_ref::<Flaeche>() {
+        f.accessibilityPerformPress();
+    } else if let Some(c) = v.downcast_ref::<NSControl>() {
+        // SAFETY: ein Klick ohne Maus.
+        unsafe { c.performClick(None) };
+    }
+}
+
+fn speicher() -> f64 {
+    let aus = std::process::Command::new("ps").args(["-o", "rss=", "-p", &std::process::id().to_string()]).output();
+    aus.ok().and_then(|a| String::from_utf8_lossy(&a.stdout).trim().parse::<f64>().ok()).unwrap_or(f64::NAN) / 1024.0
+}
+
+pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.finishLaunching();
+    let mut z = Zufall(saat.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+    let mut s = bilder::stand(Zustand::Bereit);
+    let geklickt = Rc::new(RefCell::new(Vec::new()));
+    let sammeln = geklickt.clone();
+    let tun: Tun = Rc::new(move |a| sammeln.borrow_mut().push(a));
+    let f = Fenster::neu(mtm, &tun, || {});
+    // Weit neben dem Bildschirm: Es zeichnet wie sonst, stört aber niemanden.
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
+    let hud = Hud::neu(mtm);
+    let (mut langsam, mut ragt, mut zahl, mut anfangs) = (0.0f64, std::collections::BTreeSet::new(), 0usize, 0.0);
+    for schritt in 0..schritte {
+        autoreleasepool(|_| -> Result<(), String> {
+            let vorher = format!("Saat {saat}, Schritt {schritt}, Seite {:?}", s.seite);
+            // Steht vor dem Absturz da, denn danach kommt nichts mehr.
+            if std::env::var_os("VELLUM_SPUR").is_some() {
+                eprintln!("{vorher}");
+            }
+            // Das Fenster unter der Menüleiste gehört dazu, auch wenn es zu ist.
+            let (mut teile, klickbar) = (Vec::new(), Halter::default());
+            let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
+            alle(&inhalt, &mut teile);
+            let popover = popover::bauen(mtm, &klickbar, &s, &tun);
+            alle(&popover, &mut teile);
+            teile.retain(|t| match t.downcast_ref::<NSTextField>() {
+                Some(f) => f.isEditable(),
+                None => t.downcast_ref::<Flaeche>().is_some_and(|f| f.acceptsFirstMouse(None) || f.isAccessibilityElement()) || t.downcast_ref::<NSControl>().is_some_and(NSControl::isEnabled),
+            });
+            match z.zahl(10) {
+                0..5 if !teile.is_empty() => {
+                    let t = teile.swap_remove(z.zahl(teile.len()));
+                    betaetigen(&mut z, &t);
+                }
+                5 => s.seite = seiten::ALLE[z.zahl(seiten::ALLE.len())].0,
+                6 => {
+                    hud.einrichten(s.e.glas, s.e.groesse);
+                    hud.zum_testen([Bild::Hoert, Bild::Erkennt, Bild::Fertig, Bild::Hinweis][z.zahl(4)]);
+                }
+                7 if z.zahl(10) == 0 => f.leeren(),
+                _ => geschehen(&mut z, &mut s),
+            }
+            for a in geklickt.take() {
+                zahl += 1;
+                if matches!(a, Aktion::Zurueck | Aktion::Vor)
+                    && let Some(seite) = f.blaettern(a == Aktion::Vor)
+                {
+                    s.seite = seite;
+                }
+                folgen(&mut s, a);
+            }
+            let uhr = Instant::now();
+            f.zeigen(&s, &tun);
+            let fenster = uhr.elapsed().as_secs_f64() * 1000.0;
+            let h = Halter::default();
+            let pop = popover::bauen(mtm, &h, &s, &tun);
+            pop.layoutSubtreeIfNeeded();
+            let ms = uhr.elapsed().as_secs_f64() * 1000.0;
+            if ms > 200.0 {
+                println!("{vorher}: {ms:.0} ms, davon Fenster {fenster:.0}, für {:?}, {} Diktate", s.seite, s.eintraege.as_ref().map_or(0, Vec::len));
+            }
+            langsam = langsam.max(ms);
+            // Seitlich darf nichts über den Rand; nach unten rollt die Seite.
+            for (wo, wurzel) in [("Fenster", f.fenster.contentView().ok_or("Fenster leer")?), ("Menüleiste", pop)] {
+                let mut teile = Vec::new();
+                alle(&wurzel, &mut teile);
+                let grenze = wurzel.bounds();
+                for t in teile.iter().filter(|t| t.downcast_ref::<NSTextField>().is_some() || t.downcast_ref::<NSButton>().is_some()) {
+                    let r = t.convertRect_toView(t.bounds(), Some(&wurzel));
+                    if r.origin.x < grenze.origin.x - 1.0 || r.origin.x + r.size.width > grenze.origin.x + grenze.size.width + 1.0 {
+                        let was = t.downcast_ref::<NSControl>().map(|c| c.stringValue().to_string().chars().take(30).collect::<String>());
+                        if ragt.len() < 20 && ragt.insert(format!("{wo} {:?} {was:?}", s.seite)) {
+                            println!("{vorher}: ragt heraus in {wo}, {was:?}, {:.0} bis {:.0} von {:.0}", r.origin.x, r.origin.x + r.size.width, grenze.size.width);
+                        }
+                    }
+                }
+            }
+            Ok(())
+        })?;
+        // Damit AppKit aufräumen kann wie zwischen zwei Klicks.
+        NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.001));
+        if schritt == schritte / 4 {
+            anfangs = speicher();
+        }
+    }
+    println!("Saat {saat}: {schritte} Schritte, {zahl} Aktionen, langsamster Schritt {langsam:.0} ms, Speicher nach einem Viertel {anfangs:.0} MB, am Ende {:.0} MB, {} Stellen ragen heraus", speicher(), ragt.len());
+    Ok(())
+}

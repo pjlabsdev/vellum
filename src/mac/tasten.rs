@@ -5,6 +5,7 @@ use crate::live::{Stand, Umbruch, Zielfeld, nur_text};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGEventFlags;
+use std::sync::Mutex;
 
 /// Hier landet jede Taste sicher im Text, die Rücktaste also auch. Nur dann wird live geschrieben und nachgebessert.
 /// Anderswo könnte sie etwas löschen, das nicht Vellum gehört, etwa eine markierte Mail; dort wird nur angehängt, siehe `anhang`.
@@ -19,8 +20,9 @@ const LIVE: [&str; 11] = [
     "dev.warp.Warp-Stable",
     "co.zeit.hyper",
     "org.tabby",
-    "com.microsoft.Excel",
+    TABELLE,
 ];
+const TABELLE: &str = "com.microsoft.Excel";
 
 /// Ohne lesbares Feld, aber der Zeilenschalter beginnt hier nur einen Absatz und schickt nie etwas ab.
 const TEXTVERARBEITUNG: &str = "com.microsoft.Word";
@@ -28,6 +30,10 @@ const TEXTVERARBEITUNG: &str = "com.microsoft.Word";
 pub fn auch_live(kennung: &str) -> bool {
     LIVE.contains(&kennung)
 }
+
+/// Womit das letzte Diktat endete, in welcher App und nach wie vielen fremden Tasten. Kam seither keine dazu, steht die Schreibmarke noch
+/// dahinter, und das nächste Diktat braucht ein Leerzeichen.
+static ZULETZT: Mutex<Option<(i32, u64, char)>> = Mutex::new(None);
 
 pub struct Tasten {
     pid: i32,
@@ -37,6 +43,8 @@ pub struct Tasten {
     tasten: Option<u64>,
     stand: Stand,
     umbruch: Umbruch,
+    /// In einer Tabelle führt ein Klick in die nächste Zelle, dort wäre das Leerzeichen falsch.
+    schliesst_an: bool,
 }
 
 impl Tasten {
@@ -46,7 +54,7 @@ impl Tasten {
         let anwendung = unsafe { AXUIElement::new_application(pid) };
         unsafe { anwendung.set_messaging_timeout(1.0) };
         let fenster = als::<AXUIElement>(&anwendung, "AXFocusedWindow");
-        Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie }
+        Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie, schliesst_an: true }
     }
 
     /// Für die App mit dieser Kennung: In einer Textverarbeitung bleiben Zeilenumbrüche erhalten.
@@ -54,6 +62,7 @@ impl Tasten {
         if kennung == TEXTVERARBEITUNG {
             self.umbruch = Umbruch::Frei;
         }
+        self.schliesst_an = kennung != TABELLE;
         self
     }
 }
@@ -91,6 +100,11 @@ impl Zielfeld for Tasten {
         geht
     }
 
+    fn davor(&mut self, _: &Stand) -> Option<char> {
+        let (pid, tasten, zeichen) = (*ZULETZT.lock().unwrap_or_else(|e| e.into_inner()))?;
+        (self.schliesst_an && (pid, tasten) == (self.pid, fremde_tasten())).then_some(zeichen)
+    }
+
     fn mehrzeilig(&self) -> bool {
         false
     }
@@ -114,6 +128,8 @@ impl Zielfeld for Tasten {
             tippen_in_stuecken(self.pid, &harmlos(zeile), || true)?;
         }
         self.stand = soll.clone();
+        let letztes = String::from_utf16_lossy(&soll.text).chars().last();
+        *ZULETZT.lock().unwrap_or_else(|e| e.into_inner()) = letztes.map(|z| (self.pid, fremde_tasten(), z));
         Ok(())
     }
 }

@@ -22,12 +22,16 @@ pub struct Kuerzel {
     /// Ausgeschaltet oder während eine neue Kombination aufgenommen wird, gehen alle Tasten durch.
     pub aktiv: bool,
     gehalten: bool,
+    /// Dieser Druck hat die Aufnahme begonnen. Dann beendet sein Loslassen sie, auch wenn inzwischen das Ende des vorigen Diktats gemeldet wurde.
+    begonnen: bool,
+    /// Escape ist nach dem Abbrechen noch unten. Seine Wiederholungen schlössen sonst in der App davor etwas.
+    escape: bool,
     laeuft: bool,
 }
 
 impl Kuerzel {
     pub fn neu(kombination: Kombination, modus: Modus) -> Self {
-        Self { kombination, modus, aktiv: true, gehalten: false, laeuft: false }
+        Self { kombination, modus, aktiv: true, gehalten: false, begonnen: false, escape: false, laeuft: false }
     }
 
     /// Meldet eine Aufnahme, die anders begonnen oder beendet wurde, etwa über das Menü.
@@ -38,8 +42,12 @@ impl Kuerzel {
     /// Signal und ob die Taste verschluckt wird, damit sie nicht zusätzlich im Text landet.
     pub fn druck(&mut self, art: Druck, taste: u16, zusatz: u64) -> (Option<Signal>, bool) {
         if taste == ESCAPE && self.laeuft && art == (Druck::Ab { wiederholt: false }) {
-            (self.laeuft, self.gehalten) = (false, false);
+            (self.laeuft, self.gehalten, self.begonnen, self.escape) = (false, false, false, true);
             return (Some(Signal::Abbruch), true);
+        }
+        if taste == ESCAPE && self.escape {
+            self.escape = matches!(art, Druck::Ab { wiederholt: true });
+            return (None, self.escape);
         }
         if taste != self.kombination.taste || !self.aktiv && !self.gehalten {
             return (None, false);
@@ -50,14 +58,14 @@ impl Kuerzel {
                 self.gehalten = true;
                 let signal = if self.laeuft { Signal::Stopp } else { Signal::Start };
                 self.laeuft = !self.laeuft;
+                self.begonnen = self.laeuft;
                 (Some(signal), true)
             }
             Druck::Ab { .. } => (None, false),
             // Das Loslassen zählt auch, wenn die Zusatztaste zuerst losgelassen wurde.
             Druck::Auf if self.gehalten => {
                 self.gehalten = false;
-                let stopp = self.modus == Modus::Halten && self.laeuft;
-                self.laeuft &= !stopp;
+                let stopp = self.losgelassen();
                 (stopp.then_some(Signal::Stopp), true)
             }
             Druck::Auf => (None, false),
@@ -66,10 +74,17 @@ impl Kuerzel {
 
     /// Das System hat Ereignisse ausgelassen. Ein verpasstes Loslassen darf die Aufnahme nicht endlos laufen lassen.
     pub fn aussetzer(&mut self) -> Option<Signal> {
-        let stopp = self.gehalten && self.modus == Modus::Halten && self.laeuft;
+        let stopp = self.gehalten && self.losgelassen();
         self.gehalten = false;
-        self.laeuft &= !stopp;
         stopp.then_some(Signal::Stopp)
+    }
+
+    /// Beendet das Loslassen die Aufnahme?
+    fn losgelassen(&mut self) -> bool {
+        let stopp = self.modus == Modus::Halten && (self.laeuft || self.begonnen);
+        self.begonnen = false;
+        self.laeuft &= !stopp;
+        stopp
     }
 }
 
@@ -112,6 +127,31 @@ mod tests {
         k.druck(Druck::Auf, 6, 0);
         assert_eq!(k.druck(AB, ESCAPE, 0), (Some(Signal::Abbruch), true));
         assert_eq!(k.druck(AB, 6, WAHL).0, Some(Signal::Start));
+    }
+
+    #[test]
+    fn schnelles_zweites_diktat_endet_beim_loslassen() {
+        let mut k = Kuerzel::neu(K, Modus::Halten);
+        k.druck(AB, 6, WAHL);
+        k.druck(Druck::Auf, 6, WAHL);
+        // Das zweite Diktat beginnt, dann erst meldet die Oberfläche das Ende des ersten.
+        assert_eq!(k.druck(AB, 6, WAHL).0, Some(Signal::Start));
+        k.laeuft(false);
+        assert_eq!(k.druck(Druck::Auf, 6, WAHL), (Some(Signal::Stopp), true));
+    }
+
+    #[test]
+    fn gehaltenes_escape_bricht_nur_das_diktat_ab() {
+        let mut k = Kuerzel::neu(K, Modus::Umschalten);
+        k.druck(AB, 6, WAHL);
+        assert_eq!(k.druck(AB, ESCAPE, 0), (Some(Signal::Abbruch), true));
+        assert_eq!(k.druck(Druck::Ab { wiederholt: true }, ESCAPE, 0), (None, true));
+        assert_eq!(k.druck(Druck::Auf, ESCAPE, 0), (None, false));
+        assert_eq!(k.druck(AB, ESCAPE, 0), (None, false));
+        // Ging das Loslassen verloren, gehört der nächste Druck trotzdem der App.
+        k.druck(AB, 6, WAHL);
+        k.druck(AB, ESCAPE, 0);
+        assert_eq!(k.druck(AB, ESCAPE, 0), (None, false));
     }
 
     #[test]

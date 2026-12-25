@@ -321,6 +321,15 @@ impl Hud {
         }
     }
 
+    /// Wechselt das Bild und zeichnet ein paar Schritte, ohne das Fenster zu zeigen.
+    pub fn zum_testen(&self, b: Bild) {
+        self.buehne.wechseln(b);
+        for dt in [0.0, 0.016, 0.1, 1.0] {
+            self.buehne.weiter(dt, 0.5);
+        }
+        self.buehne.display();
+    }
+
     /// Blendet aus; ganz weg ist die Anzeige, sobald `takt` das meldet.
     pub fn verbergen(&self) {
         self.zeigt.set(None);

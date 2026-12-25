@@ -30,7 +30,7 @@ jobs:
           ref: ${{ env.TAG || github.sha }}
       - uses: dtolnay/rust-toolchain@1.99.0
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --lib --locked
+      - run: cargo test --lib --test zufall --locked
   paket:
     needs: tests
     # Intel-Maschine, gebaut wird für Apple-Chips: Für die Maschinen mit Apple-Chip teilte GitHub am 25.12.2026 in 15 Minuten keinen

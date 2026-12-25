@@ -21,6 +21,14 @@ define_class!(
             HAUPT.get().map(|h| h.kurzmenue(true))
         }
 
+        /// Beim Wechsel in eine andere App gelten die Tasten wieder.
+        #[unsafe(method(applicationDidResignActive:))]
+        fn verlassen(&self, _: &NSNotification) {
+            if let Some(h) = HAUPT.get() {
+                h.kombination_abbrechen();
+            }
+        }
+
         /// Klick auf das Symbol im Dock oder erneutes Öffnen.
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn wieder(&self, _: &NSApplication, _: bool) -> bool {
@@ -89,6 +97,7 @@ fn aufbauen(mtm: MainThreadMarker) {
         takt: Default::default(),
         hud_bis: Cell::new(None),
         vorher: Cell::new(Zustand::Laedt),
+        versuche: Cell::new(0),
     }));
     HAUPT.set(Some(h));
     if let Some(k) = h.status.button(mtm) {
