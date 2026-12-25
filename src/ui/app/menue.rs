@@ -63,6 +63,7 @@ impl Haupt {
             "Vellum",
             vec![
                 punkt("Über Vellum", sel!(orderFrontStandardAboutPanel:), ""),
+                self.menuepunkt("Nach Updates suchen …", "", Aktion::UpdateSuchen),
                 strich(),
                 self.menuepunkt("Einstellungen …", ",", Aktion::Seite(Seite::Allgemein)),
                 strich(),

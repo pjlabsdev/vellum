@@ -143,6 +143,13 @@ impl Haupt {
                 // Die Seite „Leistung“ steht auch im Menü „Darstellung“.
                 self.hauptmenue();
             }
+            Aktion::Updates(an) => self.updates_schalten(an),
+            Aktion::UpdateSuchen => {
+                // Aus dem Menü gerufen, ist die Seite mit der Antwort noch nicht zu sehen.
+                self.fenster_zeigen(Seite::Allgemein);
+                self.update_suchen(true);
+            }
+            Aktion::UpdateEinsetzen => self.update_einsetzen(),
             Aktion::ModellLoeschen(m) => self.modell_loeschen(m),
             Aktion::OrdnerZeigen => {
                 let _ = crate::dateien::ordner(&ordner());

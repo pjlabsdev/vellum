@@ -10,6 +10,7 @@ use crate::korrektur;
 use crate::leistung::{Bilanz, Modelllage, Probe, Speicher, Verbrauch};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
+use crate::update::Update;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{Bool, Imp, Sel};
@@ -65,6 +66,9 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Suche(t) => s.suche = t,
         Aktion::Dock(an) => s.e.dock = an,
         Aktion::Entwickler(an) => s.e.entwickler = an,
+        Aktion::Updates(an) => s.e.updates = an,
+        Aktion::UpdateSuchen => s.update = Update::Sucht,
+        Aktion::UpdateEinsetzen => s.update = Update::Laedt("2.8.0".into(), 0.0),
         Aktion::EintragLoeschen(id) => _ = s.eintraege.as_mut().map(|e| e.retain(|e| e.id != id)),
         Aktion::KorrekturNeu(von, nach) => s.meldung = korrektur::anlegen(&mut s.e.korrekturen, &von, &nach).err().map(String::from),
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
@@ -76,12 +80,16 @@ fn folgen(s: &mut Stand, a: Aktion) {
 
 /// Etwas, das von außen kommt: ein Zwischenstand, ein Fehler, ein Download.
 fn geschehen(z: &mut Zufall, s: &mut Stand) {
-    match z.zahl(10) {
+    match z.zahl(11) {
         0 => s.lage.zustand = [Zustand::OhneModell, Zustand::Laedt, Zustand::Bereit, Zustand::Aufnahme, Zustand::Erkennt][z.zahl(5)],
         1 => s.lage.text = z.text(),
         2 => s.lage.hinweis = z.ja().then(|| z.text()),
         3 => (s.lage.ziel, s.lage.nicht_eingefuegt) = (z.ja().then(|| z.text()), z.ja()),
         4 => s.meldung = z.ja().then(|| z.text()),
+        9 => {
+            let v = String::from("2.8.0");
+            s.update = [Update::Ruhe, Update::Aktuell, Update::Kommt(v.clone()), Update::Neu(v.clone(), z.text()), Update::Laedt(v.clone(), 0.4), Update::Bereit(v), Update::Fehler(z.text())][z.zahl(7)].clone();
+        }
         5 => (s.laedt_modell, s.laedt_genaues_modell) = (z.ja().then(|| z.zahl(101) as f64 / 100.0), z.ja().then(|| z.zahl(101) as f64 / 100.0)),
         6 => (s.mikrofon, s.bedienungshilfen, s.genaues_modell) = ([Freigabe::Offen, Freigabe::Erteilt, Freigabe::Verweigert][z.zahl(3)], z.ja(), z.ja()),
         7 => {

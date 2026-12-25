@@ -5,7 +5,8 @@
 #   scripts/signatur.sh hinterlegen      einmalig: legt Schlüssel und Kennwort als Geheimnisse im GitHub-Repository ab, sonst nirgends
 #   scripts/signatur.sh erzeugen ORDNER  legt p12 und Kennwort in ORDNER, für den Probelauf bei GitHub
 #
-# Nicht ohne Not wiederholen: Mit einem neuen Schlüssel fragt macOS bei allen einmal neu.
+# Nicht ohne Not wiederholen: Mit einem neuen Schlüssel fragt macOS bei allen einmal neu, und installierte Fassungen nehmen keine Updates
+# mehr an, denn sie kennen nur den Fingerabdruck in mac/Signatur.txt. Der neue gehört dann dort hinein.
 set -euo pipefail
 NAME="PJ Labs Vellum"
 REPO=pjlabsdev/vellum

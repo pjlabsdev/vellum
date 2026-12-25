@@ -37,6 +37,7 @@ pub(super) fn stand(zustand: Zustand) -> Stand {
         laedt_genaues_modell: None,
         proben: Vec::new(),
         modelle: Default::default(),
+        update: Default::default(),
         meldung: None,
     }
 }
@@ -80,6 +81,8 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-modelle", Seite::Modelle, &|_| {});
     dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
+    dazu("seite-allgemein-update", Seite::Allgemein, &|s| s.update = crate::update::Update::Neu("2.8.0".into(), "Vellum lädt die Version, prüft die Signatur und startet einmal neu.".into()));
+    dazu("seite-uebersicht-update", Seite::Uebersicht, &|s| s.update = crate::update::Update::Bereit("2.8.0".into()));
     dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));
     dazu("seite-leistung", Seite::Leistung, &|s| {
         s.e.entwickler = true;

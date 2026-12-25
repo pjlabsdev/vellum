@@ -26,7 +26,7 @@ const fn fund(titel: &'static str, seite: Seite, abschnitt: Option<&'static str>
     Fund { titel, seite, abschnitt, worte }
 }
 
-static FUNDE: [Fund; 40] = [
+static FUNDE: [Fund; 42] = [
     fund("Übersicht", Seite::Uebersicht, None, ""),
     fund("Diktat", Seite::Diktat, None, "diktieren sprechen aufnahme"),
     fund("Anzeige", Seite::Pille, None, "pille vorschau"),
@@ -59,6 +59,8 @@ static FUNDE: [Fund; 40] = [
     fund("Genaues Modell", Seite::Modelle, None, "cohere transcribe laden löschen speicherplatz"),
     fund("Beim Anmelden starten", Seite::Allgemein, None, "autostart login"),
     fund("Immer im Dock zeigen", Seite::Allgemein, None, "symbol icon"),
+    fund("Automatisch aktualisieren", Seite::Allgemein, Some("Updates"), "update erneuern github neue version"),
+    fund("Nach Updates suchen", Seite::Allgemein, Some("Updates"), "aktualisieren github neue version release"),
     fund("Mikrofon freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung datenschutz zugriff"),
     fund("Schreiben in Apps freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung bedienungshilfen einfügen zugriff"),
     fund("Ordner von Vellum", Seite::Allgemein, Some("Daten"), "finder dateien"),

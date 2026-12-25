@@ -8,5 +8,6 @@ pub mod ort;
 pub mod schreibprobe;
 pub mod taste;
 pub mod tasten;
+pub mod tausch;
 pub mod vorspiel;
 pub mod word;
