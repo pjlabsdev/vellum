@@ -132,6 +132,16 @@ fn uhr_und_euro(w: &[&str]) -> Option<String> {
     (vorn <= bis.0 && (10..=bis.1).contains(&hinten) && !gehoert_weiter).then(|| format!("{vorn}{trenner}{hinten} {mitte}{satz}"))
 }
 
+/// Gesagt wurde „Prozent“, und so schreibt es das schnelle Modell. Das genaue macht daraus „8%“, dann spränge der Text am Ende um.
+fn prozent(w: &str, davor: Option<&String>) -> Option<String> {
+    let (k, satz) = trennen(w);
+    let zahl = |z: &str| z.starts_with(|c: char| c.is_ascii_digit()) && z.chars().all(|c| c.is_ascii_digit() || ".,-–".contains(c));
+    match k.strip_suffix('%')? {
+        "" => davor.is_some_and(|d| zahl(d)).then(|| format!("Prozent{satz}")),
+        z => zahl(z).then(|| format!("{z} Prozent{satz}")),
+    }
+}
+
 /// `VELLUM_ZAHLEN=0` lässt alles, wie das Modell es schreibt.
 pub fn schreiben(text: &str) -> String {
     if std::env::var_os("VELLUM_ZAHLEN").is_some_and(|w| w == "0") {
@@ -154,6 +164,11 @@ pub fn schreiben(text: &str) -> String {
         // „im ersten Mai nach der Wahl“ meint keinen Tag.
         let zaehlt = i > 0 && w[i - 1].eq_ignore_ascii_case("im");
         if let Some(z) = tag(&w[i..]).filter(|_| !zaehlt).or_else(|| uhrzeit(&w[i..])) {
+            aus.push(z);
+            i += 1;
+            continue;
+        }
+        if let Some(z) = prozent(w[i], aus.last()) {
             aus.push(z);
             i += 1;
             continue;
@@ -182,6 +197,17 @@ mod tests {
             ("null Komma, einhundertneunzig", "0,190"),
             ("zwölf Komma fünf Prozent", "12,5 Prozent"),
             ("ein Komma fünf Liter", "1,5 Liter"),
+        ] {
+            assert_eq!(schreiben(von), nach);
+        }
+    }
+
+    #[test]
+    fn prozent_wie_gesprochen() {
+        for (von, nach) in [
+            ("Es sind 12,5%, also viel.", "Es sind 12,5 Prozent, also viel."),
+            ("Rund 80 % der Leute, 5-10%.", "Rund 80 Prozent der Leute, 5-10 Prozent."),
+            ("Zu 100%ig sicher, das Zeichen %", "Zu 100%ig sicher, das Zeichen %"),
         ] {
             assert_eq!(schreiben(von), nach);
         }

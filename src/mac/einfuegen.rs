@@ -4,13 +4,13 @@ mod ziel;
 pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
-use crate::live::{Stand, Umbruch, Zielfeld, nur_text};
+use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
-use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
+use objc2_core_foundation::{CFBoolean, CFDictionary, CFHash, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
 use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const LINKS: u16 = 123;
@@ -270,7 +270,17 @@ impl FremdesFeld {
     }
 }
 
+/// Kennung des Webfelds, in dem das vorige Diktat begann.
+static VORIGES: AtomicUsize = AtomicUsize::new(0);
+
 impl Zielfeld for FremdesFeld {
+    /// Ein Terminal im Browser reicht alles weiter, sein Feld ist immer leer. Endete das vorige Diktat genau dort, zählt, was es tippte.
+    fn davor(&mut self, stand: &Stand) -> Option<char> {
+        let kennung = if self.web { CFHash(Some(&self.feld)) } else { 0 };
+        let dasselbe = VORIGES.swap(kennung, Ordering::Relaxed) == kennung && self.web;
+        if stand.text.is_empty() { super::tasten::zuletzt(self.pid).filter(|_| dasselbe) } else { zeichen_davor(stand) }
+    }
+
     fn lesen(&mut self) -> Option<Stand> {
         if !self.noch_da() {
             return None;

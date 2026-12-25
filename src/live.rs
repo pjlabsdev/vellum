@@ -44,11 +44,15 @@ pub trait Zielfeld {
     }
     /// Das Zeichen vor der Schreibmarke, wenn `stand` es nicht enthält.
     fn davor(&mut self, stand: &Stand) -> Option<char> {
-        let vorn = &stand.text[..stand.ab.min(stand.text.len())];
-        char::decode_utf16(vorn[vorn.len().saturating_sub(2)..].iter().copied()).last()?.ok()
+        zeichen_davor(stand)
     }
     /// Ersetzt die Auswahl. Ob es angekommen ist, zeigt erst das Zurücklesen; `soll` ist der erwartete Stand.
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String>;
+}
+
+pub fn zeichen_davor(stand: &Stand) -> Option<char> {
+    let vorn = &stand.text[..stand.ab.min(stand.text.len())];
+    char::decode_utf16(vorn[vorn.len().saturating_sub(2)..].iter().copied()).last()?.ok()
 }
 
 impl<F: Zielfeld + ?Sized> Zielfeld for Box<F> {

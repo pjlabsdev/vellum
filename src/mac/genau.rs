@@ -78,10 +78,14 @@ impl Genau {
         }
     }
 
+    pub fn richtet_ein(&self) -> bool {
+        self.richtet_ein.load(Ordering::Relaxed)
+    }
+
     /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt oder macOS es erst einrichtet. Dann bleibt es beim schnellen
     /// Text. Darauf zu warten, hielte jedes Diktat nach einem Update sechs Sekunden auf und brächte doch nichts.
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
-        (da(&self.ordner) && !self.richtet_ein.load(Ordering::Relaxed)).then(|| {
+        (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
             Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
         })
