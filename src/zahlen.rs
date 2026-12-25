@@ -116,6 +116,22 @@ fn uhrzeit(w: &[&str]) -> Option<String> {
     (passt && trennen(w.get(1)?).0 == "Uhr").then(|| format!("{h}:{m}"))
 }
 
+/// „acht Uhr dreißig“ wird 8:30 Uhr und „drei Euro fünfzig“ 3,50 Euro. Sonst stünde nur die zweite Zahl als Ziffern da. Folgt ein
+/// Hauptwort, zählt die Zahl dazu: „um acht Uhr 30 Leute“, „drei Euro 50 Cent“.
+fn uhr_und_euro(w: &[&str]) -> Option<String> {
+    let [a, mitte, b, rest @ ..] = w else { return None };
+    let (trenner, bis) = match *mitte {
+        "Uhr" => (':', (24, 59)),
+        "Euro" => (',', (999, 99)),
+        _ => return None,
+    };
+    let zahl = |w: &str| if nur_ziffern(w) { w.parse().ok() } else { wert(w) };
+    let (b, satz) = trennen(b);
+    let (vorn, hinten) = (zahl(a)?, zahl(b)?);
+    let gehoert_weiter = satz.is_empty() && rest.first().is_some_and(|r| r.starts_with(|c: char| c.is_uppercase() || c.is_ascii_digit()));
+    (vorn <= bis.0 && (10..=bis.1).contains(&hinten) && !gehoert_weiter).then(|| format!("{vorn}{trenner}{hinten} {mitte}{satz}"))
+}
+
 /// `VELLUM_ZAHLEN=0` lässt alles, wie das Modell es schreibt.
 pub fn schreiben(text: &str) -> String {
     if std::env::var_os("VELLUM_ZAHLEN").is_some_and(|w| w == "0") {
@@ -130,7 +146,7 @@ pub fn schreiben(text: &str) -> String {
             i += n;
             continue;
         }
-        if let Some(z) = millionen(&w[i..]) {
+        if let Some(z) = millionen(&w[i..]).or_else(|| uhr_und_euro(&w[i..])) {
             aus.push(z);
             i += 3;
             continue;
@@ -166,6 +182,22 @@ mod tests {
             ("null Komma, einhundertneunzig", "0,190"),
             ("zwölf Komma fünf Prozent", "12,5 Prozent"),
             ("ein Komma fünf Liter", "1,5 Liter"),
+        ] {
+            assert_eq!(schreiben(von), nach);
+        }
+    }
+
+    #[test]
+    fn uhrzeit_und_preis_am_stueck() {
+        for (von, nach) in [
+            ("Um acht Uhr dreißig geht es los.", "Um 8:30 Uhr geht es los."),
+            ("Um 14 Uhr 15.", "Um 14:15 Uhr."),
+            ("Das kostet drei Euro fünfzig.", "Das kostet 3,50 Euro."),
+            ("Ein Euro zwanzig, bitte", "1,20 Euro, bitte"),
+            ("Um acht Uhr 30 Leute", "Um acht Uhr 30 Leute"),
+            ("Drei Euro fünfzig Cent", "Drei Euro 50 Cent"),
+            ("Um acht Uhr zwei", "Um acht Uhr zwei"),
+            ("Ab 30 Uhr 70", "Ab 30 Uhr 70"),
         ] {
             assert_eq!(schreiben(von), nach);
         }

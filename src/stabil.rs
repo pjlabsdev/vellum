@@ -16,6 +16,8 @@ pub struct Stabil {
     erster: Vec<String>,
     /// Gewünschte Änderung und wie oft sie in Folge kam.
     wunsch: (Vec<String>, usize),
+    /// Was an dieser Stelle schon stand und ersetzt wurde.
+    ersetzt: Vec<(usize, String)>,
 }
 
 fn kern(w: &str) -> String {
@@ -63,6 +65,13 @@ impl Stabil {
             w.clone_from(alt);
         }
         let n = da.len();
+        // Springt ein Wort zu einer Fassung zurück, die schon ersetzt wurde, bleibt es, wie es dasteht. Sonst schriebe sich alles dahinter bei
+        // jedem Sprung neu. Am Ende entscheidet ohnehin das genaue Modell.
+        for i in 1..n.min(neu.len()) {
+            if neu[i - 1] != da[i - 1] && kern(&neu[i]) == kern(&da[i]) && self.ersetzt.iter().any(|(wo, w)| *wo == i - 1 && *w == neu[i - 1]) {
+                neu[i - 1].clone_from(&da[i - 1]);
+            }
+        }
         let mut gleich = vorn_gleich(da, &neu, |a, b| kern(a) == kern(b));
         if gleich == n {
             // Nur Schreibung und Satzzeichen: am Ende sofort, weiter vorn mit Bestätigung.
@@ -82,6 +91,7 @@ impl Stabil {
             }
         }
         self.wunsch = Default::default();
+        self.ersetzt.extend(da.iter().zip(&neu).take(n.saturating_sub(1)).enumerate().filter(|(_, (a, b))| a != b).map(|(i, (a, _))| (i, a.clone())));
         *da = neu;
         Some(da.join(" "))
     }
@@ -130,6 +140,19 @@ mod tests {
         let mut s = Stabil::default();
         (0..2).for_each(|_| drop(s.neu("können wir das", 0, true)));
         assert_eq!((0..3).filter_map(|_| s.neu("Können wir das", 0, true)).collect::<Vec<_>>(), ["Können wir das"]);
+    }
+
+    #[test]
+    fn springt_nicht_hin_und_her() {
+        let mut s = Stabil::default();
+        let mut zeigt = |t: &str| (0..4).filter_map(|_| s.neu(t, 0, true)).collect::<Vec<_>>();
+        assert_eq!(zeigt("Die Arktik oder die"), ["Die Arktik oder die"]);
+        assert_eq!(zeigt("Die Arktis oder die Gegend"), ["Die Arktik oder die Gegend", "Die Arktis oder die Gegend"]);
+        // Einmal darf es sich ändern, zurück geht es nicht mehr. Neues kommt weiter dazu.
+        assert_eq!(zeigt("Die Arktik oder die Gegend im"), ["Die Arktis oder die Gegend im"]);
+        assert_eq!(zeigt("Die Antarktis oder die Gegend im"), ["Die Antarktis oder die Gegend im"]);
+        // Fällt vorn ein Wort weg, stimmen die Stellen nicht mehr überein, dann gilt der neue Stand.
+        assert_eq!(zeigt("Arktik oder die Gegend im"), ["Arktik oder die Gegend im"]);
     }
 
     #[test]

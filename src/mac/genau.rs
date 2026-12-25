@@ -58,7 +58,7 @@ pub struct Genau {
 }
 
 pub fn da(ordner: &Path) -> bool {
-    TEILE.iter().all(|t| ordner.join(t).exists())
+    crate::dateien::modell_vollstaendig(ordner, &TEILE)
 }
 
 impl Genau {
