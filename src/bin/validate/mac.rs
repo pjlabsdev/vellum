@@ -156,67 +156,11 @@ pub fn gross(a: &[String]) -> Result<(), String> {
 
 /// Spielt Aufnahmen bis 15 s nach: Die Uhr läuft mit dem Ton, jeder Zwischenstand kostet die Zeit, die er wirklich braucht.
 /// Nicht enthalten sind das Mikrofon davor und das Zeichnen danach.
-/// Wie viel schneller ist das schnelle Modell mit einem kürzeren Fenster, und schreibt es noch dasselbe? `kurz` sind Paare ORDNER=SEKUNDEN.
-pub fn fenster_tempo(modell: &str, wavs: &Path, kurz: &[String]) -> Result<(), String> {
-    let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
-    dateien.sort();
-    dateien.truncate(60);
-    let toene = dateien.iter().map(|d| vellum::wav::lesen(d)).collect::<Result<Vec<_>, _>>()?;
-    let laden = || Parakeet::laden(Path::new(modell), Einheit::CpuUndNeuralEngine).map(|mut p| { p.sprache_setzen(sprache()); p });
-    let mut voll = laden()?;
-    for k in kurz {
-        let (ordner, s) = k.split_once('=').ok_or("ORDNER=SEKUNDEN")?;
-        let s: usize = s.parse().map_err(|_| "SEKUNDEN")?;
-        let mut p = laden()?;
-        let uhr = Instant::now();
-        p.kurz_laden(Path::new(ordner), s, Einheit::CpuUndNeuralEngine)?;
-        p.erkennen(&[0.0; 16_000])?;
-        println!("{s} s geladen in {:.0} ms", uhr.elapsed().as_secs_f64() * 1000.0);
-        let (mut a, mut b, mut gleich, mut n) = (Vec::new(), Vec::new(), 0, 0);
-        for ton in &toene {
-            for teil in [0.35, 0.6, 1.0] {
-                let ton = &ton[..ton.len().min((s as f64 * teil * 16_000.0) as usize - 160)];
-                let uhr = Instant::now();
-                // Ohne Vorwissen vom vorigen Stück, als Maßstab.
-                let x = voll.erkennen(ton)?;
-                a.push(uhr.elapsed().as_secs_f64() * 1000.0);
-                let uhr = Instant::now();
-                let y = p.mit_zeiten(ton)?.text;
-                b.push(uhr.elapsed().as_secs_f64() * 1000.0);
-                n += 1;
-                if x == y { gleich += 1 } else { println!("  15 s {x:?}\n  {s:2} s {y:?}") }
-            }
-        }
-        a.sort_by(f64::total_cmp);
-        b.sort_by(f64::total_cmp);
-        println!("Fenster {s} s: {:.1} statt {:.1} ms, {gleich} von {n} Texten gleich", b[b.len() / 2], a[a.len() / 2]);
-    }
-    // Und wo bleibt die Zeit?
-    let ton = &toene[0][..toene[0].len().min(48_000)];
-    let vor = Modell::laden(&Path::new(modell).join("Preprocessor.mlmodelc"), Einheit::Cpu)?;
-    let uhr = Instant::now();
-    (0..50).try_for_each(|_| paketmel(&vor, ton, rahmen(ton.len())).map(drop))?;
-    println!("Spektrum aus dem Paket {:.1} ms", uhr.elapsed().as_secs_f64() * 20.0);
-    let mut mel = Mel::default();
-    let uhr = Instant::now();
-    (0..50).for_each(|_| drop(mel.rechnen(ton, rahmen(ton.len()))));
-    println!("Eigenes Spektrum für 3 s {:.1} ms", uhr.elapsed().as_secs_f64() * 20.0);
-    let klang = voll.hoeren(ton)?;
-    let uhr = Instant::now();
-    (0..50).for_each(|_| drop(voll.wortteil().lesen(&klang, &mut voll.wortteil().anfang())));
-    println!("Wortteil für 3 s {:.1} ms", uhr.elapsed().as_secs_f64() * 20.0);
-    Ok(())
-}
-
 pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), String> {
     let z = zahlen.iter().take(3).map(|z| z.parse::<f64>().map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
     let (takt, atem) = (z[0] / 1000.0, z[1] / 1000.0);
     let mut p = Parakeet::laden(Path::new(modell), Einheit::CpuUndNeuralEngine)?;
     p.sprache_setzen(sprache());
-    for k in std::env::var("KURZ").unwrap_or_default().split(',').filter(|k| !k.is_empty()) {
-        let (ordner, s) = k.split_once('=').ok_or("ORDNER=SEKUNDEN")?;
-        p.kurz_laden(Path::new(ordner), s.parse().map_err(|_| "SEKUNDEN")?, Einheit::CpuUndNeuralEngine)?;
-    }
     p.erkennen(&[0.0; 16_000])?;
     let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     dateien.sort();

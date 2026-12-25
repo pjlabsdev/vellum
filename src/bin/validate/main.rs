@@ -128,8 +128,6 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("stufen") if a.len() > 4 => mac::stufen(&a[1], &a[2], &a[3], &a[4..]),
         #[cfg(target_os = "macos")]
-        Some("fenster-tempo") if a.len() >= 3 => mac::fenster_tempo(&a[1], Path::new(&a[2]), &a[3..]),
-        #[cfg(target_os = "macos")]
         Some("echtzeit") if a.len() >= 6 => mac::echtzeit(&a[1], &a[2], &a[3..]),
         #[cfg(target_os = "macos")]
         Some("gross") => mac::gross(&a[1..]),

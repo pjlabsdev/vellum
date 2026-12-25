@@ -24,6 +24,8 @@ use std::time::{Duration, Instant};
 /// Abstand der Zwischenstände. Einer kostet rund 55 ms auf der Neural Engine; dauert es länger, bleibt mindestens `ATEM` Pause.
 /// Mit 80 statt 250 ms steht ein Wort im Mittel 90 statt 163 ms nach dem Aussprechen da (samt `stabil`).
 const TAKT: Duration = Duration::from_millis(80);
+/// So oft wird nach einem Diktat nachgesehen, ob ein Modell lange genug geruht hat.
+const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
 const ATEM: Duration = Duration::from_millis(8);
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
@@ -197,7 +199,7 @@ impl Arbeiter {
     fn laufen(&mut self) {
         crate::vorrang::nehmen();
         self.laden();
-        while let Some(b) = self.vorgemerkt.take().or_else(|| self.kommt.recv().ok()) {
+        while let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) {
             match b {
                 Befehl::Start if self.erkenner.is_some() => self.diktieren(),
                 Befehl::Neu(e) => {
@@ -214,6 +216,17 @@ impl Arbeiter {
                 Befehl::Start | Befehl::Stopp | Befehl::Abbruch => {}
             }
         }
+    }
+
+    /// Wartet auf den nächsten Befehl und gibt dabei nach und nach Speicher frei.
+    fn naechster(&mut self) -> Option<Befehl> {
+        while self.erkenner.as_mut().is_some_and(|p| !p.ruhen()) {
+            match self.kommt.recv_timeout(RUHE_PRUEFEN) {
+                Err(RecvTimeoutError::Timeout) => {}
+                r => return r.ok(),
+            }
+        }
+        self.kommt.recv().ok()
     }
 
     fn laden(&mut self) {
@@ -288,6 +301,9 @@ impl Arbeiter {
             Err(e) => return self.nichts_geworden(Some(e)),
         };
         let ton = aufnahme.ton();
+        if let Some(p) = &mut self.erkenner {
+            p.bereitstellen();
+        }
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });

@@ -1,25 +1,80 @@
-//! Parakeet Ultra: Klangteil auf der Neural Engine (festes Fenster von 15 s), Wortteil in Rust.
+//! Parakeet Ultra: Klangteil auf der Neural Engine, Wortteil in Rust. Der Klangteil rechnet immer sein ganzes Fenster, 15 s, auch für
+//! zwei. Beim Mitschreiben ist seit der letzten Pause meist viel weniger offen, dafür gibt es eine Fassung mit kürzerem Fenster.
 use crate::coreml::{Einheit, Feld, Modell, Typ};
 use crate::mel::{BAENDER, Mel, rahmen};
 use crate::sprache::Sprache;
 use crate::stabil::einig;
 use crate::tdt::{KLANG, Spur, Stueck, Tdt};
 use crate::wortschatz::Wortschatz;
-use std::path::Path;
-use std::time::Instant;
+use crate::zuschneiden;
+use std::path::{Path, PathBuf};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 
 pub const FENSTER: usize = 240_000;
 const RAHMEN: usize = 1501;
 /// Mit so wenigen Wörtern steht die Sprache noch nicht sicher fest. Danach hört das Modell genug, um sie nicht mehr zu verwechseln.
 const WENIGE: usize = 5;
 
+/// Das kurze Fenster in Sekunden. 9 s kosten 12 ms je Stand, 5 s sparen davon nur 3, reichen aber viel seltener. Die vollen 15 s kosten 26.
+const KURZ: usize = 9;
+/// Ab so viel offenem Ton wird das volle Fenster geladen, damit es bereit ist, wenn das kurze nicht mehr reicht. Das dauert rund 50 ms.
+const VORLAUF: usize = 16_000 * 7;
+/// Geladen belegt ein Fenster 600 MB. Das volle braucht es selten, das kurze nach langer Ruhe nicht mehr.
+const VOLL_BEHALTEN: Duration = Duration::from_secs(30);
+const KURZ_BEHALTEN: Duration = Duration::from_secs(600);
+
+/// Ein Klangteil, der bei Bedarf auf einem eigenen Faden lädt.
+struct Klangteil {
+    ordner: PathBuf,
+    einheit: Einheit,
+    modell: Option<Modell>,
+    laedt: Option<JoinHandle<Result<Modell, String>>>,
+    benutzt: Instant,
+}
+
+impl Klangteil {
+    fn neu(ordner: PathBuf, einheit: Einheit) -> Self {
+        Self { ordner, einheit, modell: None, laedt: None, benutzt: Instant::now() }
+    }
+
+    /// Lädt im Hintergrund, falls nötig.
+    fn bereitstellen(&mut self) {
+        self.benutzt = Instant::now();
+        if self.modell.is_none() && self.laedt.is_none() {
+            let (ordner, einheit) = (self.ordner.clone(), self.einheit);
+            self.laedt = Some(std::thread::spawn(move || {
+                crate::vorrang::nehmen();
+                Modell::laden(&ordner, einheit)
+            }));
+        }
+    }
+
+    fn da(&mut self) -> Result<&Modell, String> {
+        self.bereitstellen();
+        if let Some(l) = self.laedt.take() {
+            self.modell = Some(l.join().map_err(|_| "Das Modell wurde nicht geladen")??);
+        }
+        self.modell.as_ref().ok_or_else(|| "Kein Modell".into())
+    }
+
+    /// Gibt den Speicher frei, wenn es so lange niemand gebraucht hat. `false`, solange es noch geladen ist.
+    fn ruhen(&mut self, nach: Duration) -> bool {
+        if self.benutzt.elapsed() < nach {
+            return self.modell.is_none() && self.laedt.is_none();
+        }
+        (self.modell, self.laedt) = (None, None);
+        true
+    }
+}
+
 pub struct Parakeet {
     vor: Modell,
     ton: Feld,
     ton_laenge: Feld,
-    klang: Modell,
-    /// Dasselbe für kürzere Aufnahmen, das kürzeste zuerst: Rahmen im Spektrum, Klangteil und sein Eingang.
-    kurz: Vec<(usize, Modell, Feld)>,
+    voll: Klangteil,
+    /// Mit seinem Eingang. Fehlt nur, wenn sich das Modell nicht zuschneiden ließ, etwa weil die Platte voll ist.
+    kurz: Option<(Klangteil, Feld)>,
     tdt: Tdt,
     worte: Wortschatz,
     sprache: Sprache,
@@ -46,16 +101,17 @@ impl Parakeet {
             let vor = s.spawn(|| Modell::laden(&ordner.join("Preprocessor.mlmodelc"), Einheit::Cpu));
             let tdt = s.spawn(|| Tdt::laden(ordner));
             let worte = s.spawn(|| Wortschatz::parakeet(&ordner.join("parakeet_vocab.json")));
-            let klang = Modell::laden(&ordner.join("Encoder.mlmodelc"), einheit);
+            let klang = Self::klang_laden(ordner, einheit);
             (vor.join(), klang, tdt.join(), worte.join())
         });
         let kaputt = |_| "Das Modell wurde nicht geladen".to_string();
+        let (voll, kurz) = klang?;
         Ok(Self {
             vor: vor.map_err(kaputt)??,
             ton: Feld::neu(&[1, FENSTER], Typ::F32)?,
             ton_laenge: Feld::neu(&[1], Typ::I32)?,
-            klang: klang?,
-            kurz: Vec::new(),
+            voll,
+            kurz,
             tdt: tdt.map_err(kaputt)??,
             worte: worte.map_err(kaputt)??,
             sprache: Sprache::Automatisch,
@@ -65,12 +121,31 @@ impl Parakeet {
         })
     }
 
-    pub fn kurz_laden(&mut self, ordner: &Path, sekunden: usize, einheit: Einheit) -> Result<(), String> {
-        let rahmen = sekunden * 100 + 1;
-        let klang = Modell::laden(&ordner.join("Encoder.mlmodelc"), einheit)?;
-        self.kurz.push((rahmen, klang, Feld::neu(&[1, BAENDER, rahmen], Typ::F32)?));
-        self.kurz.sort_by_key(|k| k.0);
-        Ok(())
+    fn klang_laden(ordner: &Path, einheit: Einheit) -> Result<(Klangteil, Option<(Klangteil, Feld)>), String> {
+        let mut voll = Klangteil::neu(ordner.join("Encoder.mlmodelc"), einheit);
+        let kurz = zuschneiden::parakeet::zuschneiden(ordner, KURZ).and_then(|p| {
+            let mut k = Klangteil::neu(p, einheit);
+            k.da()?;
+            Ok((k, Feld::neu(&[1, BAENDER, KURZ * 100 + 1], Typ::F32)?))
+        });
+        // Nach einem Update richtet macOS jedes Fenster einmal ein, das dauert Sekunden. Besser jetzt als mitten im Diktat.
+        voll.bereitstellen();
+        if kurz.is_err() {
+            voll.da()?;
+        }
+        Ok((voll, kurz.ok()))
+    }
+
+    /// Ein Diktat beginnt: Was dafür nach langer Ruhe fehlt, lädt schon, während noch gesprochen wird.
+    pub fn bereitstellen(&mut self) {
+        self.kurz.as_mut().map_or(&mut self.voll, |k| &mut k.0).bereitstellen();
+    }
+
+    /// Gibt frei, was lange niemand gebraucht hat. `false`, solange noch etwas geladen ist.
+    pub fn ruhen(&mut self) -> bool {
+        let kurz = self.kurz.as_mut().is_none_or(|k| k.0.ruhen(KURZ_BEHALTEN));
+        // Ohne das kurze gilt fürs volle dasselbe wie sonst fürs kurze.
+        self.voll.ruhen(if self.kurz.is_some() { VOLL_BEHALTEN } else { KURZ_BEHALTEN }) && kurz
     }
 
     /// Legt fest, was gesprochen wird. Kostet nur beim Wechsel etwas.
@@ -120,17 +195,17 @@ impl Parakeet {
 
     fn klangbild(&mut self, mel: &Feld, laenge: &Feld) -> Result<Vec<f32>, String> {
         let noetig = laenge.i32()[0].max(0) as usize;
-        let (modell, mel) = match self.kurz.iter_mut().find(|k| noetig <= k.0) {
-            Some((n, modell, feld)) => {
-                let (von, nach) = (mel.schritte()[1], feld.schritte()[1]);
+        let namen = ["encoder", "encoder_length"];
+        let [klang, laenge] = match self.kurz.as_mut().filter(|k| noetig <= k.1.form()[2]) {
+            Some((teil, feld)) => {
+                let (n, von, nach) = (feld.form()[2], mel.schritte()[1], feld.schritte()[1]);
                 for (z, q) in feld.f32_mut().chunks_mut(nach).zip(mel.f32().chunks(von)) {
-                    z[..*n].copy_from_slice(&q[..*n]);
+                    z[..n].copy_from_slice(&q[..n]);
                 }
-                (&*modell, &*feld)
+                teil.da()?.rechnen(&[("mel", feld), ("mel_length", laenge)], namen)?
             }
-            None => (&self.klang, mel),
+            None => self.voll.da()?.rechnen(&[("mel", mel), ("mel_length", laenge)], namen)?,
         };
-        let [klang, laenge] = modell.rechnen(&[("mel", mel), ("mel_length", laenge)], ["encoder", "encoder_length"])?;
         let gueltig = (laenge.i32()[0].max(0) as usize).min(klang.form()[2]);
         let schritte = klang.schritte().to_vec();
         let quelle = klang.f32();
@@ -165,6 +240,9 @@ impl Parakeet {
     /// Klangteil rechnet nur einmal.
     pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<Gehoert, String> {
         let uhr = Instant::now();
+        if samples.len() > VORLAUF {
+            self.voll.bereitstellen();
+        }
         let [mel, n] = self.spektrum(samples)?;
         let bis_mel = uhr.elapsed().as_secs_f64();
         let klang = self.klangbild(&mel, &n)?;
