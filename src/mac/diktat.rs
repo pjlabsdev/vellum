@@ -333,6 +333,8 @@ impl Arbeiter {
         let mut pause: Option<(usize, f32, usize)> = None;
         // Der zuletzt gehörte Text und ob ein Befehl an seinem Ende noch wartet.
         let (mut gezeigt, mut wartet) = (String::new(), false);
+        // Wird macOS mit dem Einrichten fertig, während ein langes Diktat läuft, hört das genaue Modell es von vorn nach.
+        let mut kommt_noch = zuhoeren.is_none() && self.genau.richtet_ein();
         loop {
             match self.kommt.recv_timeout(naechster.saturating_duration_since(Instant::now())) {
                 // Ein zweiter Start heißt, dass die Tasten die laufende Aufnahme schon für beendet hielten. Gemeint ist das Ende.
@@ -349,6 +351,10 @@ impl Arbeiter {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             let beginn = Instant::now();
+            if kommt_noch && !self.genau.richtet_ein() {
+                kommt_noch = false;
+                *zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
+            }
             let laenge = ton.laenge();
             if laenge != zuletzt.0 {
                 zuletzt = (laenge, beginn);

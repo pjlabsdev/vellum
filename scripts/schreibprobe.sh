@@ -38,8 +38,7 @@ netz=$!; trap 'kill $netz 2>/dev/null' EXIT
 u=http://127.0.0.1:8931
 ruhe() { for i in {1..30}; do (( $(ioreg -c IOHIDSystem | awk '/HIDIdleTime/{print int($NF/1e9);exit}') >= 8 )) && return; sleep 1; done; echo "  (nicht ruhig)"; }
 for z in $@; do
-  # Ein Terminal im Browser zeigt sein Feld immer leer, dort schließt das zweite Diktat ohne Leerzeichen an.
-  case $z in *-weiter) soll=${ohne/Absatz Und/AbsatzUnd} ;; terminal|firefox-*) soll=$ohne ;; *) soll=$mit ;; esac
+  case $z in *-weiter|terminal|firefox-*) soll=$ohne ;; *) soll=$mit ;; esac
   rm -f "$o/web.txt"; ruhe
   case $z in
     terminal)
