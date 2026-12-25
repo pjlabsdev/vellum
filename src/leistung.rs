@@ -238,7 +238,8 @@ mod tests {
         m.laedt();
         assert!(m.lage().laedt);
         m.geladen(Some(9));
-        m.gehoert(Instant::now());
+        // Nicht genau jetzt: Zwei Blicke auf die Uhr können gleich ausfallen, und 0 heißt noch nie gehört.
+        m.gehoert(Instant::now() - Duration::from_millis(5));
         assert!(!m.lage().laedt && m.lage().fenster == Some(9) && m.lage().ms.is_some());
         m.geladen(None);
         assert_eq!(m.lage().fenster, None);
