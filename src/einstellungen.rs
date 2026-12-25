@@ -34,6 +34,10 @@ pub struct Einstellungen {
     pub live: bool,
     /// Am Ende noch einmal mit dem genauen Modell hören.
     pub genau: bool,
+    /// „neue Zeile“, „neuer Absatz“ und „lösch das“ ausführen statt hinschreiben.
+    pub sprachbefehle: bool,
+    /// „äh“ und „ähm“ weglassen.
+    pub ohne_fuellwoerter: bool,
     pub anzeige: bool,
     /// Symbol im Dock auch dann, wenn das Hauptfenster zu ist.
     pub dock: bool,
@@ -52,6 +56,8 @@ impl Default for Einstellungen {
             modus: Modus::Halten,
             live: true,
             genau: true,
+            sprachbefehle: true,
+            ohne_fuellwoerter: true,
             anzeige: true,
             dock: true,
             verlauf: true,
@@ -105,7 +111,7 @@ mod tests {
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
-        assert!(!t.live && t.aufbewahrung == 30 && t.anzeige && t.dock);
+        assert!(!t.live && t.aufbewahrung == 30 && t.anzeige && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
     }

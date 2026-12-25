@@ -5,12 +5,13 @@ use crate::live::{Sitzung, Zielfeld};
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-const SCHRITTE: [&str; 5] = [
+const SCHRITTE: [&str; 6] = [
     "Heute prüfen wir",
     "Heute prüfen wir die Größe von zwölf Übungen",
     "Heute prüfen wir die Größe von zwölf Übungen und",
     "Heute prüfen wir die Größe von zwei Übungen und schreiben",
     "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.",
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz",
 ];
 
 pub fn laufen(kennung: &str, datei: &str) {
@@ -42,7 +43,7 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
         let mut zeiten = Vec::new();
         for t in SCHRITTE {
             let uhr = Instant::now();
-            if z.am_ende && t != SCHRITTE[4] {
+            if z.am_ende && t != SCHRITTE[5] {
                 continue;
             }
             if let Err(e) = s.setzen(t) {
@@ -51,6 +52,7 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
                 let _ = writeln!(b, "{kennung}: verschluckt, weiter mit Tasten");
                 let feld: Box<dyn Zielfeld> = Box::new(super::tasten::Tasten::neu(z.pid, true, &schon));
                 s = Sitzung::fortsetzen(feld, &schon).ok_or("Fenster gewechselt")?;
+                s.setzen(t).map_err(|e| format!("{runde}: weiter mit Tasten {e:?}"))?;
             }
             zeiten.push(format!("{:.1}", uhr.elapsed().as_secs_f64() * 1000.0));
             // So viel Abstand wie zwischen zwei Zwischenständen.

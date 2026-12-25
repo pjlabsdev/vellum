@@ -154,6 +154,8 @@ impl Haupt {
             Aktion::Auswahl(an) if an && self.e.borrow().auswahl_kombination == self.e.borrow().kombination => self.doppelt(),
             Aktion::Auswahl(an) => self.aendern(|e| e.auswahl = an),
             Aktion::Live(an) => self.aendern(|e| e.live = an),
+            Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
+            Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),
             Aktion::Anmeldung(an) => {
                 // SAFETY: betrifft nur diese App.

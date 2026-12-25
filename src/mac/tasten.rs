@@ -1,7 +1,7 @@
 //! Schreiben wie mit der Tastatur, für alles ohne lesbares Textfeld: Terminals, Excel-Zellen, Fernsteuerungen, eigene Oberflächen.
 //! Zurücklesen geht dort nicht. Gemerkt wird nur das selbst Geschriebene; ein Wechsel des Fensters beendet das Schreiben.
-use super::einfuegen::{RUECKSCHRITT, als, fremde_tasten, taste, tippen_in_stuecken, vorn};
-use crate::live::{Stand, Zielfeld, nur_text};
+use super::einfuegen::{RUECKSCHRITT, ZEILENSCHALTER, als, fremde_tasten, taste, tippen_in_stuecken, vorn};
+use crate::live::{Stand, Umbruch, Zielfeld, nur_text};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::CFRetained;
 use objc2_core_graphics::CGEventFlags;
@@ -22,6 +22,9 @@ const LIVE: [&str; 11] = [
     "com.microsoft.Excel",
 ];
 
+/// Ohne lesbares Feld, aber der Zeilenschalter beginnt hier nur einen Absatz und schickt nie etwas ab.
+const TEXTVERARBEITUNG: &str = "com.microsoft.Word";
+
 pub fn auch_live(kennung: &str) -> bool {
     LIVE.contains(&kennung)
 }
@@ -33,6 +36,7 @@ pub struct Tasten {
     /// Stand der fremden Tasten beim Beginn. Nach jeder weiteren wäre unklar, was die Rücktaste löscht.
     tasten: Option<u64>,
     stand: Stand,
+    umbruch: Umbruch,
 }
 
 impl Tasten {
@@ -42,7 +46,15 @@ impl Tasten {
         let anwendung = unsafe { AXUIElement::new_application(pid) };
         unsafe { anwendung.set_messaging_timeout(1.0) };
         let fenster = als::<AXUIElement>(&anwendung, "AXFocusedWindow");
-        Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon) }
+        Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie }
+    }
+
+    /// Für die App mit dieser Kennung: In einer Textverarbeitung bleiben Zeilenumbrüche erhalten.
+    pub fn in_app(mut self, kennung: &str) -> Self {
+        if kennung == TEXTVERARBEITUNG {
+            self.umbruch = Umbruch::Frei;
+        }
+        self
     }
 }
 
@@ -83,13 +95,24 @@ impl Zielfeld for Tasten {
         false
     }
 
+    /// Im Terminal schickte er den Befehl ab, in einem Chat die Nachricht.
+    fn umbruch(&self) -> Umbruch {
+        self.umbruch
+    }
+
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
         // Eine Rücktaste löscht in der Shell ein ganzes Zeichen, nicht eine UTF-16-Einheit.
         let weg = String::from_utf16_lossy(&self.stand.text[self.stand.ab..]).chars().count();
         for _ in 0..weg {
             taste(self.pid, RUECKSCHRITT, CGEventFlags(0))?;
         }
-        tippen_in_stuecken(self.pid, &harmlos(text), || true)?;
+        for (i, zeile) in text.split('\n').enumerate() {
+            if i > 0 {
+                // Außerhalb der Textverarbeitung kommt hier keiner an, siehe `umbruch`. Falls doch, wird er zum Leerzeichen.
+                if self.umbruch == Umbruch::Frei { taste(self.pid, ZEILENSCHALTER, CGEventFlags(0))? } else { tippen_in_stuecken(self.pid, " ", || true)? }
+            }
+            tippen_in_stuecken(self.pid, &harmlos(zeile), || true)?;
+        }
         self.stand = soll.clone();
         Ok(())
     }

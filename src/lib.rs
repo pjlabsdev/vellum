@@ -1,6 +1,7 @@
 pub mod abschluss;
 pub mod algebra;
 pub mod auswahl;
+pub mod befehle;
 pub mod bewegung;
 #[cfg(target_os = "macos")]
 pub mod cohere;
