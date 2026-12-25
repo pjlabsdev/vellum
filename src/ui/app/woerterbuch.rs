@@ -7,7 +7,7 @@ impl Haupt {
         p.setNameFieldStringValue(&ns("Vellum Wörterbuch.csv"));
         p.setExtensionHidden(false);
         p.setMessage(Some(&ns("Die Tabelle lässt sich in Numbers und Excel bearbeiten und hier wieder importieren.")));
-        p.setPrompt(Some(&ns("Exportieren")));
+        p.setPrompt(Some(&ns("Sichern")));
         if p.runModal() != NSModalResponseOK {
             return;
         }
