@@ -7,6 +7,8 @@ const LUFT: f64 = 8.0;
 const NAH: f64 = 80.0;
 /// Ohne bekanntes Feld bleibt so viel Platz zu Maus oder Schreibmarke, damit die Zeile dort lesbar ist.
 const ZEILE: f64 = 28.0;
+/// So weit darf sich die Schreibmarke entfernen, bis die Anzeige neben dem Feld ihr nachrückt: rund drei Zeilen.
+const DRIFT: f64 = 60.0;
 
 #[derive(Clone, Copy, PartialEq, Debug, Default)]
 pub struct Kasten {
@@ -58,9 +60,21 @@ pub struct Umgebung {
     pub maus: (f64, f64),
 }
 
+/// Wo die Anzeige zum Feld steht. `Innen`, wenn es den Bildschirm füllt, `Frei`, wenn die App kein Feld verrät.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Seite {
+    Unten,
+    Oben,
+    Links,
+    Rechts,
+    Innen,
+    Frei,
+}
+
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub struct Platz {
     pub kasten: Kasten,
+    pub seite: Seite,
     /// Die Anzeige steht über dem, was sie nicht verdecken darf, und kommt darum von oben.
     pub oben: bool,
 }
@@ -74,12 +88,47 @@ fn tabu(u: &Umgebung, innen: bool) -> Option<Kasten> {
     }
 }
 
-/// Zeichnet sich ab, dass die Anzeige dort nicht bleiben kann, weil das Feld gewachsen oder das Fenster gewandert ist?
-pub fn stoert(p: &Platz, u: &Umgebung) -> bool {
-    let Some(f) = u.feld else { return tabu(u, false).is_some_and(|t| t.schnitt(&p.kasten).is_some()) };
-    let innen = p.kasten.darin(&f);
-    let weg = tabu(u, innen).is_some_and(|t| t.schnitt(&p.kasten).is_some());
-    weg || f.groesser(6.0 * LUFT, 6.0 * LUFT).schnitt(&p.kasten).is_none()
+/// Liegt die Anzeige auf Text, oder erreicht ihn die nächste Zeile? Dann muss sie sofort weg.
+pub fn verdeckt(p: &Platz, u: &Umgebung) -> bool {
+    let t = match tabu(u, p.seite == Seite::Innen) {
+        // Im Feld kommt der Text von oben auf sie zu, darum schon eine Zeile vorher.
+        Some(t) if p.seite == Seite::Innen => naechste(t),
+        Some(t) => t,
+        None => return false,
+    };
+    t.schnitt(&p.kasten).is_some()
+}
+
+/// Die Zeile samt der nächsten darunter.
+fn naechste(t: Kasten) -> Kasten {
+    let h = t.h.min(ZEILE);
+    Kasten { y: t.y - h, h: t.h + h, ..t }
+}
+
+/// Der Platz, wenn sich die Umgebung seit `alt` geändert hat, als die Anzeige nach `p` kam. Sie bleibt auf ihrer Seite und geht mit dem
+/// Rand des Felds mit; erst wenn dort kein Platz mehr ist, sucht sie einen neuen. Die Maus allein bewegt nichts.
+pub fn folgen(p: &Platz, alt: &Umgebung, u: &Umgebung, schirm: Kasten) -> Platz {
+    let Kasten { x, y, b, h } = p.kasten;
+    let felder = alt.feld.and_then(|f| f.schnitt(&schirm)).zip(u.feld.and_then(|f| f.schnitt(&schirm)));
+    let (Some((a, f)), false) = (felder, matches!(p.seite, Seite::Innen | Seite::Frei)) else {
+        let anders = alt.feld.is_some() != u.feld.is_some() || !p.kasten.darin(&schirm);
+        return if anders || verdeckt(p, u) { platz(u, schirm, (b, h)) } else { *p };
+    };
+    let quer = klemmen(x + (f.x - a.x), f.x, f.x + f.b - b);
+    // Neben dem Feld zählt, wie weit die Zeile gewandert ist, sonst das Feld selbst.
+    let weg = match (alt.marke, u.marke) {
+        (Some(a), Some(m)) => m.mitte().1 - a.mitte().1,
+        _ => (f.y + f.h) - (a.y + a.h),
+    };
+    let laengs = klemmen(if weg.abs() > DRIFT { y + weg } else { y }, f.y, f.y + f.h - h);
+    let (x, y) = match p.seite {
+        Seite::Unten => (quer, f.y - LUFT - h),
+        Seite::Oben => (quer, f.y + f.h + LUFT),
+        Seite::Links => (f.x - LUFT - b, laengs),
+        _ => (f.x + f.b + LUFT, laengs),
+    };
+    let kasten = auf_schirm(schirm, x, y, (b, h));
+    if kasten.schnitt(&f).is_none() { Platz { kasten, ..*p } } else { platz(u, schirm, (b, h)) }
 }
 
 /// Der Bildschirm, auf dem geschrieben wird.
@@ -102,28 +151,33 @@ fn klemmen(w: f64, von: f64, bis: f64) -> f64 {
     if von <= bis { w.clamp(von, bis) } else { (von + bis) / 2.0 }
 }
 
+fn auf_schirm(schirm: Kasten, x: f64, y: f64, (b, h): (f64, f64)) -> Kasten {
+    let frei = schirm.groesser(-LUFT / 2.0, -LUFT / 2.0);
+    Kasten::neu(klemmen(x, frei.x, frei.x + frei.b - b), klemmen(y, frei.y, frei.y + frei.h - h), b, h)
+}
+
 pub fn platz(u: &Umgebung, schirm: Kasten, (b, h): (f64, f64)) -> Platz {
     let frei = schirm.groesser(-LUFT / 2.0, -LUFT / 2.0);
-    let auf_schirm = |x: f64, y: f64| Kasten::neu(klemmen(x, frei.x, frei.x + frei.b - b), klemmen(y, frei.y, frei.y + frei.h - h), b, h);
+    let auf_schirm = |x: f64, y: f64| auf_schirm(schirm, x, y, (b, h));
     let feld = u.feld.and_then(|f| f.schnitt(&schirm));
     let Some(f) = feld else {
-        // Die App verrät ihr Feld nicht: unter die Schreibmarke oder die Maus, unten am Bildschirm darüber.
-        let (x, unten, oben) = u.marke.map_or((u.maus.0, u.maus.1 - ZEILE, u.maus.1 + ZEILE), |m| (m.mitte().0, m.y - LUFT, m.y + m.h + LUFT));
+        // Die App verrät ihr Feld nicht: unter die Schreibmarke oder die Maus, unten am Bildschirm darüber. Die nächste Zeile bleibt frei.
+        let (x, unten, oben) = u.marke.map_or((u.maus.0, u.maus.1 - ZEILE, u.maus.1 + ZEILE), |m| (m.mitte().0, m.y - LUFT - m.h.min(ZEILE), m.y + m.h + LUFT));
         let drueber = unten - h < frei.y;
-        return Platz { kasten: auf_schirm(x - b / 2.0, if drueber { oben } else { unten - h }), oben: drueber };
+        return Platz { kasten: auf_schirm(x - b / 2.0, if drueber { oben } else { unten - h }), seite: Seite::Frei, oben: drueber };
     };
     let anker = if f.groesser(NAH, NAH).enthaelt(u.maus) { f.naechster(u.maus) } else { u.marke.map_or_else(|| f.naechster(u.maus), |m| f.naechster(m.mitte())) };
-    let naechster = |k: &(Kasten, bool), l: &(Kasten, bool)| abstand(k.0.mitte(), anker).total_cmp(&abstand(l.0.mitte(), anker));
+    let naechster = |k: &(Kasten, Seite), l: &(Kasten, Seite)| abstand(k.0.mitte(), anker).total_cmp(&abstand(l.0.mitte(), anker));
 
     let x = klemmen(anker.0 - b / 2.0, f.x, f.x + f.b - b);
     let y = klemmen(anker.1 - h / 2.0, f.y, f.y + f.h - h);
-    let aussen = [(x, f.y - LUFT - h, false), (x, f.y + f.h + LUFT, true), (f.x - LUFT - b, y, false), (f.x + f.b + LUFT, y, false)]
-        .map(|(x, y, oben)| (auf_schirm(x, y), oben))
+    let aussen = [(x, f.y - LUFT - h, Seite::Unten), (x, f.y + f.h + LUFT, Seite::Oben), (f.x - LUFT - b, y, Seite::Links), (f.x + f.b + LUFT, y, Seite::Rechts)]
+        .map(|(x, y, seite)| (auf_schirm(x, y), seite))
         .into_iter()
         .filter(|(k, _)| k.darin(&frei) && k.schnitt(&f).is_none())
         .min_by(naechster);
-    if let Some((kasten, oben)) = aussen {
-        return Platz { kasten, oben };
+    if let Some((kasten, seite)) = aussen {
+        return Platz { kasten, seite, oben: seite == Seite::Oben };
     }
     // Das Feld füllt den Bildschirm. Am rechten Rand steht am seltensten Text; darunter bleiben ein paar Zeilen Platz zum Weiterschreiben.
     let zeile = tabu(&Umgebung { feld: Some(f), marke: u.marke.filter(|m| m.schnitt(&f).is_some()), maus: anker }, true).unwrap_or(f);
@@ -132,9 +186,9 @@ pub fn platz(u: &Umgebung, schirm: Kasten, (b, h): (f64, f64)) -> Platz {
     let innen = [(zeile.y - luft - h, false), (f.y + 2.0 * LUFT, false), (zeile.y + zeile.h + LUFT, true), (f.y + f.h - 2.0 * LUFT - h, true)]
         .map(|(y, oben)| (auf_schirm(rechts, y), oben))
         .into_iter()
-        .find(|(k, _)| k.darin(&f) && k.schnitt(&zeile).is_none());
+        .find(|(k, _)| k.darin(&f) && k.schnitt(&naechste(zeile)).is_none());
     let (kasten, oben) = innen.unwrap_or((auf_schirm(rechts, f.y), false));
-    Platz { kasten, oben }
+    Platz { kasten, seite: Seite::Innen, oben }
 }
 
 #[cfg(test)]
@@ -167,7 +221,7 @@ mod tests {
             let Some(f) = f.schnitt(&SCHIRM) else { continue };
             let passt = f.x - SCHIRM.x > quer || SCHIRM.x + SCHIRM.b - f.x - f.b > quer || f.y - SCHIRM.y > hoch || SCHIRM.y + SCHIRM.h - f.y - f.h > hoch;
             assert!(!passt || p.kasten.schnitt(&f).is_none(), "{u:?} {p:?}");
-            assert!(!passt || !stoert(&p, &u) || u.feld != Some(f), "gleich wieder weg: {u:?} {p:?}");
+            assert!(!passt || !verdeckt(&p, &u) && folgen(&p, &u, &u, SCHIRM) == p, "gleich wieder weg: {u:?} {p:?}");
         }
     }
 
@@ -175,8 +229,8 @@ mod tests {
     fn nah_an_der_maus() {
         let f = Kasten::neu(200.0, 400.0, 900.0, 60.0);
         // Maus unten im Feld: darunter, auf ihrer Höhe. Oben: darüber.
-        assert_eq!(bei(f, None, (500.0, 410.0)), Platz { kasten: Kasten::neu(428.0, 352.0, 144.0, 40.0), oben: false });
-        assert_eq!(bei(f, None, (500.0, 455.0)), Platz { kasten: Kasten::neu(428.0, 468.0, 144.0, 40.0), oben: true });
+        assert_eq!(bei(f, None, (500.0, 410.0)), Platz { kasten: Kasten::neu(428.0, 352.0, 144.0, 40.0), seite: Seite::Unten, oben: false });
+        assert_eq!(bei(f, None, (500.0, 455.0)), Platz { kasten: Kasten::neu(428.0, 468.0, 144.0, 40.0), seite: Seite::Oben, oben: true });
         // Ist die Maus woanders, zählt die Schreibmarke.
         let p = bei(f, Some(Kasten::neu(900.0, 405.0, 1.0, 18.0)), (100.0, 900.0));
         assert_eq!(p.kasten.mitte().0, 900.5);
@@ -193,24 +247,73 @@ mod tests {
         let marke = Kasten::neu(300.0, 500.0, 1.0, 18.0);
         let u = Umgebung { feld: Some(SCHIRM), marke: Some(marke), maus: (320.0, 505.0) };
         let p = platz(&u, SCHIRM, PILLE);
-        assert!(p.kasten.darin(&SCHIRM) && p.kasten.x > 1300.0 && p.kasten.y + p.kasten.h < 500.0 && !stoert(&p, &u));
+        assert!(p.kasten.darin(&SCHIRM) && p.kasten.x > 1300.0 && p.kasten.y + p.kasten.h < 500.0 && !verdeckt(&p, &u));
         // Der Text wächst bis zur Anzeige: Sie weicht aus und steht wieder frei.
         let u = Umgebung { marke: Some(Kasten { y: p.kasten.y + 10.0, ..marke }), ..u };
-        assert!(stoert(&p, &u) && !stoert(&platz(&u, SCHIRM, PILLE), &u));
+        assert!(verdeckt(&p, &u) && !verdeckt(&platz(&u, SCHIRM, PILLE), &u));
         // Ganz unten steht sie über der Zeile.
         let u = Umgebung { marke: Some(Kasten { y: 66.0, ..marke }), ..u };
-        assert!(platz(&u, SCHIRM, PILLE).oben && !stoert(&platz(&u, SCHIRM, PILLE), &u));
+        assert!(platz(&u, SCHIRM, PILLE).oben && !verdeckt(&platz(&u, SCHIRM, PILLE), &u));
+    }
+
+    /// Spielt ein Diktat nach: Das Feld wächst je Schritt um eine Zeile. Zurück kommt der letzte Platz.
+    fn wachsen(feld: Kasten, maus: (f64, f64), zeilen: usize, schritt: impl Fn(Kasten) -> Kasten) -> Platz {
+        let mut u = Umgebung { feld: Some(feld), marke: None, maus };
+        let mut p = platz(&u, SCHIRM, PILLE);
+        for _ in 0..zeilen {
+            let neu = Umgebung { feld: u.feld.map(&schritt), ..u };
+            let q = folgen(&p, &u, &neu, SCHIRM);
+            assert!(!verdeckt(&q, &neu) && q.seite == p.seite, "{q:?} {neu:?}");
+            assert!((q.kasten.y - p.kasten.y).abs() <= 18.0 && q.kasten.x == p.kasten.x, "springt: {p:?} {q:?}");
+            (u, p) = (neu, q);
+        }
+        p
     }
 
     #[test]
-    fn wachsendes_feld_und_ruhe() {
-        let f = Kasten::neu(200.0, 400.0, 900.0, 40.0);
-        let u = Umgebung { feld: Some(f), marke: None, maus: (500.0, 435.0) };
+    fn geht_mit_dem_wachsenden_feld() {
+        // Eingabe eines Chats: unten fest, wächst nach oben. Die Anzeige darüber steigt mit, die darunter bleibt stehen.
+        let chat = Kasten::neu(300.0, 140.0, 800.0, 40.0);
+        let hoch = |f: Kasten| Kasten { h: f.h + 18.0, ..f };
+        assert_eq!(wachsen(chat, (600.0, 175.0), 12, hoch).kasten.y, 140.0 + 40.0 + 12.0 * 18.0 + LUFT);
+        assert_eq!(wachsen(chat, (600.0, 142.0), 12, hoch).kasten.y, 140.0 - LUFT - 40.0);
+        // Feld auf einer Seite: oben fest, wächst nach unten.
+        let runter = |f: Kasten| Kasten { y: f.y - 18.0, h: f.h + 18.0, ..f };
+        assert_eq!(wachsen(Kasten::neu(300.0, 700.0, 800.0, 40.0), (600.0, 702.0), 12, runter).seite, Seite::Unten);
+    }
+
+    #[test]
+    fn wechselt_erst_wenn_kein_platz_mehr_ist() {
+        let f = Kasten::neu(300.0, 112.0, 800.0, 40.0);
+        let u = Umgebung { feld: Some(f), marke: None, maus: (600.0, 114.0) };
         let p = platz(&u, SCHIRM, PILLE);
-        // Die Maus allein bewegt nichts, ein Feld, das in die Anzeige wächst, schon.
-        assert!(!stoert(&p, &Umgebung { maus: (1000.0, 100.0), ..u }));
-        let u = Umgebung { feld: Some(Kasten { h: 90.0, ..f }), ..u };
-        assert!(stoert(&p, &u) && !stoert(&platz(&u, SCHIRM, PILLE), &u));
+        assert_eq!(p.seite, Seite::Unten);
+        // Die Maus allein bewegt nichts.
+        assert_eq!(folgen(&p, &u, &Umgebung { maus: (1000.0, 900.0), ..u }, SCHIRM), p);
+        let neu = Umgebung { feld: Some(Kasten { y: 94.0, h: 58.0, ..f }), ..u };
+        assert!(verdeckt(&p, &neu));
+        let q = folgen(&p, &u, &neu, SCHIRM);
+        assert!(q.seite != Seite::Unten && !verdeckt(&q, &neu), "{q:?}");
+    }
+
+    #[test]
+    fn neben_dem_feld_folgt_sie_der_zeile() {
+        let f = Kasten::neu(200.0, 100.0, 900.0, 800.0);
+        let marke = |y: f64| Some(Kasten::neu(210.0, y, 1.0, 18.0));
+        let u = Umgebung { feld: Some(f), marke: marke(700.0), maus: (1500.0, 940.0) };
+        let p = platz(&u, SCHIRM, PILLE);
+        assert_eq!(p.seite, Seite::Links);
+        // Zwei Zeilen hin und her lassen sie stehen, danach rückt sie nach.
+        assert_eq!(folgen(&p, &u, &Umgebung { marke: marke(664.0), ..u }, SCHIRM), p);
+        assert_eq!(folgen(&p, &u, &Umgebung { marke: marke(628.0), ..u }, SCHIRM).kasten.y, p.kasten.y - 72.0);
+        // Das Fenster wandert: Sie wandert mit.
+        let q = folgen(&p, &u, &Umgebung { feld: Some(Kasten { x: 300.0, ..f }), ..u }, SCHIRM);
+        assert_eq!((q.seite, q.kasten.x), (Seite::Links, p.kasten.x + 100.0));
+        // Auf einen anderen Bildschirm geht sie auch mit.
+        let zweiter = Kasten::neu(1512.0, 0.0, 1920.0, 1055.0);
+        let neu = Umgebung { feld: Some(Kasten { x: 2000.0, ..f }), marke: Some(Kasten::neu(2010.0, 700.0, 1.0, 18.0)), ..u };
+        let q = folgen(&p, &u, &neu, zweiter);
+        assert!(q.kasten.darin(&zweiter) && !verdeckt(&q, &neu), "{q:?}");
     }
 
     #[test]

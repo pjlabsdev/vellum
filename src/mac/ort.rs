@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::time::Duration;
 
 /// So oft wird nachgesehen, ob das Feld gewachsen oder das Fenster gewandert ist.
-const TAKT: Duration = Duration::from_millis(250);
+const TAKT: Duration = Duration::from_millis(100);
 /// Kleinere Felder sind unsichtbare Hilfsfelder, wie sie Google Docs und Terminals im Browser benutzen.
 const KLEIN: (f64, f64) = (24.0, 10.0);
 

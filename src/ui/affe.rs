@@ -335,13 +335,18 @@ pub fn ziehen() -> Result<(), String> {
     if !gut {
         return Err(format!("Der Regler verhält sich falsch: {werte:?}"));
     }
-    let nimmt = regler.acceptsFirstResponder();
+    // Ohne Fokus lässt AppKit die Taste fallen.
+    let nimmt = f.fenster.makeFirstResponder(Some(regler));
     let vorher = regler.doubleValue();
     for (zeichen, code) in [("\u{F703}", 124), ("\u{F702}", 123), ("\u{F702}", 123)] {
         let t = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad, 0.0, f.fenster.windowNumber(), None, &ns(zeichen), &ns(zeichen), false, code).ok_or("Kein Tastenereignis")?;
         regler.keyDown(&t);
     }
-    println!("Pfeiltasten (nimmt sie an: {nimmt}): von {vorher:.0} auf {:.0}, gemeldet {:?}", regler.doubleValue(), gemeldet.take());
+    let werte = gemeldet.take();
+    println!("Pfeiltasten (nimmt sie an: {nimmt}): von {vorher:.0} auf {:.0}, gemeldet {werte:?}", regler.doubleValue());
+    if werte.len() != 3 || regler.doubleValue() >= vorher {
+        return Err("Die Pfeiltasten bewegen den Regler nicht".into());
+    }
     Ok(())
 }
 

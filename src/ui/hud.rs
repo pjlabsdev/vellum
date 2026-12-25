@@ -19,6 +19,8 @@ use std::time::{Duration, Instant};
 const FENSTER: usize = 960;
 /// So lange wartet das Erscheinen auf die Lage des Textfelds. Die meisten Apps antworten in wenigen Millisekunden.
 const GEDULD: Duration = Duration::from_millis(150);
+/// Liegt sie nicht im Weg, rückt sie erst nach so langer Zeit nach: Die Mitschrift ändert sich oft und mit ihr kurz auch das Feld.
+const RUHE: Duration = Duration::from_millis(600);
 /// So träge gleitet die Anzeige an einen neuen Platz.
 const TRAEGE: f64 = 0.07;
 
@@ -387,7 +389,10 @@ pub struct Hud {
     /// Sieht nach dem Textfeld, solange die Anzeige steht.
     beobachter: RefCell<Option<Beobachter>>,
     fund: Cell<Option<Fund>>,
-    platz: Cell<Option<Platz>>,
+    /// Ihr Platz und die Umgebung, für die er gesucht wurde.
+    platz: Cell<Option<(Platz, Umgebung)>>,
+    /// Seit wann sie anderswo besser stünde.
+    besser: Cell<Option<Instant>>,
     /// Unten in der Mitte, wo sie gerade steht; beim Umziehen gleitet sie zum neuen Platz.
     ort: Cell<NSPoint>,
 }
@@ -413,7 +418,7 @@ impl Hud {
         let reif = Reif::neu(mtm, r, &buehne);
         f.setContentView(Some(&grund(mtm, &reif, r)));
         let jetzt = Instant::now();
-        Self { fenster: f, mass: Cell::new(1.0), buehne, reif, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, mass: Cell::new(1.0), buehne, reif, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), besser: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
     /// Nach den Einstellungen; `frost` geht von 0 (klar) bis 100. Er gilt sofort, Form und Größe erst, wenn nichts zu sehen ist.
@@ -453,7 +458,8 @@ impl Hud {
             self.beobachter.replace(Some(b));
             self.fund.set(fund);
             self.platz.set(platz_fuer(fund, self.groesse()));
-            if let Some(p) = self.platz.get() {
+            self.besser.set(None);
+            if let Some((p, _)) = self.platz.get() {
                 self.ort.set(unten(&p.kasten));
             }
             self.geht.set(false);
@@ -497,18 +503,31 @@ impl Hud {
         true
     }
 
-    /// Die Anzeige bleibt stehen, auch wenn die Maus wandert. Sie weicht nur, wenn das Feld in sie hineinwächst, das Fenster umzieht
-    /// oder die App ihr Feld erst jetzt verrät.
+    /// Die Anzeige bleibt stehen, auch wenn die Maus wandert. Sie geht mit, wenn das Feld wächst oder das Fenster umzieht, und nimmt am
+    /// Feld Platz, sobald die App es verrät.
     fn umziehen(&self, dt: f64) {
         let fund = self.beobachter.borrow().as_ref().and_then(|b| b.fund(Duration::ZERO));
-        if fund != self.fund.get() && !self.geht.get() {
+        let wartet = self.besser.get().is_some_and(|b| b.elapsed() >= RUHE);
+        if (fund != self.fund.get() || wartet) && !self.geht.get() {
             let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
-            let u = umgebung(fund, self.fenster.mtm());
-            if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
-                self.platz.set(platz_fuer(fund, self.groesse()));
+            let mtm = self.fenster.mtm();
+            let u = umgebung(fund, mtm);
+            let ziel = match self.platz.get().filter(|_| !neu_entdeckt) {
+                Some((p, alt)) => schirm_fuer(&u, mtm).map(|s| (platz::folgen(&p, &alt, &u, s), u)),
+                None => platz_fuer(fund, self.groesse()),
+            };
+            let gleich = |a: &Kasten, b: &Kasten| (a.x - b.x).abs() < 1.0 && (a.y - b.y).abs() < 1.0;
+            match (self.platz.get(), ziel) {
+                (Some((p, _)), Some((q, _))) if gleich(&p.kasten, &q.kasten) => self.besser.set(None),
+                (Some((p, _)), Some(_)) if !neu_entdeckt && !wartet && !platz::verdeckt(&p, &u) => self.besser.set(self.besser.get().or(Some(Instant::now()))),
+                (_, Some(q)) => {
+                    self.platz.set(Some(q));
+                    self.besser.set(None);
+                }
+                _ => {}
             }
         }
-        let Some(p) = self.platz.get() else { return };
+        let Some((p, _)) = self.platz.get() else { return };
         let (o, ziel) = (self.ort.get(), unten(&p.kasten));
         let ruhig = self.buehne.ivars().borrow().ruhig;
         let k = if ruhig || (o.x - ziel.x).hypot(o.y - ziel.y) < 0.3 { 1.0 } else { 1.0 - (-dt / TRAEGE).exp() };
@@ -528,7 +547,7 @@ impl Hud {
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
         // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
-        let y = if self.platz.get().is_some_and(|p| p.oben) { -y } else { y };
+        let y = if self.platz.get().is_some_and(|(p, _)| p.oben) { -y } else { y };
         let o = self.ort.get();
         let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH * m));
         // Das Fenster nur anfassen, wenn sich etwas bewegt: Das ist der teure Teil.
@@ -543,7 +562,7 @@ impl Hud {
     /// Fund und Platz in Worten, für die Platzprobe.
     pub fn befund(&self) -> String {
         let f = self.fenster.frame();
-        format!("{:?}\n{:?}\nsteht bei {:.0} {:.0}, {:.0} breit", self.fund.get(), self.platz.get(), f.origin.x, f.origin.y, f.size.width)
+        format!("{:?}\n{:?}\nsteht bei {:.0} {:.0}, {:.0} breit", self.fund.get(), self.platz.get().map(|p| p.0), f.origin.x, f.origin.y, f.size.width)
     }
 
     /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
@@ -695,12 +714,16 @@ fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
     Umgebung { feld: f.feld.map(drehen), marke: f.marke.map(drehen), maus: (m.x, m.y) }
 }
 
+fn schirm_fuer(u: &Umgebung, mtm: MainThreadMarker) -> Option<Kasten> {
+    let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
+    platz::schirm(u, &schirme)
+}
+
 /// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
-fn platz_fuer(fund: Option<Fund>, groesse: (f64, f64)) -> Option<Platz> {
+fn platz_fuer(fund: Option<Fund>, groesse: (f64, f64)) -> Option<(Platz, Umgebung)> {
     let mtm = MainThreadMarker::new()?;
     let u = umgebung(fund, mtm);
-    let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
-    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, groesse))
+    Some((platz::platz(&u, schirm_fuer(&u, mtm)?, groesse), u))
 }
 
 define_class!(
