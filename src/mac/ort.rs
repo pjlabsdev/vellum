@@ -1,6 +1,6 @@
 //! Findet heraus, wo auf dem Bildschirm das Textfeld und die Schreibmarke stehen, damit die Diktatanzeige daneben Platz nimmt.
 //! Liest nur. Gefragt wird auf einem eigenen Faden, denn eine hängende App darf weder Anzeige noch Diktat aufhalten.
-use super::einfuegen::{als, freigegeben, vorn, zugreifen};
+use super::einfuegen::{als, freigegeben, verschlafen, vorn, zugreifen};
 use crate::platz::Kasten;
 use objc2::rc::autoreleasepool;
 use objc2_application_services::{AXError, AXUIElement, AXValue, AXValueType};
@@ -19,6 +19,8 @@ const KLEIN: (f64, f64) = (24.0, 10.0);
 pub struct Fund {
     pub feld: Option<Kasten>,
     pub marke: Option<Kasten>,
+    /// Das Fenster, solange die App erst aufwacht und ihr Feld noch nicht nennt.
+    pub fenster: Option<Kasten>,
 }
 
 fn kasten(v: &AXValue) -> Option<Kasten> {
@@ -126,11 +128,22 @@ impl Feld {
     fn messen(&self) -> Option<Fund> {
         let ganz = rahmen(&self.feld)?;
         if ganz.b < KLEIN.0 || ganz.h < KLEIN.1 {
-            return Some(Fund { feld: None, marke: marke(&self.feld, &ganz.groesser(40.0, 40.0)).or((ganz.h > 0.0).then_some(ganz)) });
+            return Some(Fund { marke: marke(&self.feld, &ganz.groesser(40.0, 40.0)).or((ganz.h > 0.0).then_some(ganz)), ..Fund::default() });
         }
         let sichtbar = self.ausschnitte.iter().filter_map(|a| rahmen(a)).try_fold(ganz, |f, a| f.schnitt(&a));
-        Some(Fund { feld: sichtbar, marke: sichtbar.and_then(|f| marke(&self.feld, &f)) })
+        Some(Fund { feld: sichtbar, marke: sichtbar.and_then(|f| marke(&self.feld, &f)), fenster: None })
     }
+}
+
+/// Das Fenster der App vorn, wenn sie erst aufwacht.
+fn aufwachend() -> Option<Fund> {
+    let v = vorn().filter(|v| v.pid != std::process::id() as i32 && freigegeben(false))?;
+    // SAFETY: wie in `suchen`.
+    let app = unsafe { AXUIElement::new_application(v.pid) };
+    // SAFETY: wie in `suchen`.
+    unsafe { app.set_messaging_timeout(0.5) };
+    let fenster = verschlafen(&v, &app).then(|| als::<AXUIElement>(&app, "AXFocusedWindow")).flatten()?;
+    Some(Fund { fenster: rahmen(&fenster), ..Fund::default() })
 }
 
 #[derive(Default)]
@@ -150,12 +163,14 @@ impl Beobachter {
         let fern = g.clone();
         std::thread::spawn(move || {
             let (daten, klingel) = &*fern;
-            let mut feld = None;
+            let (mut feld, mut gefunden) = (None, false);
             loop {
                 let fund = autoreleasepool(|_| {
                     // Chrome und Word legen ihr Feld beim ersten Diktat erst nach einem Moment offen, darum weitersuchen.
                     feld = feld.take().or_else(Feld::suchen);
-                    feld.as_ref().and_then(Feld::messen)
+                    let fund = feld.as_ref().and_then(Feld::messen);
+                    gefunden |= fund.is_some();
+                    if gefunden { fund } else { aufwachend() }
                 });
                 let mut d = daten.lock().unwrap_or_else(PoisonError::into_inner);
                 d.gefragt = true;
