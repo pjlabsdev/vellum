@@ -15,7 +15,10 @@ struct Art {
     v: usize,
     /// So viele neue Wörter braucht es.
     neu: usize,
-    anfang: bool,
+    /// Abstand, bis das erste Wort dasteht, nötige Stände dafür und für eine Änderung weiter vorn.
+    start: usize,
+    n: usize,
+    best: usize,
 }
 
 fn worte(t: &str) -> Vec<String> {
@@ -32,14 +35,9 @@ pub fn laufen(g: &str, s: &str) -> Result<(), String> {
         daten.push((a, b));
     }
     let mut arten = vec![];
-    for (g, s, v) in [(80, 320, 300), (160, 320, 300), (240, 320, 460), (320, 320, 540), (400, 400, 640)] {
-        arten.push(Art { g, max: 0, s, v, neu: 0, anfang: true });
-    }
-    for s in [80, 160] {
-        for (g, max, neu) in [(80, 480, 1), (160, 800, 1), (240, 800, 1), (400, 800, 1), (560, 1200, 1), (800, 800, 0), (1200, 1200, 0), (400, 1200, 2), (480, 1600, 3)] {
-            for v in [0, 160] {
-                arten.push(Art { g, max, s, v, neu, anfang: false });
-            }
+    for (g, n, best) in [(80, 3, 2), (160, 3, 2), (160, 2, 2), (240, 2, 2), (240, 2, 1), (320, 2, 1), (400, 2, 1), (400, 1, 1), (480, 2, 1), (640, 2, 1), (800, 2, 1), (800, 1, 1), (1000, 1, 1), (1200, 1, 1)] {
+        for start in [80, 160, 240] {
+            arten.push(Art { g, max: 0, s: 1000, v: g + 160, neu: 0, start, n, best });
         }
     }
     println!("genau hoechstens schnell veraltet neu | genau/s schnell/s Watt | zuerst 25 50 75 90 | fertig 25 50 75 90 | erstes Wort | geloescht %");
@@ -52,10 +50,13 @@ pub fn laufen(g: &str, s: &str) -> Result<(), String> {
 fn eins(daten: &[(Genau, Schnell)], a: Art) {
     // SAFETY: nur ein Faden.
     unsafe { std::env::set_var("VELLUM_VERALTET", a.v.to_string()) };
+    unsafe { std::env::set_var("VELLUM_ANFANG", a.n.to_string()) };
+    unsafe { std::env::set_var("VELLUM_BEST", a.best.to_string()) };
     let (mut ng, mut ns, mut sek) = (0, 0, 0.0);
     let (mut zuerst, mut fertig, mut erstes, mut weg, mut alle) = (vec![], vec![], vec![], 0, 0);
     for ((enden, gs), (_, ss)) in daten {
         let mut m = Mitschrift::default();
+        let mut letztes = -9.0;
         let (mut naechstes, mut gesendet, mut unterwegs): (f64, usize, Option<usize>) = (0.0, 0, None);
         let (mut gehoert, mut gezeigt): (f64, Vec<(f64, String)>) = (-9.0, vec![]);
         let (ab, bis) = (enden[0] - 0.4, enden[enden.len() - 1] + 0.3);
@@ -72,7 +73,8 @@ fn eins(daten: &[(Genau, Schnell)], a: Art) {
             let n = m.text().split_whitespace().count();
             let da = !m.leer();
             let faellig = if a.max == 0 { true } else { t >= naechstes - a.g as f64 / 1000.0 + a.max as f64 / 1000.0 - 1e-6 || (a.neu > 0 && n >= gesendet + a.neu) };
-            if t >= ab && ((t >= naechstes - 1e-6 && faellig) || (a.anfang && !da)) {
+            if t >= ab && ((t >= naechstes - 1e-6 && faellig) || (!da && t >= letztes + a.start as f64 / 1000.0 - 1e-6)) {
+                letztes = t;
                 (unterwegs, naechstes, gesendet) = (Some(i), t + a.g as f64 / 1000.0, n);
                 ng += usize::from(zaehlt);
             }
@@ -109,5 +111,5 @@ fn eins(daten: &[(Genau, Schnell)], a: Art) {
         [0.25, 0.5, 0.75, 0.9].map(|q| format!("{:5.0}", 1000.0 * v[(v.len() as f64 * q) as usize])).join("")
     };
     let (g, s) = (ng as f64 / sek, ns as f64 / sek);
-    println!("{:4} {:5} {:4} {:4} {} | {g:5.2} {s:5.2} {:5.2} | {} | {} | {} | {:3.0}", a.g, a.max, a.s, a.v, a.neu, g * 0.5 + s * 0.18, q(&mut zuerst), q(&mut fertig), q(&mut erstes), 100.0 * weg as f64 / alle as f64);
+    println!("{:4} {:5} {:4} {:4} {}/{}/{} | {g:5.2} {s:5.2} {:5.2} | {} | {} | {} | {:3.0}", a.g, a.max, a.s, a.v, a.start, a.n, a.best, g * 0.5 + s * 0.18, q(&mut zuerst), q(&mut fertig), q(&mut erstes), 100.0 * weg as f64 / alle as f64);
 }
