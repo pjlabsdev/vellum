@@ -8,7 +8,7 @@ use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFHash, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
-use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID};
+use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventType};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -34,6 +34,42 @@ pub(super) fn fremde_taste() {
 
 pub(super) fn fremde_tasten() -> u64 {
     FREMD.load(Ordering::Relaxed)
+}
+
+/// Zählt jeden Mausklick außerhalb von Vellum. Er kann in einen anderen Tab, Bereich oder eine andere Zelle führen, ohne dass es sonst zu sehen ist.
+static KLICKS: AtomicU64 = AtomicU64::new(0);
+
+pub fn fremder_klick() {
+    KLICKS.fetch_add(1, Ordering::Relaxed);
+}
+
+/// Merkt, ob seit dem Beginn jemand woanders hingeklickt hat.
+pub(super) struct Maus {
+    klicks: u64,
+    unten: u32,
+}
+
+impl Maus {
+    /// macOS zählt sofort, sagt aber nicht, wo der Klick war. Das meldet der Hauptfaden einen Augenblick später.
+    const MELDUNG: u64 = 40;
+
+    pub(super) fn jetzt() -> Self {
+        Self { klicks: KLICKS.load(Ordering::Relaxed), unten: Self::unten() }
+    }
+
+    fn unten() -> u32 {
+        [CGEventType::LeftMouseDown, CGEventType::RightMouseDown, CGEventType::OtherMouseDown]
+            .into_iter()
+            .fold(0, |n, art| n.wrapping_add(CGEventSource::counter_for_event_type(CGEventSourceStateID::HIDSystemState, art)))
+    }
+
+    pub(super) fn woanders(&mut self) -> bool {
+        let unten = Self::unten();
+        if std::mem::replace(&mut self.unten, unten) != unten {
+            warten(Self::MELDUNG);
+        }
+        KLICKS.load(Ordering::Relaxed) != self.klicks
+    }
 }
 
 fn warten(ms: u64) {

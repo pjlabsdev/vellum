@@ -16,12 +16,12 @@ const GROSS: f64 = 104.0;
 /// Breite der Flächen, 10 Punkte Rand je Seite.
 pub const INNEN: f64 = BREITE - 20.0;
 
-pub fn titel(s: &Stand) -> &'static str {
-    match s.lage.zustand {
+pub fn titel(zustand: Zustand, aktiv: bool, holt: bool) -> &'static str {
+    match zustand {
         Zustand::Laedt => "Modell wird geladen",
-        Zustand::OhneModell if s.laedt_modell.is_some() => "Modell wird geholt",
+        Zustand::OhneModell if holt => "Modell wird geholt",
         Zustand::OhneModell => "Sprachmodell fehlt",
-        Zustand::Bereit if !s.aktiv => "Ausgeschaltet",
+        Zustand::Bereit if !aktiv => "Ausgeschaltet",
         Zustand::Bereit => "Bereit",
         Zustand::Aufnahme => "Aufnahme läuft",
         Zustand::Erkennt => "Text wird erkannt",
@@ -32,7 +32,7 @@ pub fn titel(s: &Stand) -> &'static str {
 pub fn kurz(s: &Stand) -> String {
     match s.lage.zustand {
         Zustand::Bereit if s.aktiv => format!("Bereit, {}", unterzeile(s)),
-        _ => titel(s).into(),
+        _ => titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()).into(),
     }
 }
 
@@ -48,11 +48,11 @@ fn unterzeile(s: &Stand) -> String {
     }
 }
 
-pub fn statussymbol(s: &Stand) -> &'static str {
-    match s.lage.zustand {
+pub fn statussymbol(zustand: Zustand, aktiv: bool) -> &'static str {
+    match zustand {
         Zustand::Aufnahme => "waveform",
         Zustand::Erkennt => "ellipsis",
-        Zustand::Bereit if s.aktiv => "mic.fill",
+        Zustand::Bereit if aktiv => "mic.fill",
         Zustand::Bereit => "mic.slash.fill",
         _ => "arrow.down.circle",
     }
@@ -67,15 +67,15 @@ fn tempo(s: &Stand) -> Option<String> {
 pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
     let fehlt = s.mikrofon != Freigabe::Erteilt || !s.bedienungshilfen;
     let (farbe, sym) = match s.lage.zustand {
-        Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s)),
-        Zustand::Erkennt => (Some(Farbe::Blau), statussymbol(s)),
+        Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s.lage.zustand, s.aktiv)),
+        Zustand::Erkennt => (Some(Farbe::Blau), statussymbol(s.lage.zustand, s.aktiv)),
         Zustand::Bereit if s.aktiv && fehlt => (Some(Farbe::Orange), "exclamationmark"),
-        Zustand::Bereit if s.aktiv => (Some(Farbe::Gruen), statussymbol(s)),
-        Zustand::OhneModell => (Some(Farbe::Orange), statussymbol(s)),
-        _ => (None, statussymbol(s)),
+        Zustand::Bereit if s.aktiv => (Some(Farbe::Gruen), statussymbol(s.lage.zustand, s.aktiv)),
+        Zustand::OhneModell => (Some(Farbe::Orange), statussymbol(s.lage.zustand, s.aktiv)),
+        _ => (None, statussymbol(s.lage.zustand, s.aktiv)),
     };
     let kreis = kreis(mtm, sym, farbe, 36.0, 16.0);
-    let worte = spalte(mtm, &[&text(mtm, titel(s), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
+    let worte = spalte(mtm, &[&text(mtm, titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
     let zahl = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
     zahl.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
     let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &zahl], 12.0);

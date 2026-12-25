@@ -6,13 +6,14 @@
 //!   vellum-validate gross COHERE-ORDNER SATZ.tsv WAV-ORDNER ENTWURF.jsonl AUS.jsonl [n] [pause] [teil=S]
 //!                                         (Cohere groß mit eigenem Wortteil; Entwurf - heißt ohne)
 //!   vellum-validate echtzeit PARAKEET-ORDNER WAV-ORDNER TAKT-MS PAUSE-MS n [ORDNER]   (Diktate nachspielen: Wort bis Anzeige)
-//!   vellum-validate stimmen PARAKEET-ORDNER COHERE-ORDNER ORDNER          (Sätze mit den Stimmen des Mac, bis zum fertigen Text)
+//!   vellum-validate stimmen PARAKEET-ORDNER COHERE-ORDNER ORDNER [ANFANG…] (Sätze mit den Stimmen des Mac, bis zum fertigen Text)
 //!   vellum-validate diktate PARAKEET-ORDNER COHERE-ORDNER ORDNER NAME...  (dieselben Sätze als ganze Diktate in Echtzeit; auch lang=300, affe=100)
 //!   vellum-validate zuschneiden COHERE-ORDNER SEKUNDEN                      (Fassung mit kürzerem Fenster, 5 oder 15)
 //!   vellum-validate ruhe PARAKEET-ORDNER COHERE-ORDNER PROBE.wav...        (Speicher je Lage, Neuladen des schnellen Modells)
 //!   vellum-validate packen VON.mlmodelc NACH.mlmodelc BIT                 (Gewichte mit 6 oder 4 statt 8 Bit)
 //!   vellum-validate bilder ORDNER
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
+//!   vellum-validate regler                                              (zieht den Glasregler mit gedachter Maus)
 //!   vellum-validate affe SAAT SCHRITTE                                   (klickt zufällig durch die Oberfläche, neben dem Bildschirm)
 //!   vellum-validate film ORDNER [linie|balken|mikrofon|kreis]              (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
@@ -122,7 +123,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("ruhe") if a.len() > 3 => mac::ruhe(&a[1], &a[2], &a[3..]),
         #[cfg(target_os = "macos")]
-        Some("stimmen") if a.len() == 4 => stimmen::pruefen(&a[1], &a[2], Path::new(&a[3])),
+        Some("stimmen") if a.len() >= 4 => stimmen::pruefen(&a[1], &a[2], Path::new(&a[3]), &a[4..]),
         #[cfg(target_os = "macos")]
         Some("diktate") if a.len() > 4 => stimmen::diktate(&a[1], &a[2], Path::new(&a[3]), &a[4..]),
         #[cfg(target_os = "macos")]
@@ -140,6 +141,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("bilder") if a.len() == 2 => vellum::ui::bilder::alle(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
+        Some("regler") => vellum::ui::affe::ziehen(),
+        #[cfg(target_os = "macos")]
         Some("affe") if a.len() == 3 => vellum::ui::affe::klettern(a[1].parse().unwrap_or(1), a[2].parse().unwrap_or(1000)),
         #[cfg(target_os = "macos")]
         Some("fenster") if a.len() == 2 => vellum::ui::bilder::echt(Path::new(&a[1])),
@@ -154,7 +157,7 @@ fn main() {
         },
         #[cfg(target_os = "macos")]
         Some("glas") if a.len() == 2 => vellum::ui::glasprobe::aufnehmen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|stimmen|diktate|bilder|fenster|affe|film|word|glas|zahlen|auswerten …".into()),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|stimmen|diktate|bilder|fenster|regler|affe|film|word|glas|zahlen|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");

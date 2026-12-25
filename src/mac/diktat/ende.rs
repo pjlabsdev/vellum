@@ -1,6 +1,6 @@
 //! Das Ende eines Diktats: den genauen Text holen, einsetzen und merken.
 use super::super::genau::Zuhoeren;
-use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren};
+use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren, genauer};
 use crate::abschluss;
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
@@ -30,8 +30,7 @@ impl Arbeiter {
         }
         // Ob gut oder verworfen, mehr kommt nicht.
         *zuhoeren = None;
-        let genau = aufbereiten(&self.e, &genau.ok()?);
-        abschluss::waehlen(&entwurf, &genau).then_some(genau)
+        genauer(&self.e, &entwurf, aufbereiten(&self.e, &genau.ok()?))
     }
 
     pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut zuhoeren: Option<Zuhoeren>) {
@@ -65,18 +64,16 @@ impl Arbeiter {
         let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&fertig));
         let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&fertig).is_ok()) || self.weitertippen(&mut sitzung, web, &fertig);
         let drin = ms();
-        if let Some(genau) = zuhoeren.and_then(|mut z| {
+        let genau = zuhoeren.and_then(|mut z| {
             z.rest(&samples, &text);
             self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
-        }) {
-            let genau = aufbereiten(&self.e, &genau);
-            if genau != text && abschluss::waehlen(&text, &genau) {
-                fertig = ausfuehren(&self.e, &genau, false);
-                // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
-                if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
-                    let _ = s.setzen(&fertig);
-                }
+        });
+        if let Some(genau) = genau.and_then(|g| genauer(&self.e, &text, aufbereiten(&self.e, &g))).filter(|g| *g != text) {
+            fertig = ausfuehren(&self.e, &genau, false);
+            // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
+            if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
+                let _ = s.setzen(&fertig);
             }
         }
         // „Lösch das“ nach dem einzigen Satz, oder nur ein „ähm“: Dann steht alles wieder wie vor dem Diktat.

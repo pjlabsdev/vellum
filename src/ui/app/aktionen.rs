@@ -200,6 +200,7 @@ impl Haupt {
                     let s = SMAppService::mainAppService();
                     if an { s.registerAndReturnError() } else { s.unregisterAndReturnError() }
                 };
+                self.erfragt.take();
                 self.meldung.replace(r.err().map(|f| format!("Der Start bei der Anmeldung ließ sich nicht ändern: {}", f.localizedDescription())));
                 self.neu_zeichnen();
             }

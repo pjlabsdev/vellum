@@ -21,9 +21,11 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
-/// Abstand der Zwischenstände. Einer kostet rund 55 ms auf der Neural Engine; dauert es länger, bleibt mindestens `ATEM` Pause.
-/// Mit 80 statt 250 ms steht ein Wort im Mittel 90 statt 163 ms nach dem Aussprechen da (samt `stabil`).
+/// Abstand der Zwischenstände. Einer kostet rund 18 ms, nach langem Reden ohne Pause 35; dauert es länger, bleibt mindestens `ATEM` Pause.
+/// Ein Wort steht so im Mittel 26 ms nach dem Aussprechen da. Mit 40 ms wären es 23, bei etwas mehr Flackern und doppelter Rechenzeit.
 const TAKT: Duration = Duration::from_millis(80);
+/// So oft wird nach einem Diktat nachgesehen, ob ein Modell lange genug geruht hat.
+const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
 const ATEM: Duration = Duration::from_millis(8);
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
@@ -178,6 +180,12 @@ fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
     befehle::ausfuehren(gehoert, deutsch && e.sprachbefehle, deutsch && e.ohne_fuellwoerter, offen)
 }
 
+/// Der genaue Text, wenn er zum schnellen passt.
+pub fn genauer(e: &Einstellungen, schnell: &str, genau: String) -> Option<String> {
+    let stockt = e.sprache == Sprache::Deutsch && e.ohne_fuellwoerter;
+    abschluss::waehlen(schnell, &genau).then(|| if stockt { befehle::stocken(schnell, &genau) } else { genau })
+}
+
 /// Aus dem, was ein Modell hörte, der Text am Ende des Diktats.
 pub fn fertig(e: &Einstellungen, gehoert: &str) -> String {
     ausfuehren(e, &aufbereiten(e, gehoert), false)
@@ -197,9 +205,14 @@ impl Arbeiter {
     fn laufen(&mut self) {
         crate::vorrang::nehmen();
         self.laden();
-        while let Some(b) = self.vorgemerkt.take().or_else(|| self.kommt.recv().ok()) {
+        while let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) {
             match b {
-                Befehl::Start if self.erkenner.is_some() => self.diktieren(),
+                Befehl::Start if self.erkenner.is_some() => {
+                    self.diktieren();
+                    if let Some(p) = &mut self.erkenner {
+                        p.vergessen();
+                    }
+                }
                 Befehl::Neu(e) => {
                     if e.genau && !self.e.genau {
                         self.genau.vorbereiten();
@@ -214,6 +227,17 @@ impl Arbeiter {
                 Befehl::Start | Befehl::Stopp | Befehl::Abbruch => {}
             }
         }
+    }
+
+    /// Wartet auf den nächsten Befehl und gibt dabei nach und nach Speicher frei.
+    fn naechster(&mut self) -> Option<Befehl> {
+        while self.erkenner.as_mut().is_some_and(|p| !p.ruhen()) {
+            match self.kommt.recv_timeout(RUHE_PRUEFEN) {
+                Err(RecvTimeoutError::Timeout) => {}
+                r => return r.ok(),
+            }
+        }
+        self.kommt.recv().ok()
     }
 
     fn laden(&mut self) {
@@ -288,6 +312,9 @@ impl Arbeiter {
             Err(e) => return self.nichts_geworden(Some(e)),
         };
         let ton = aufnahme.ton();
+        if let Some(p) = &mut self.erkenner {
+            p.bereitstellen();
+        }
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
@@ -395,13 +422,12 @@ impl Arbeiter {
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
                 let schnell = m.text();
                 z.vorab(&samples, &schnell);
-                if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
-                    let genau = aufbereiten(&self.e, &genau);
-                    if abschluss::waehlen(&schnell, &genau) {
-                        wartet = false;
-                        self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
-                        m.festlegen(bis, genau);
-                    }
+                if let Some((bis, genau)) = z.in_der_pause(samples.len())
+                    && let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau))
+                {
+                    wartet = false;
+                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
+                    m.festlegen(bis, genau);
                 }
             }
             let takt = if ruht && zuhoeren.as_ref().is_some_and(Zuhoeren::wartet) { ATEM } else { TAKT };

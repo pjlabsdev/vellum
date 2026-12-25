@@ -1,6 +1,6 @@
 //! Schreiben wie mit der Tastatur, für alles ohne lesbares Textfeld: Terminals, Excel-Zellen, Fernsteuerungen, eigene Oberflächen.
-//! Zurücklesen geht dort nicht. Gemerkt wird nur das selbst Geschriebene; ein Wechsel des Fensters beendet das Schreiben.
-use super::einfuegen::{RUECKSCHRITT, ZEILENSCHALTER, als, fremde_tasten, taste, tippen_in_stuecken, vorn};
+//! Zurücklesen geht dort nicht. Gemerkt wird nur das selbst Geschriebene; ein Klick oder ein Wechsel des Fensters oder Tabs beendet das Schreiben.
+use super::einfuegen::{Maus, RUECKSCHRITT, ZEILENSCHALTER, als, fremde_tasten, taste, tippen_in_stuecken, vorn};
 use crate::live::{Stand, Umbruch, Zielfeld, nur_text};
 use objc2_application_services::AXUIElement;
 use objc2_core_foundation::CFRetained;
@@ -27,6 +27,10 @@ const TABELLE: &str = "com.microsoft.Excel";
 /// Ohne lesbares Feld, aber der Zeilenschalter beginnt hier nur einen Absatz und schickt nie etwas ab.
 const TEXTVERARBEITUNG: &str = "com.microsoft.Word";
 
+/// Hier hat jeder Tab und jeder geteilte Bereich ein eigenes Element, das den Fokus trägt. Andere bauen es zwischendurch neu auf, ein
+/// Vergleich hielte dort grundlos an.
+const EIGENES_JE_TAB: [&str; 3] = ["com.apple.Terminal", "com.googlecode.iterm2", "com.mitchellh.ghostty"];
+
 pub fn auch_live(kennung: &str) -> bool {
     LIVE.contains(&kennung)
 }
@@ -49,6 +53,9 @@ pub struct Tasten {
     pid: i32,
     anwendung: CFRetained<AXUIElement>,
     fenster: Option<CFRetained<AXUIElement>>,
+    /// Der Tab, siehe `EIGENES_JE_TAB`.
+    tab: Option<CFRetained<AXUIElement>>,
+    maus: Maus,
     /// Stand der fremden Tasten beim Beginn. Nach jeder weiteren wäre unklar, was die Rücktaste löscht.
     tasten: Option<u64>,
     stand: Stand,
@@ -67,7 +74,7 @@ impl Tasten {
         if !schon.is_empty() {
             merken(pid, schon);
         }
-        Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie, schliesst_an: true }
+        Self { pid, anwendung, fenster, tab: None, maus: Maus::jetzt(), tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie, schliesst_an: true }
     }
 
     /// Für die App mit dieser Kennung: In einer Textverarbeitung bleiben Zeilenumbrüche erhalten.
@@ -76,6 +83,7 @@ impl Tasten {
             self.umbruch = Umbruch::Frei;
         }
         self.schliesst_an = kennung != TABELLE;
+        self.tab = EIGENES_JE_TAB.contains(&kennung).then(|| als(&self.anwendung, "AXFocusedUIElement")).flatten();
         self
     }
 }
@@ -98,9 +106,11 @@ fn harmlos(text: &str) -> String {
 
 impl Zielfeld for Tasten {
     fn lesen(&mut self) -> Option<Stand> {
-        let da = self.tasten.is_none_or(|t| t == fremde_tasten())
+        let da = !self.maus.woanders()
+            && self.tasten.is_none_or(|t| t == fremde_tasten())
             && vorn().is_some_and(|v| v.pid == self.pid)
-            && als::<AXUIElement>(&self.anwendung, "AXFocusedWindow") == self.fenster;
+            && als::<AXUIElement>(&self.anwendung, "AXFocusedWindow") == self.fenster
+            && (self.tab.is_none() || als::<AXUIElement>(&self.anwendung, "AXFocusedUIElement") == self.tab);
         da.then(|| self.stand.clone())
     }
 

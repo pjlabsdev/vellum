@@ -88,6 +88,10 @@ pub struct Haupt {
     gelesen: RefCell<Option<Gelesen>>,
     menue_halter: Halter,
     hud: Hud,
+    /// Symbol und Zustand, wie sie in der Menüleiste stehen.
+    zeichen: Cell<Option<(&'static str, &'static str)>>,
+    /// Freigabe fürs Mikrofon und Start bei der Anmeldung, wie sie beim Beginn der Aufnahme waren. Beides zu erfragen, dauert lange.
+    erfragt: Cell<Option<(Freigabe, bool)>>,
     /// Der Regler wurde bewegt, sein Wert steht aber noch nicht in der Datei.
     ungesichert: Cell<bool>,
     diktat: Diktat,
@@ -114,19 +118,25 @@ impl Haupt {
     fn stand(&self) -> Stand {
         let e = self.e.borrow().clone();
         let seite = self.seite.get();
+        let lage = self.diktat.lage();
+        // Während einer Aufnahme ändert sich beides nicht.
+        let (mikrofon, anmeldung) = self.erfragt.get().filter(|_| lage.zustand == Zustand::Aufnahme).unwrap_or_else(|| {
+            // SAFETY: reine Abfrage.
+            (aufnahme::freigabe(), unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled)
+        });
+        self.erfragt.set(Some((mikrofon, anmeldung)));
         Stand {
             seite,
             fassung: fassung(),
             suche: self.suche.borrow().clone(),
             eintraege: self.eintraege(),
-            lage: self.diktat.lage(),
+            lage,
             aktiv: self.aktiv.get(),
             kombination: anzeige(e.kombination, &aktionen::tastenname(e.kombination.taste)),
             nimmt_kombination_auf: self.horcher.borrow().is_some(),
-            mikrofon: aufnahme::freigabe(),
+            mikrofon,
             bedienungshilfen: einfuegen::freigegeben(false),
-            // SAFETY: reine Abfrage.
-            anmeldung: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
+            anmeldung,
             laedt_modell: self.laedt_modell.get(),
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
@@ -159,23 +169,32 @@ impl Haupt {
     // ---------------------------------------------------------------- Anzeige
 
     fn neu_zeichnen(&'static self) {
-        let s = self.stand();
-        if let Some(k) = self.status.button(self.mtm) {
-            let b = bild(popover::statussymbol(&s), 15.0);
+        let (zustand, aktiv, holt) = (self.diktat.lage().zustand, self.aktiv.get(), self.laedt_modell.get().is_some());
+        let zeichen = (popover::statussymbol(zustand, aktiv), popover::titel(zustand, aktiv, holt));
+        if self.zeichen.replace(Some(zeichen)) != Some(zeichen) && let Some(k) = self.status.button(self.mtm) {
+            let b = bild(zeichen.0, 15.0);
             b.setTemplate(true);
             k.setImage(Some(&b));
-            let t = format!("Vellum {}: {}", s.fassung, popover::titel(&s));
+            let t = format!("Vellum {}: {}", fassung(), zeichen.1);
             k.setToolTip(Some(&ns(&t)));
             k.setAccessibilityLabel(Some(&ns(&t)));
         }
-        if self.pop.isShown() {
-            self.popover_bauen(&s);
-        } else if !s.e.verlauf {
+        if !self.pop.isShown() && !self.e.borrow().verlauf {
             // Das geschlossene Fenster hielte sonst den Text, den es zuletzt zeigte.
             self.pop_inhalt.setView(&NSView::new(self.mtm));
             self.pop_halter.take();
         }
-        if self.fenster_offen.get() && let Some(f) = self.fenster.get() {
+        // Den ganzen Stand zu erfragen, kostet 6 ms. Beim Mitschreiben geschieht das zwölfmal je Sekunde, und die Anzeige ruckelte.
+        let fenster = self.fenster.get().filter(|_| self.fenster_offen.get());
+        if !self.pop.isShown() && fenster.is_none() {
+            self.gelesen.take();
+            return;
+        }
+        let s = self.stand();
+        if self.pop.isShown() {
+            self.popover_bauen(&s);
+        }
+        if let Some(f) = fenster {
             f.zeigen(&s, &self.tun());
         }
     }
@@ -303,6 +322,7 @@ impl Haupt {
             }
         }
         if l.zustand != vorher {
+            self.erfragt.take();
             if l.zustand == Zustand::Aufnahme {
                 self.sperren().laeuft(true);
             }

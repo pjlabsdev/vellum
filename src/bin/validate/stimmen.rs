@@ -45,6 +45,11 @@ const SAETZE: &[(&str, &str, &str)] = &[
     ("befehl-6", "Milch.|Neue Zeile.|Eier.|Neue Zeile.|Butter.", "Milch.\nEier.\nButter."),
     ("füllwort-1", "Ich wollte, ähm, noch fragen, ob du morgen Zeit hast.", "Ich wollte noch fragen, ob du morgen Zeit hast."),
     ("füllwort-2", "Äh, das weiß ich leider nicht.", "Das weiß ich leider nicht."),
+    ("füllwort-3", "Wir brauchen, äh, drei Stühle und einen Tisch.", "Wir brauchen drei Stühle und einen Tisch."),
+    ("füllwort-4", "Das ist, ähm, eigentlich ganz gut geworden.", "Das ist eigentlich ganz gut geworden."),
+    ("füllwort-5", "Er sagte, ähm, dass er später kommt.", "Er sagte, dass er später kommt."),
+    ("befehl-7", "Das ist der erste Punkt.|Neue Zeile neue Zeile.|Das ist der zweite Punkt.", "Das ist der erste Punkt.\n\nDas ist der zweite Punkt."),
+    ("befehl-8", "Das ist der erste Punkt.|Neue Zeile, neue Zeile,|das ist der zweite Punkt.", "Das ist der erste Punkt.\n\nDas ist der zweite Punkt."),
     ("satz-1", "Können wir das Meeting auf nächste Woche verschieben?", "Können wir das Meeting auf nächste Woche verschieben?"),
     (
         "satz-2",
@@ -69,11 +74,12 @@ const SAETZE: &[(&str, &str, &str)] = &[
 /// Länger als das größte Fenster des genauen Modells.
 const LANG: &str = "Heute möchte ich über die Planung für das kommende Jahr sprechen. Wir haben im letzten Quartal viele neue Kunden gewonnen. Trotzdem müssen wir sparsam bleiben, weil die Kosten gestiegen sind. Außerdem ziehen wir in ein größeres Büro am Stadtrand um. Dort gibt es genügend Parkplätze und eine Kantine. Die Verträge sind bereits unterschrieben. Bitte packt eure persönlichen Sachen rechtzeitig ein. Wer Fragen hat, meldet sich bei der Verwaltung. Der Umzug beginnt im Februar und dauert ungefähr zwei Wochen. In dieser Zeit arbeiten wir alle von zu Hause. Am Ende möchte ich mich bei allen für die gute Arbeit bedanken.";
 
-pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String> {
+/// Mit `nur` allein die Proben, deren Name so beginnt, und immer mit dem Text, wie ihn die Modelle hörten.
+pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     let mut proben = Vec::new();
     for stimme in STIMMEN {
-        for &(name, gesprochen, soll) in SAETZE {
+        for &(name, gesprochen, soll) in SAETZE.iter().filter(|s| nur.is_empty() || nur.iter().any(|n| s.0.starts_with(n.as_str()))) {
             let datei = ordner.join(format!("{}-{name}.wav", stimme.split(' ').next().unwrap()));
             if !datei.exists() {
                 let text = gesprochen.replace('|', " [[slnc 400]] ");
@@ -116,11 +122,13 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String
     for (i, (name, _, soll)) in proben.iter().enumerate() {
         for (wer, roh, zahl) in [("schnell", &entwuerfe[i], &mut a), ("genau", &texte[i], &mut b)] {
             // Am Ende eines Diktats zählt der genaue Text nur, wenn er zum schnellen passt.
-            let roh = if vellum::abschluss::waehlen(&entwuerfe[i], roh) { roh } else { &entwuerfe[i] };
+            let roh = &vellum::mac::diktat::genauer(&e, &entwuerfe[i], roh.clone()).unwrap_or_else(|| entwuerfe[i].clone());
             let ist = vellum::mac::diktat::fertig(&e, roh);
             if ist != *soll {
                 *zahl += 1;
                 println!("{name}, {wer}:\n  soll {soll:?}\n  ist  {ist:?}\n  roh  {roh:?}");
+            } else if !nur.is_empty() {
+                println!("{name}, {wer}: gut\n  roh  {roh:?}");
             }
         }
     }
