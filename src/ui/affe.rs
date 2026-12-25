@@ -12,9 +12,10 @@ use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::MainThreadMarker;
+use objc2::runtime::{Bool, Imp, Sel};
+use objc2::{ClassType, MainThreadMarker, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSDate, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSDate, NSIndexSet, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -47,7 +48,6 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Aktiv(an) => s.aktiv = an,
         Aktion::Modus(m) => s.e.modus = m,
         Aktion::Seite(seite) => s.seite = seite,
-        Aktion::Suchen => s.seite = Seite::Verlauf,
         Aktion::Form(f) => s.e.form = f,
         Aktion::Frost(w, _) => s.e.frost = w,
         Aktion::Groesse(g) => s.e.groesse = g,
@@ -70,7 +70,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
         Aktion::ModellHolen => s.laedt_modell = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
-        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
+        Aktion::Zurueck | Aktion::Vor | Aktion::Suchen | Aktion::Gesucht | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
     }
 }
 
@@ -123,6 +123,13 @@ fn betaetigen(z: &mut Zufall, v: &NSView) {
         r.setDoubleValue(z.zahl(101) as f64);
         // SAFETY: wie oben.
         unsafe { r.sendAction_to(r.action(), r.target().as_deref()) };
+    } else if let Some(f) = v.downcast_ref::<NSSearchField>() {
+        f.setStringValue(&ns(["", "a", "Modell", "glas", "gibt es nicht"][z.zahl(5)]));
+        // SAFETY: wie oben.
+        unsafe { f.sendAction_to(f.action(), f.target().as_deref()) };
+    } else if let Some(t) = v.downcast_ref::<NSTableView>() {
+        // Wie die Pfeiltasten: wählt eine Zeile, die sich wählen lässt.
+        t.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(z.zahl(t.numberOfRows().max(1) as usize)), false);
     } else if let Some(f) = v.downcast_ref::<NSTextField>() {
         f.setStringValue(&ns(&z.text()));
     } else if let Some(f) = v.downcast_ref::<Flaeche>() {
@@ -248,7 +255,7 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
 pub fn ziehen() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
     let mut s = bilder::stand(Zustand::Bereit);
     s.seite = Seite::Pille;
@@ -260,13 +267,14 @@ pub fn ziehen() -> Result<(), String> {
         }
     });
     let f = Fenster::neu(mtm, &tun, || {});
-    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     f.zeigen(&s, &tun);
     let mut teile = Vec::new();
     let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
     alle(&inhalt, &mut teile);
     let regler = teile.iter().find_map(|t| t.downcast_ref::<NSSlider>()).ok_or("Kein Regler auf der Seite")?;
     f.fenster.orderFrontRegardless();
+    // Beim Zeigen holt macOS das Fenster auf den Bildschirm, deshalb erst danach.
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     inhalt.layoutSubtreeIfNeeded();
     regler.scrollRectToVisible(regler.bounds());
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.3));
@@ -330,6 +338,100 @@ pub fn ziehen() -> Result<(), String> {
     println!("Pfeiltasten (nimmt sie an: {nimmt}): von {vorher:.0} auf {:.0}, gemeldet {werte:?}", regler.doubleValue());
     if werte.len() != 3 || regler.doubleValue() >= vorher {
         return Err("Die Pfeiltasten bewegen den Regler nicht".into());
+    }
+    Ok(())
+}
+
+/// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
+/// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
+pub fn leiste() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.finishLaunching();
+    let s = RefCell::new(bilder::stand(Zustand::OhneModell));
+    (s.borrow_mut().seite, s.borrow_mut().bedienungshilfen) = (Seite::Diktat, false);
+    let geklickt = Rc::new(RefCell::new(Vec::new()));
+    let sammeln = geklickt.clone();
+    let tun: Tun = Rc::new(move |a| sammeln.borrow_mut().push(a));
+    let f = Fenster::neu(mtm, &tun, || {});
+    // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
+    f.fenster.setContentSize(f.fenster.contentMinSize());
+    f.zeigen(&s.borrow(), &tun);
+    // Sonst nimmt die Liste keinen Klick an, und wirklich nach vorn darf die Prüfung nicht: Dort arbeitet jemand.
+    extern "C-unwind" fn vorn(_: &NSWindow, _: Sel) -> Bool {
+        Bool::YES
+    }
+    if let Some(m) = NSWindow::class().instance_method(sel!(isKeyWindow)) {
+        // SAFETY: Dieselbe Signatur wie das Original, und es gilt nur in diesem Prüfprogramm.
+        unsafe { m.set_implementation(std::mem::transmute::<extern "C-unwind" fn(&NSWindow, Sel) -> Bool, Imp>(vorn)) };
+    }
+    // macOS lässt immer eine Ecke auf dem Bildschirm stehen.
+    f.fenster.setAlphaValue(0.0);
+    f.fenster.orderFrontRegardless();
+    let warten = || {
+        let uhr = Instant::now();
+        while uhr.elapsed().as_secs_f64() < 0.3 {
+            // SAFETY: Konstante von Foundation.
+            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&NSDate::dateWithTimeIntervalSinceNow(0.03)), unsafe { NSDefaultRunLoopMode }, true) {
+                app.sendEvent(&e);
+            }
+            for a in geklickt.take() {
+                folgen(&mut s.borrow_mut(), a);
+                f.zeigen(&s.borrow(), &tun);
+            }
+        }
+        (s.borrow().seite, f.rollstand())
+    };
+    warten();
+    let liste = f.leiste.liste();
+    let klick = |zeile: isize| {
+        let r = liste.rectOfRow(zeile);
+        let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
+        let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
+        // Nicht über das Fenster: Im Hintergrund nimmt macOS den ersten Klick nur, um es nach vorn zu holen.
+        let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(wo));
+        if let (Some(v), Some(ab), Some(auf)) = (getroffen, maus(NSEventType::LeftMouseDown), maus(NSEventType::LeftMouseUp)) {
+            // Die Liste wartet nach dem Drücken selbst auf das Loslassen, die Flächen bekommen es wie gewohnt danach.
+            app.postEvent_atStart(&auf, false);
+            v.mouseDown(&ab);
+            // SAFETY: Konstante von Foundation.
+            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::LeftMouseUp, None, unsafe { NSDefaultRunLoopMode }, true) {
+                v.mouseUp(&e);
+            }
+        }
+        warten()
+    };
+    let tippen = |zeichen: &str, code: u16| {
+        let e = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, &ns(zeichen), &ns(zeichen), false, code);
+        e.inspect(|e| f.fenster.sendEvent(e));
+        warten()
+    };
+    let mut falsch = Vec::new();
+    let mut pruefen = |was: &str, da: (Seite, f64), soll: Seite, gerollt: bool| {
+        println!("{was}: {:?}, {:.0} Punkte gerollt", da.0, da.1);
+        if da.0 != soll || (da.1 > 1.0) != gerollt {
+            falsch.push(was.to_string());
+        }
+    };
+    pruefen("Klick auf den Kopf", klick(0), Seite::Uebersicht, false);
+    pruefen("Klick auf „Freigabe fehlt“", klick(2), Seite::Allgemein, false);
+    pruefen("Klick auf „Sprachmodell fehlt“", klick(3), Seite::Modelle, false);
+    pruefen("Klick auf „Übersicht“", klick(5), Seite::Uebersicht, false);
+    f.suchen();
+    for z in ["g", "l", "a", "s"] {
+        tippen(z, 0);
+    }
+    let zeilen = liste.numberOfRows();
+    pruefen(&format!("Suche „{}“, {zeilen} Treffer", f.leiste.suchfeld().stringValue()), warten(), Seite::Uebersicht, false);
+    pruefen("Eingabetaste", tippen("\r", 36), Seite::Pille, true);
+    f.nach_oben();
+    pruefen("Klick auf den Fund", klick(0), Seite::Pille, true);
+    f.nach_oben();
+    pruefen("Noch ein Klick auf den Fund", klick(0), Seite::Pille, true);
+    println!("Zurück und vorwärts möglich: {:?}", f.pfeile());
+    if !falsch.is_empty() || f.pfeile() != (true, false) {
+        return Err(format!("Die Seitenleiste verhält sich falsch: {falsch:?}"));
     }
     Ok(())
 }

@@ -32,8 +32,10 @@ pub enum Aktion {
     /// Zur vorigen Seite oder wieder vor.
     Zurueck,
     Vor,
-    /// Setzt die Schreibmarke in die Suche im Verlauf.
+    /// Setzt die Schreibmarke in die Suche der Seitenleiste.
     Suchen,
+    /// In der Suche der Seitenleiste steht etwas anderes.
+    Gesucht,
     Beenden,
     Mikrofon,
     Bedienungshilfen,

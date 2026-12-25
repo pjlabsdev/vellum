@@ -124,11 +124,12 @@ impl Haupt {
                 }
             }
             Aktion::Suchen => {
-                self.fenster_zeigen(Seite::Verlauf);
+                self.fenster_zeigen(self.seite.get());
                 if let Some(f) = self.fenster.get() {
                     f.suchen();
                 }
             }
+            Aktion::Gesucht => self.neu_zeichnen(),
             Aktion::Suche(t) => {
                 self.suche.replace(t);
                 self.neu_zeichnen();
