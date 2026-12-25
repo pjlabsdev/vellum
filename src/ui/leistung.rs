@@ -7,7 +7,7 @@ use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
 
-const HOCH: f64 = 112.0;
+const HOCH: f64 = 104.0;
 const GB: f64 = (1u64 << 30) as f64;
 
 /// Höhen von 0 bis 1. Vorn fehlt, was noch nicht gemessen ist. `mindestens` hält die Kurve in Ruhe flach.
@@ -22,9 +22,9 @@ fn messkachel(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, wert: Opt
     let kopf = reihe(mtm, &[&kreis(mtm, bild.0, Some(bild.1), 28.0, 13.0), &text(mtm, titel, Schrift::ZeileMittel, true)], 8.0);
     let (zahl, einheit) = wert.unwrap_or(("–".into(), ""));
     let k = Kurve::aus(mtm, kurve, bild.1);
-    hoehe(&k, 30.0);
+    hoehe(&k, 26.0);
     let oben = reihe(mtm, &[&kopf, &luft(mtm), &grosswert(mtm, &zahl, einheit)], 8.0);
-    let f = Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[&oben, &k, &text(mtm, satz, Schrift::Klein, true)], 8.0), 12.0, 12.0, 10.0);
+    let f = Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[&oben, &k, &text(mtm, satz, Schrift::Klein, true)], 6.0), 10.0, 12.0, 9.0);
     hoehe(&f, HOCH);
     f
 }
