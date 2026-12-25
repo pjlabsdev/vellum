@@ -2,6 +2,7 @@
 //! die seitlich aus dem Fenster ragen, langsame Schritte und wachsender Speicher. Ein Absturz nennt Saat und Schritt.
 use super::bausteine::{Halter, ns};
 use super::fenster::Fenster;
+use super::flaeche::Flaeche;
 use super::hud::{Bild, Hud};
 use super::{Aktion, Stand, Tun, bilder, popover, seiten};
 use crate::einstellungen::{AUFBEWAHRUNG, Kombination};
@@ -108,6 +109,8 @@ fn betaetigen(z: &mut Zufall, v: &NSView) {
         unsafe { p.sendAction_to(p.action(), p.target().as_deref()) };
     } else if let Some(f) = v.downcast_ref::<NSTextField>() {
         f.setStringValue(&ns(&z.text()));
+    } else if let Some(f) = v.downcast_ref::<Flaeche>() {
+        f.accessibilityPerformPress();
     } else if let Some(c) = v.downcast_ref::<NSControl>() {
         // SAFETY: ein Klick ohne Maus.
         unsafe { c.performClick(None) };
@@ -141,10 +144,16 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
             if std::env::var_os("VELLUM_SPUR").is_some() {
                 eprintln!("{vorher}");
             }
-            let mut teile = Vec::new();
+            // Das Fenster unter der Menüleiste gehört dazu, auch wenn es zu ist.
+            let (mut teile, klickbar) = (Vec::new(), Halter::default());
             let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
             alle(&inhalt, &mut teile);
-            teile.retain(|t| t.downcast_ref::<NSControl>().is_some_and(NSControl::isEnabled));
+            let popover = popover::bauen(mtm, &klickbar, &s, &tun);
+            alle(&popover, &mut teile);
+            teile.retain(|t| match t.downcast_ref::<NSTextField>() {
+                Some(f) => f.isEditable(),
+                None => t.downcast_ref::<Flaeche>().is_some_and(|f| f.acceptsFirstMouse(None) || f.isAccessibilityElement()) || t.downcast_ref::<NSControl>().is_some_and(NSControl::isEnabled),
+            });
             match z.zahl(10) {
                 0..5 if !teile.is_empty() => {
                     let t = teile.swap_remove(z.zahl(teile.len()));
@@ -163,12 +172,13 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
             }
             let uhr = Instant::now();
             f.zeigen(&s, &tun);
+            let fenster = uhr.elapsed().as_secs_f64() * 1000.0;
             let h = Halter::default();
             let pop = popover::bauen(mtm, &h, &s, &tun);
             pop.layoutSubtreeIfNeeded();
             let ms = uhr.elapsed().as_secs_f64() * 1000.0;
             if ms > 200.0 {
-                println!("{vorher}: {ms:.0} ms für {:?}, {} Diktate", s.seite, s.eintraege.as_ref().map_or(0, Vec::len));
+                println!("{vorher}: {ms:.0} ms, davon Fenster {fenster:.0}, für {:?}, {} Diktate", s.seite, s.eintraege.as_ref().map_or(0, Vec::len));
             }
             langsam = langsam.max(ms);
             // Seitlich darf nichts über den Rand; nach unten rollt die Seite.
