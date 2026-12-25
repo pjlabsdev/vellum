@@ -259,14 +259,12 @@ pub fn ziehen() -> Result<(), String> {
     app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
     app.finishLaunching();
     let mut s = bilder::stand(Zustand::Bereit);
-    s.seite = Seite::Diktat;
+    s.seite = Seite::Pille;
     let gemeldet = Rc::new(RefCell::new(Vec::new()));
-    let (sammeln, hud) = (gemeldet.clone(), Rc::new(Hud::neu(mtm)));
-    let (pille, form, groesse) = (hud.clone(), s.e.form, s.e.groesse);
+    let sammeln = gemeldet.clone();
     let tun: Tun = Rc::new(move |a| {
         if let Aktion::Frost(w, los) = a {
             sammeln.borrow_mut().push((w, los));
-            pille.vorschau(form, w, groesse);
         }
     });
     let f = Fenster::neu(mtm, &tun, || {});
@@ -281,10 +279,9 @@ pub fn ziehen() -> Result<(), String> {
     regler.scrollRectToVisible(regler.bounds());
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.3));
     let takte = Rc::new(std::cell::Cell::new(0));
-    let (zaehler, laeuft) = (takte.clone(), hud.clone());
+    let zaehler = takte.clone();
     let block = block2::RcBlock::new(move |_| {
         zaehler.set(zaehler.get() + 1);
-        laeuft.takt(None);
     });
     // SAFETY: Zeitgeber und Block bleiben auf dem Hauptfaden; die Betriebsart ist eine Konstante von Foundation.
     unsafe {
