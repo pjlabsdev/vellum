@@ -53,6 +53,8 @@ impl Drop for Offen {
 pub struct Genau {
     ordner: PathBuf,
     los: Sender<Auftrag>,
+    /// macOS richtet das Modell gerade ein, das dauert Minuten. So lange hörte es kein Diktat rechtzeitig zu Ende.
+    richtet_ein: Arc<AtomicBool>,
 }
 
 pub fn da(ordner: &Path) -> bool {
@@ -62,22 +64,24 @@ pub fn da(ordner: &Path) -> bool {
 impl Genau {
     pub fn starten(ordner: PathBuf) -> Result<Self, String> {
         let (los, kommt) = channel();
-        let wo = ordner.clone();
-        std::thread::Builder::new().name("genau".into()).spawn(move || laufen(&kommt, &wo)).map_err(|e| e.to_string())?;
-        Ok(Self { ordner, los })
+        let (wo, richtet_ein) = (ordner.clone(), Arc::<AtomicBool>::default());
+        let r = richtet_ein.clone();
+        std::thread::Builder::new().name("genau".into()).spawn(move || laufen(&kommt, &wo, &r)).map_err(|e| e.to_string())?;
+        Ok(Self { ordner, los, richtet_ein })
     }
 
     /// Lädt alle Fenster im Hintergrund, eines nach dem anderen. Beim ersten Mal nach der Installation richtet macOS sie dabei ein, das dauert
     /// Minuten. Danach ist es bei jedem Start unnötig und belegte nur für eine gute Minute bis zu 3 GB.
     pub fn vorbereiten(&self) {
-        if da(&self.ordner) && !eingerichtet(&self.ordner) {
+        if da(&self.ordner) && !eingerichtet(&self.ordner) && !self.richtet_ein.swap(true, Ordering::Relaxed) {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER));
         }
     }
 
-    /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt.
+    /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt oder macOS es erst einrichtet. Dann bleibt es beim schnellen
+    /// Text. Darauf zu warten, hielte jedes Diktat nach einem Update sechs Sekunden auf und brächte doch nichts.
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
-        da(&self.ordner).then(|| {
+        (da(&self.ordner) && !self.richtet_ein.load(Ordering::Relaxed)).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
             Zuhoeren { los: self.los.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, alles: false }
         })
@@ -215,7 +219,7 @@ impl Zuhoeren {
     }
 }
 
-fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path) {
+fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
     crate::vorrang::nehmen();
     let mut modell: Option<CohereGross> = None;
     loop {
@@ -247,6 +251,9 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path) {
                 let r = geladen.and_then(|m| laengen.iter().try_for_each(|&l| m.bereithalten(l)));
                 if r.is_ok() && laengen.len() == FENSTER.len() && let Some(u) = umgebung() {
                     let _ = std::fs::write(ordner.join("eingerichtet"), u);
+                }
+                if laengen.len() == FENSTER.len() {
+                    richtet_ein.store(false, Ordering::Relaxed);
                 }
                 if std::env::var_os("VELLUM_ZEITEN").is_some() {
                     eprintln!("Fenster für {:.0} s nach {:.0} ms bereit", laengen[0] as f64 / 16_000.0, (uhr.elapsed() + laden).as_secs_f64() * 1000.0);
