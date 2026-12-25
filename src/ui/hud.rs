@@ -1,10 +1,10 @@
 //! Kleine Anzeige am unteren Bildschirmrand: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
-use crate::bewegung::{self, BREIT, HALB, HOCH, Linie, Pegel, Szene};
+use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
 use crate::mac::aufnahme::Ton;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
-use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_core_graphics::{CGContext, CGLineCap, CGLineJoin};
 use objc2_foundation::{NSAffineTransform, NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize};
@@ -144,24 +144,17 @@ define_class!(
             t.translateXBy_yBy(r.width / 2.0, r.height / 2.0);
             t.scaleBy(r.height / HOCH);
             t.concat();
-            if b.zeichen < 1.0 {
-                let [mitte, seite] = a.linie.unwrap_or(Bild::Hoert).verlauf(dunkel);
-                for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
-                    faden(&c, l, &mitte, &seite);
-                }
-                if b.licht.1 > 0.01 {
-                    licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
-                }
+            let [mitte, seite] = a.linie.unwrap_or(Bild::Hoert).verlauf(dunkel);
+            let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
+            for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
+                faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
             }
-            if b.zeichen > 0.0 {
-                let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
-                zug(&c, &b.linien[0]);
-                farbe.colorWithAlphaComponent(farbe.alphaComponent() * b.zeichen).setStroke();
-                CGContext::stroke_path(Some(&c));
-                if b.tupfer > 0.01 {
-                    farbe.setFill();
-                    kreis((0.0, -6.6), 1.7 * b.tupfer).fill();
-                }
+            if b.licht.1 > 0.01 {
+                licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
+            }
+            if b.tupfer > 0.01 {
+                farbe.setFill();
+                kreis((0.0, -6.6), 1.7 * b.tupfer).fill();
             }
         }
     }
@@ -181,19 +174,27 @@ fn zug(c: &CGContext, l: &Linie) {
     CGContext::set_line_join(c, CGLineJoin::Round);
 }
 
-/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich.
-fn faden(c: &CGContext, l: &Linie, mitte: &NSColor, seite: &NSColor) {
-    let (m, s, e) = (mitte.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(0.0));
-    let farben = NSArray::from_slice(&[&*e, &*s, &*m, &*s, &*e]);
-    let orte = [0.0, 0.2, 0.5, 0.8, 1.0];
-    // SAFETY: Zu jeder der fünf Farben gibt es einen Ort.
-    let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &farben, orte.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
-    let Some(g) = g else { return };
+/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich. Je mehr sie Zeichen ist, desto weiter ist dessen
+/// Farbe von links her durchgelaufen, und desto fester sind die Enden.
+fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen: f64) {
+    const ORTE: [f64; 13] = [0.0, 0.1, 0.2, 0.275, 0.35, 0.425, 0.5, 0.575, 0.65, 0.725, 0.8, 0.9, 1.0];
+    let mischen = |a: &NSColor, b: &NSColor, k: f64| a.blendedColorWithFraction_ofColor(k, b).unwrap_or_else(|| b.retain());
+    let farben = ORTE.map(|v| {
+        let rand = 1.0 - (2.0 * v - 1.0).abs();
+        let f = mischen(&mischen(seite, mitte, ((rand - 0.4) / 0.6).max(0.0)), farbe, bewegung::faerbung(v, zeichen));
+        let sichtbar = (rand / 0.4).min(1.0);
+        f.colorWithAlphaComponent(f.alphaComponent() * l.deckkraft * (sichtbar + (1.0 - sichtbar) * zeichen))
+    });
+    // SAFETY: Zu jeder Farbe gibt es einen Ort.
+    let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &NSArray::from_retained_slice(&farben), ORTE.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
+    let (Some(g), Some(von), Some(bis)) = (g, l.punkte.first(), l.punkte.last()) else { return };
     CGContext::save_g_state(Some(c));
     zug(c, l);
     CGContext::replace_path_with_stroked_path(Some(c));
     CGContext::clip(Some(c));
-    g.drawFromPoint_toPoint_options(NSPoint::new(-HALB, 0.0), NSPoint::new(HALB, 0.0), NSGradientDrawingOptions::empty());
+    // Die runden Enden ragen über den ersten und letzten Punkt hinaus.
+    let weiter = NSGradientDrawingOptions::DrawsBeforeStartingLocation | NSGradientDrawingOptions::DrawsAfterEndingLocation;
+    g.drawFromPoint_toPoint_options(NSPoint::new(von.0, von.1), NSPoint::new(bis.0, bis.1), weiter);
     CGContext::restore_g_state(Some(c));
 }
 
