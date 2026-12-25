@@ -12,8 +12,8 @@ use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
-use objc2::runtime::AnyObject;
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class};
+use objc2::runtime::{Bool, Imp, Sel};
+use objc2::{ClassType, MainThreadMarker, sel};
 use objc2_app_kit::*;
 use objc2_foundation::{NSDate, NSIndexSet, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
@@ -337,23 +337,6 @@ pub fn ziehen() -> Result<(), String> {
     Ok(())
 }
 
-define_class!(
-    /// Hält sich immer für das vorderste Fenster. Sonst verschluckt macOS den ersten Klick, weil er das Fenster erst nach vorn holen soll, und
-    /// wirklich nach vorn darf die Prüfung nicht: Dort arbeitet jemand.
-    // SAFETY: NSWindow darf Unterklassen haben, und sie überschreiben nur diese Auskunft.
-    #[unsafe(super(NSWindow))]
-    #[thread_kind = MainThreadOnly]
-    #[name = "VellumVorn"]
-    struct Vorn;
-
-    impl Vorn {
-        #[unsafe(method(isKeyWindow))]
-        fn vorn(&self) -> bool {
-            true
-        }
-    }
-);
-
 /// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
 /// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
 pub fn leiste() -> Result<(), String> {
@@ -370,8 +353,15 @@ pub fn leiste() -> Result<(), String> {
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
     f.zeigen(&s.borrow(), &tun);
-    // SAFETY: `Vorn` bringt keine eigenen Daten mit, und das Fenster ist ein gewöhnliches `NSWindow`.
-    unsafe { AnyObject::set_class(&f.fenster, Vorn::class()) };
+    // Sonst verschluckt macOS den ersten Klick, weil er das Fenster erst nach vorn holen soll, und wirklich nach vorn darf die Prüfung nicht:
+    // Dort arbeitet jemand.
+    extern "C-unwind" fn vorn(_: &NSWindow, _: Sel) -> Bool {
+        Bool::YES
+    }
+    if let Some(m) = NSWindow::class().instance_method(sel!(isKeyWindow)) {
+        // SAFETY: Dieselbe Signatur wie das Original, und es gilt nur in diesem Prüfprogramm.
+        unsafe { m.set_implementation(std::mem::transmute::<extern "C-unwind" fn(&NSWindow, Sel) -> Bool, Imp>(vorn)) };
+    }
     // macOS lässt immer eine Ecke auf dem Bildschirm stehen.
     f.fenster.setAlphaValue(0.0);
     f.fenster.orderFrontRegardless();
