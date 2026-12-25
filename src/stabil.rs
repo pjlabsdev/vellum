@@ -12,6 +12,8 @@ const BESTAETIGT: usize = 3;
 #[derive(Default)]
 pub struct Stabil {
     da: Vec<String>,
+    /// Solange noch nichts dasteht: der letzte Stand.
+    erster: Vec<String>,
     /// Gewünschte Änderung und wie oft sie in Folge kam.
     wunsch: (Vec<String>, usize),
 }
@@ -36,7 +38,8 @@ pub fn frisch(enden: &[f64], ende: f64) -> usize {
 
 impl Stabil {
     /// Neuer Text zum Anzeigen, falls sich etwas ändert. `frisch` Wörter am Ende bleiben noch weg. Ohne `vorn` wartet jede
-    /// Änderung vor dem letzten Wort, bis sie erlaubt ist.
+    /// Änderung vor dem letzten Wort, bis sie erlaubt ist. Die ersten Wörter erscheinen, wenn zwei Stände nacheinander sie hören: Ein „Yeah.“ aus
+    /// dem Atemholen vor dem Satz ist im nächsten schon wieder weg.
     pub fn neu(&mut self, stand: &str, frisch: usize, vorn: bool) -> Option<String> {
         let mut neu: Vec<String> = stand.split_whitespace().map(String::from).collect();
         neu.truncate(neu.len().saturating_sub(frisch));
@@ -45,6 +48,11 @@ impl Stabil {
             w.truncate(w.trim_end_matches(['.', ',', ';', ':', '?', '!', '…']).len());
         }
         neu.retain(|w| !w.is_empty());
+        if self.da.is_empty() {
+            let bestaetigt = einig(&self.erster, &neu);
+            self.erster.clone_from(&neu);
+            neu.truncate(bestaetigt);
+        }
         let da = &mut self.da;
         let n = da.len();
         let mut gleich = vorn_gleich(da, &neu, |a, b| kern(a) == kern(b));
@@ -78,7 +86,9 @@ mod tests {
     #[test]
     fn haelt_geratenes_zurueck_und_verlangt_bestaetigung() {
         let mut s = Stabil::default();
-        assert_eq!(s.neu(" Das ist. ", 0, true).as_deref(), Some("Das ist"));
+        assert_eq!(s.neu("Yeah.", 0, true), None);
+        assert_eq!(s.neu(" Das ist. ", 0, true), None);
+        assert_eq!(s.neu("Das ist so", 0, true).as_deref(), Some("Das ist"));
         assert_eq!(s.neu("Das ist", 0, true), None);
         assert_eq!(s.neu("Das ist nicht mehr.", 2, true), None);
         assert_eq!(s.neu("Das ist als antik bekannt.", 0, true).as_deref(), Some("Das ist als antik bekannt"));
@@ -94,7 +104,7 @@ mod tests {
     #[test]
     fn aendert_vorn_nur_mit_erlaubnis() {
         let mut s = Stabil::default();
-        s.neu("Das ist antik und", 0, false);
+        (0..2).for_each(|_| drop(s.neu("Das ist antik und", 0, false)));
         for _ in 0..5 {
             assert_eq!(s.neu("Das ist antique und", 0, false), None);
         }
