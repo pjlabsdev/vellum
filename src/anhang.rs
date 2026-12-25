@@ -69,6 +69,11 @@ impl<F: Zielfeld> Anhang<F> {
         self.fertig(&text[..ort + wort.trim_end_matches(SATZZEICHEN).len()])
     }
 
+    /// Steht genau `text` da, oder ließ sich etwas nicht mehr ändern?
+    pub fn gleicht(&self, text: &str) -> bool {
+        self.0.eigenes().split_whitespace().eq(text.split_whitespace())
+    }
+
     pub fn fertig(&mut self, text: &str) -> Result<(), Ende> {
         let da = self.0.eigenes();
         let ganz = format!("{da}{}", fehlt(da, text));
@@ -126,5 +131,6 @@ mod tests {
         assert_eq!(*f.0.borrow(), "Heute prüfen wir die Größe, und");
         a.fertig("Heute prüfe ich die Größe, und zwar jetzt.").unwrap();
         assert_eq!(*f.0.borrow(), "Heute prüfen wir die Größe, und zwar jetzt.");
+        assert!(a.gleicht("Heute prüfen wir\ndie Größe, und zwar jetzt.") && !a.gleicht("Heute prüfe ich die Größe, und zwar jetzt."));
     }
 }

@@ -87,8 +87,10 @@ impl Arbeiter {
                 l.hinweis = Some(if steht { "Gelöscht. Der bisherige Text steht noch im Zielfeld." } else { "Von diesem Diktat bleibt nichts übrig." }.into());
             });
         }
+        let mut abweichend = false;
         if let Some(a) = anhang.as_mut() {
             eingefuegt = a.fertig(&fertig).is_ok();
+            abweichend = eingefuegt && !a.gleicht(&fertig);
         }
         if std::env::var_os("VELLUM_ZEITEN").is_some() {
             let s = samples.len() as f64 / 16_000.0;
@@ -100,11 +102,13 @@ impl Arbeiter {
         let merken = self.e.verlauf;
         self.fertig(|l| {
             l.text = fertig;
-            l.erledigt = eingefuegt && !unklar;
+            l.erledigt = eingefuegt && !unklar && !abweichend;
             l.erkennung_ms = Some(erkannt);
             l.nicht_eingefuegt = !eingefuegt;
             if unklar {
                 l.hinweis = Some("Ob der Text im Zielfeld ankam, ließ sich nicht prüfen. Hier steht er vollständig.".into());
+            } else if abweichend {
+                l.hinweis = Some("In dieser App kann Vellum nichts mehr ändern, was schon dasteht. Hier steht der verbesserte Text.".into());
             } else if !eingefuegt && l.hinweis.is_none() {
                 l.hinweis = Some("Der Text wurde nicht eingefügt und lässt sich hier kopieren.".into());
             } else if let Err(e) = gemerkt {
