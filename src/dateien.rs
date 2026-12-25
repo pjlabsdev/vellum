@@ -34,10 +34,34 @@ pub fn schreiben(pfad: &Path, inhalt: &[u8]) -> Result<(), String> {
     fs::rename(&teil, pfad).map_err(fehler)
 }
 
+/// Liegen alle Teile eines Modells vollständig da? Ein Teil ist schon als Ordner zu sehen, während seine Gewichte noch laden, und bliebe es, wenn
+/// Vellum dabei beendet wird. Die Gewichte kommen als Letztes und bekommen ihren Namen erst, wenn sie geprüft sind.
+pub fn modell_vollstaendig(wo: &Path, teile: &[&str]) -> bool {
+    teile.iter().all(|t| if t.ends_with(".mlmodelc") { wo.join(t).join("weights/weight.bin").exists() } else { wo.join(t).exists() })
+}
+
 #[cfg(test)]
 pub fn testordner(name: &str) -> std::path::PathBuf {
     let p = std::env::temp_dir().join(format!("vellum-test-{}-{name}", std::process::id()));
     let _ = fs::remove_dir_all(&p);
     ordner(&p).unwrap();
     p
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn halb_geladenes_modell_zaehlt_nicht() {
+        let o = testordner("halb");
+        let teile = ["Encoder.mlmodelc", "worte.json"];
+        schreiben(&o.join("worte.json"), b"{}").unwrap();
+        schreiben(&o.join("Encoder.mlmodelc/model.mil"), b"x").unwrap();
+        schreiben(&o.join("Encoder.mlmodelc/weights/weight.bin.teil"), b"x").unwrap();
+        assert!(!modell_vollstaendig(&o, &teile));
+        schreiben(&o.join("Encoder.mlmodelc/weights/weight.bin"), b"x").unwrap();
+        assert!(modell_vollstaendig(&o, &teile));
+        fs::remove_dir_all(o).unwrap();
+    }
 }

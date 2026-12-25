@@ -185,7 +185,7 @@ pub fn fertig(e: &Einstellungen, gehoert: &str) -> String {
 
 /// Alle Teile des Modells liegen vor.
 pub fn modell_da(ordner: &Path) -> bool {
-    ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
+    crate::dateien::modell_vollstaendig(ordner, &["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"])
 }
 
 impl Arbeiter {
@@ -308,7 +308,7 @@ impl Arbeiter {
                 return self.fertig(|l| l.hinweis = Some("In Kennwortfelder diktiert Vellum nicht.".into()));
             }
             Err(KeinFeld::KeinTextfeld) => self.zeigen(|l| l.hinweis = Some("Kein Textfeld ausgewählt. Der Text bleibt hier und lässt sich kopieren.".into())),
-            Err(KeinFeld::OhneFreigabe) => self.zeigen(|l| l.hinweis = Some("Zum Einfügen fehlt die Freigabe. Klick im Vellum-Menü auf „Einfügen“. Der Text bleibt hier.".into())),
+            Err(KeinFeld::OhneFreigabe) => self.zeigen(|l| l.hinweis = Some("Zum Einfügen fehlt die Freigabe. Klick im Vellum-Menü auf „Schreiben in Apps“. Der Text bleibt hier.".into())),
         }
         let mut mitschrift = Mitschrift::default();
         if self.mitschreiben(&mut aufnahme, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
