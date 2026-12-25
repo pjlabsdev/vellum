@@ -16,6 +16,8 @@ pub const MITTEN: usize = 16_000 * 2;
 pub const EILIG: usize = 16_000 * 48 / 100 - SPIEL;
 /// Das genaue Modell hört frühestens nach diesem Vielfachen seiner letzten Dauer wieder zu, in eiligen Fällen nach `LUFT`.
 pub const MUSSE: usize = 20;
+/// Beginnt eine Pause, darf es früher sein: Vielleicht ist es das Ende, und dann soll der Text beim Loslassen fertig dastehen.
+pub const ATEMPAUSE: usize = 8;
 pub const LUFT: usize = 3;
-/// Eine Pause, die so lange dauert, ist wohl das Ende. Dann hört es auf jeden Fall, damit der Text beim Loslassen fertig dasteht.
-pub const STEHT: usize = 16_000 * 6 / 10;
+/// In einer Pause, die so lange dauert, hört es auf jeden Fall.
+pub const STEHT: usize = 16_000 * 3 / 10;

@@ -9,6 +9,8 @@ pub const FRISCH: f64 = 0.16;
 
 /// Bei so vielen Wörtern am Ende darf sich die Schreibung ohne eigene Bestätigung ändern.
 const NAH: usize = 3;
+/// Ein einzelnes anderes Wort, hinter dem noch so viele stehen, wartet ebenso auf Bestätigung.
+const WEIT: usize = 12;
 
 pub struct Stabil {
     /// So viele Stände hintereinander müssen die ersten Wörter hören.
@@ -68,29 +70,31 @@ impl Stabil {
         self
     }
 
-    /// Lässt vorn stehen, was sich nur in Schreibung oder Satzzeichen unterscheidet, bis genug Stände dasselbe wollen. Sonst schriebe sich
-    /// für einen Doppelpunkt, der kommt und geht, alles dahinter jedes Mal neu.
-    fn schreibung_halten(&mut self, neu: &mut [String], vorn: bool) {
+    /// Lässt vorn stehen, was sich nur in Schreibung oder Satzzeichen unterscheidet, weit vorn auch einzelne Wörter, bis genug Stände
+    /// dasselbe wollen. Sonst schriebe sich für einen Doppelpunkt, der kommt und geht, alles dahinter jedes Mal neu. `true`: bestätigt,
+    /// `neu` gilt ganz.
+    fn schreibung_halten(&mut self, neu: &mut [String], vorn: bool) -> bool {
+        let (da, n) = (&self.da, self.da.len().min(neu.len()));
+        let gleich = |i: usize| kern(&da[i]) == kern(&neu[i]);
         // Bei den letzten Wörtern lohnt das Warten nicht, dahinter steht kaum etwas.
-        let bis = einig(&self.da, neu).min(self.da.len().saturating_sub(NAH));
+        let bis = (0..n).take_while(|&i| gleich(i) || i + 1 < n && i + WEIT < da.len() && gleich(i + 1)).count().min(da.len().saturating_sub(NAH));
         let erste = vorn_gleich(&self.da[..bis], &neu[..bis], |a, b| a == b);
         if erste == bis {
             if self.schreibung > 0 {
                 self.schreibweise = Default::default();
             }
-            return;
+            return false;
         }
         if self.schreibung > 0 {
             let wunsch = &neu[..=erste];
             self.schreibweise = (wunsch.to_vec(), if self.schreibweise.0 == wunsch { self.schreibweise.1 + 1 } else { 1 });
             if vorn && self.schreibweise.1 >= self.schreibung {
                 self.schreibweise = Default::default();
-                // Schon bestätigt, das soll nicht noch einmal warten.
-                self.wunsch = (wunsch.to_vec(), self.bestaetigt);
-                return;
+                return true;
             }
         }
         neu[..bis].clone_from_slice(&self.da[..bis]);
+        false
     }
 
     pub fn leer(&self) -> bool {
@@ -139,7 +143,7 @@ impl Stabil {
                 neu[i - 1].clone_from(&da[i - 1]);
             }
         }
-        self.schreibung_halten(&mut neu, vorn);
+        let sofort = self.schreibung_halten(&mut neu, vorn);
         let da = &mut self.da;
         let mut gleich = vorn_gleich(da, &neu, |a, b| kern(a) == kern(b));
         if gleich == n {
@@ -149,7 +153,7 @@ impl Stabil {
         if gleich == neu.len() {
             return None;
         }
-        if gleich + 1 < n {
+        if gleich + 1 < n && !sofort {
             let wunsch = &neu[..=gleich];
             self.wunsch = (wunsch.to_vec(), if self.wunsch.0 == wunsch { self.wunsch.1 + 1 } else { 1 });
             if self.wunsch.1 < self.bestaetigt || !vorn {
@@ -215,6 +219,20 @@ mod tests {
         assert_eq!(s.bestaetigen(1, 2).neu("da sagte Miller. Mike spricht sehr viel daneben und", 0, true).as_deref(), Some("da sagte Miller. Mike spricht sehr viel daneben und"));
         // Andere Wörter ändern sich wie bisher.
         assert_eq!(s.neu("da sagte Müller. Mike spricht sehr viel daneben und", 0, true).as_deref(), Some("da sagte Müller. Mike spricht sehr viel daneben und"));
+    }
+
+    #[test]
+    fn weit_vorn_wartet_auch_ein_wort() {
+        let satz = |w: &str| format!("Er war als {w} bekannt und hat seinen ganzen Urlaub rund um das Skifahren und die Hütte geplant");
+        let mut s = Stabil::genau(&satz("Skippender"));
+        s.bestaetigen(1, 2);
+        assert_eq!([s.neu(&satz("Skippener"), 0, true), s.neu(&satz("Skipper"), 0, true)], [None, None]);
+        assert_eq!(s.neu(&satz("Skipper"), 0, true), Some(satz("Skipper")));
+        // Auch wenn das schnelle Modell allein schreibt und hinten gleichzeitig ein Wort anders hört, kommt die Änderung an.
+        let mut s = Stabil::default();
+        (0..2).for_each(|_| drop(s.neu(&satz("Skipper,"), 0, true)));
+        let neu = satz("Skipper").replace("Hütte", "Mütze");
+        assert_eq!((0..6).filter_map(|_| s.neu(&neu, 0, true)).last(), Some(neu));
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
 use crate::stille;
-use crate::takt::{ANFANG, EILIG, LUFT, MITTEN, MUSSE, STEHT};
+use crate::takt::{ANFANG, ATEMPAUSE, EILIG, LUFT, MITTEN, MUSSE, STEHT};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -200,7 +200,7 @@ impl Zuhoeren {
             self.vorgehoert = None;
         }
         // Bei schnellem Reden mit vielen kleinen Pausen genügt jede zweite oder dritte, sonst hörte es ständig alles von vorn.
-        let pause = if samples.len() >= self.zuletzt + dauer() * MUSSE { stille::VERDACHT } else { STEHT };
+        let pause = if samples.len() >= self.zuletzt + dauer() * ATEMPAUSE { stille::VERDACHT } else { STEHT };
         if self.vorgehoert.is_none() && let Some(pegel) = stille::pause(&samples[self.ab..], pause) {
             self.mitten = None;
             self.zuletzt = samples.len();
