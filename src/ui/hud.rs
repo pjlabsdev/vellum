@@ -551,7 +551,7 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retai
         l.setCornerRadius(r.size.height / 2.0);
         l.setMasksToBounds(true);
     }
-    g.addSubview(inhalt);
+    g.addSubview(&reif);
     Retained::into_super(g)
 }
 
