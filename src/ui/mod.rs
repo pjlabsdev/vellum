@@ -61,6 +61,9 @@ pub enum Aktion {
     EintragLoeschen(String),
     KorrekturNeu(String, String),
     KorrekturWeg(String),
+    /// Wörterbuch als CSV-Tabelle sichern oder um die Einträge einer solchen ergänzen.
+    WoerterbuchAusgeben,
+    WoerterbuchEinlesen,
 }
 
 /// Welche Seite das Hauptfenster gerade zeigt.

@@ -365,9 +365,14 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
         1 => "1 Eintrag".into(),
         n => format!("{n} Einträge"),
     };
+    let mut tabelle = vec![knopfzeile(mtm, h, tun, ("square.and.arrow.down.fill", Farbe::Blau), ("Importieren", "Ergänzt Einträge aus einer CSV-Datei, vorhandene bleiben"), "Auswählen …", Aktion::WoerterbuchEinlesen)];
+    if !s.e.korrekturen.is_empty() {
+        tabelle.push(knopfzeile(mtm, h, tun, ("square.and.arrow.up.fill", Farbe::Gruen), ("Exportieren", "Als CSV-Datei, auch für Numbers und Excel"), "Sichern …", Aktion::WoerterbuchAusgeben));
+    }
     let mut teile = vec![
         kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", None),
         platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
+        platte(mtm, &tabelle.iter().map(|z| &**z).collect::<Vec<_>>()),
     ];
     let zeilen: Teile = s.e.korrekturen.iter().map(|e| {
         let weg = listenknopf(mtm, h, tun, "Entfernen", Aktion::KorrekturWeg(e.id.clone()));

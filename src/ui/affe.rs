@@ -68,7 +68,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
         Aktion::ModellHolen => s.laedt_modell = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
-        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
+        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
     }
 }
 

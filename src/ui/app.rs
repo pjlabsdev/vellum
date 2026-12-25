@@ -29,6 +29,7 @@ use std::time::{Duration, Instant};
 mod aktionen;
 mod menue;
 mod start;
+mod woerterbuch;
 
 pub use start::starten;
 
