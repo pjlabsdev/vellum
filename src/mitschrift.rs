@@ -26,7 +26,7 @@ pub struct Mitschrift {
     /// Bis wohin das genaue Modell mitten im Satz mitgehört hat, und der ganze Text bis dahin.
     mitgehoert: Option<(usize, String)>,
     genau: Option<Stabil>,
-    /// Das schnelle Modell hört etwas so anderes, dass sich nichts anhängen lässt.
+    /// Das schnelle Modell hört etwas so anderes, dass sich nichts anhängen lässt, oder ist sich nach einer Pause noch zu unsicher.
     haengt: bool,
     /// Was gerade angezeigt wird.
     gezeigt: String,
@@ -86,6 +86,8 @@ impl Mitschrift {
 
     /// Neuer Text zum Anzeigen, siehe `Stabil::neu`.
     pub fn anzeige(&mut self, frisch: usize, vorn: bool) -> Option<String> {
+        let n = self.rest.split_whitespace().count();
+        self.haengt = n > 1 && frisch >= n;
         let neu = match (&self.mitgehoert, &mut self.genau) {
             (Some((_, t)), Some(s)) => {
                 let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
