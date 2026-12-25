@@ -15,8 +15,8 @@ use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
 
 /// Mehr Einträge auf einmal machen den Aufbau träge; ältere bleiben gespeichert.
 const HOECHSTENS: usize = 50;
-/// Breite der Spalte im Fenster, wie es zuerst aufgeht.
-pub const SPALTE: f64 = 620.0;
+/// Breite der Spalte im Fenster.
+pub const SPALTE: f64 = 585.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
 pub const ALLE: [(Seite, &str, &str); 8] = [
@@ -30,20 +30,25 @@ pub const ALLE: [(Seite, &str, &str); 8] = [
     (Seite::Leistung, "Leistung", "speedometer"),
 ];
 
-/// Überschriften der Seitenleiste und wie viele Seiten darunter stehen. Die letzte gibt es nur im Entwicklermodus.
-pub const GRUPPEN: [(&str, usize); 4] = [("Diktieren", 4), ("Erkennung", 2), ("Vellum", 1), ("Entwicklung", 1)];
+/// Wie viele Seiten in der Seitenleiste jeweils beieinander stehen. Die letzte Gruppe gibt es nur im Entwicklermodus.
+pub const GRUPPEN: [usize; 4] = [4, 2, 1, 1];
 
 /// Die Seiten, die es gerade gibt.
 pub fn sichtbar(entwickler: bool) -> &'static [(Seite, &'static str, &'static str)] {
     if entwickler { &ALLE } else { &ALLE[..ALLE.len() - 1] }
 }
 
-/// Wie viele Dinge auf einer Seite noch zu erledigen sind.
-pub fn offen(s: &Stand, seite: Seite) -> usize {
+/// Farbe der Symbolkachel in der Seitenleiste.
+pub fn farbe(seite: Seite) -> Farbe {
     match seite {
-        Seite::Allgemein => (s.mikrofon != Freigabe::Erteilt) as usize + !s.bedienungshilfen as usize,
-        Seite::Modelle => (s.lage.zustand == Zustand::OhneModell) as usize,
-        _ => 0,
+        Seite::Uebersicht => Farbe::Blau,
+        Seite::Diktat => Farbe::Gruen,
+        Seite::Pille => Farbe::Violett,
+        Seite::Verlauf => Farbe::Orange,
+        Seite::Woerterbuch => Farbe::Tuerkis,
+        Seite::Modelle => Farbe::Indigo,
+        Seite::Allgemein => Farbe::Grau,
+        Seite::Leistung => Farbe::Gruen,
     }
 }
 
@@ -90,12 +95,12 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
         Seite::Leistung => leistung::bauen(mtm, s),
     });
     let teile: Vec<&NSView> = teile.iter().map(|t| &**t).collect();
-    Retained::into_super(volle_spalte(mtm, &teile, 12.0))
+    Retained::into_super(volle_spalte(mtm, &teile, 10.0))
 }
 
 /// Kopf einer Seite mit farbiger Symbolkachel.
 pub fn kopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, satz: &str, rechts: Option<&NSView>) -> Retained<NSView> {
-    seitenkopf(mtm, &zeichen(mtm, bild.0, bild.1, 44.0, 12.0, 21.0), titel, satz, rechts, SPALTE)
+    seitenkopf(mtm, &zeichen(mtm, bild.0, bild.1, 44.0, 12.0, 22.0), titel, satz, rechts, SPALTE)
 }
 
 fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
@@ -104,24 +109,26 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile 
     let oben = if laeuft || s.lage.zustand == Zustand::Bereit {
         let t = tun.clone();
         let k = knopf(mtm, h, if laeuft { "Diktat beenden" } else { "Diktat starten" }, move || t(Aktion::StartStopp));
-        k.setBezelColor(Some(&Farbe::Akzent.ns()));
         k.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
         Retained::into_super(reihe(mtm, &[&kopf, &k], 8.0))
     } else {
         kopf
     };
-    let mut teile = vec![oben];
-    teile.extend(popover::mitte(mtm, h, s, tun, SPALTE, true));
-    teile
+    let mitte = popover::mitte(mtm, h, s, tun, SPALTE, true);
+    let mitte: Vec<&NSView> = mitte.iter().map(|v| &**v).collect();
+    vec![oben, Retained::into_super(volle_spalte(mtm, &mitte, 8.0))]
 }
 
+/// Fußnote unter einer Fläche.
 pub fn klein(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
-    Retained::into_super(Retained::into_super(absatz(mtm, t, Schrift::Unterzeile, true, SPALTE - 24.0)))
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&absatz(mtm, t, Schrift::Zeile, true, SPALTE - 20.0), 0.0, 10.0, 0.0))
 }
 
-/// Überschrift über einer Fläche.
+/// Überschrift über einer Fläche. Unter ihrem Namen findet das Fenster die Stelle, zu der die Suche springt.
 pub fn abschnitt(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
-    Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&text(mtm, t, Schrift::Betont, false), 8.0, 12.0, -4.0))
+    let f = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&text(mtm, t, Schrift::Betont, false), 16.0, 10.0, -2.0);
+    f.setIdentifier(Some(&ns(t)));
+    Retained::into_super(f)
 }
 
 /// Zeilen auf einer gemeinsamen Fläche, durch feine Linien getrennt.
@@ -130,24 +137,21 @@ pub fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
     for (i, z) in zeilen.iter().enumerate() {
         if i > 0 {
             let l = Flaeche::neu(mtm, Fuellung::Linie, 0.0);
-            hoehe(&l, 0.5);
-            teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&l, 0.0, 12.0, 0.0)));
+            hoehe(&l, 1.0);
+            teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&l, 0.0, 10.0, 0.0)));
         }
-        teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(z, 10.0, 12.0, 10.0)));
+        teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(z, 9.0, 10.0, 9.0)));
     }
     let teile: Vec<&NSView> = teile.iter().map(|v| &**v).collect();
-    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &teile, 0.0), 0.0, 0.0, 0.0))
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 12.0).mit(&volle_spalte(mtm, &teile, 0.0), 0.0, 0.0, 0.0))
 }
 
 /// Farbige Symbolkachel, Titel, Erklärung und rechts das Steuerelement, das `platz` Punkte braucht.
 pub fn zeile(mtm: MainThreadMarker, bild: (&str, Farbe), worte: (&str, &str), rechts: Option<(&NSControl, f64)>) -> Retained<NSView> {
     let k = zeichen(mtm, bild.0, bild.1, 22.0, 6.0, 11.0);
-    if let Some((r, _)) = rechts.filter(|r| r.0.downcast_ref::<NSSwitch>().is_some()) {
-        r.setControlSize(NSControlSize::Small);
-    }
     // Beschriftungen von Knöpfen sind verschieden lang, `platz` ist nur das Mindeste.
-    let breit = SPALTE - 24.0 - 32.0 - rechts.map_or(0.0, |r| r.1.max(r.0.fittingSize().width) + 12.0);
-    let worte = volle_spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Zeile, true, breit)], 1.0);
+    let breit = SPALTE - 20.0 - 32.0 - rechts.map_or(0.0, |r| r.1.max(r.0.fittingSize().width) + 12.0);
+    let worte = volle_spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Zeile, true, breit)], 2.0);
     let r = fuellzeile(mtm, &k, &worte, rechts.map(|r| &**r.0), 10.0);
     if rechts.is_some() {
         r.setCustomSpacing_afterView(12.0, &worte);
@@ -296,8 +300,8 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let bild = NSImageView::imageViewWithImage(&NSApplication::sharedApplication(mtm).applicationIconImage().unwrap_or_default(), mtm);
     bild.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     bild.setAccessibilityElement(false);
-    breite(&bild, 44.0);
-    hoehe(&bild, 44.0);
+    breite(&bild, 56.0);
+    hoehe(&bild, 56.0);
     vec![
         seitenkopf(mtm, &bild, "Vellum", &format!("Version {}, PJ Labs. Alles rechnet auf diesem Mac.", s.fassung), None, SPALTE),
         platte(
@@ -395,7 +399,6 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
     f.nach.cell().inspect(|c| c.setSendsActionOnEndEditing(false));
     h.verbinden(&f.nach, { let hinzu = hinzu.clone(); move |_| hinzu() });
     let k = knopf(mtm, h, "Hinzufügen", hinzu);
-    k.setBezelColor(Some(&Farbe::Akzent.ns()));
     k.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
     let felder = gleich_breit(mtm, &[&f.von, &f.nach], 8.0);
     let titel = match s.e.korrekturen.len() {
@@ -414,7 +417,7 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
     ];
     let zeilen: Teile = s.e.korrekturen.iter().map(|e| {
         let weg = listenknopf(mtm, h, tun, "Entfernen", Aktion::KorrekturWeg(e.id.clone()));
-        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Zeile, true)], 1.0);
+        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Zeile, true)], 2.0);
         Retained::into_super(reihe(mtm, &[&worte, &luft(mtm), &weg], 8.0))
     }).collect();
     if !zeilen.is_empty() {
@@ -432,10 +435,48 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             t(Aktion::Aufbewahrung(*tage));
         }
     });
-    let mut oben = vec![
-        schalterzeile(mtm, h, tun, ("lock.fill", Farbe::Gruen), ("Diktate merken", if s.e.verlauf { "Verschlüsselt auf diesem Mac" } else { "Nach dem Einfügen bleibt nichts zurück" }), s.e.verlauf, Aktion::VerlaufFuehren),
-        zeile(mtm, ("calendar", Farbe::Blau), ("Aufbewahren", "Ältere Diktate löscht Vellum selbst"), Some((&dauer, 120.0))),
-    ];
+    let suche = s.suche.trim();
+    let (alle, fehler) = match &s.eintraege {
+        Ok(e) => (e.as_slice(), None),
+        Err(f) => (&[][..], Some(format!("{f} Die Datei bleibt unverändert."))),
+    };
+    let funde = gefunden(alle, suche);
+    let anzahl = |n: usize| if n == 1 { "1 Diktat".to_string() } else { format!("{n} Diktate") };
+    let mut teile = Teile::new();
+    if let Some(f) = &fehler {
+        teile.push(Retained::into_super(hinweis(mtm, f, None, None, SPALTE)));
+    }
+    if !funde.is_empty() {
+        let titel = if suche.is_empty() { anzahl(alle.len()) } else { format!("{} von {}", funde.len(), anzahl(alle.len())) };
+        let satz = if funde.len() > HOECHSTENS {
+            format!("Die neuesten {HOECHSTENS} werden gezeigt. Ältere findest du mit der Suche.")
+        } else if suche.is_empty() {
+            "Verschlüsselt auf diesem Mac, die neuesten zuerst.".into()
+        } else {
+            format!("Mit „{suche}“ im Text")
+        };
+        teile.push(kopf(mtm, ("clock.fill", Farbe::Orange), &titel, &satz, None));
+    }
+    // Wer sucht, will nur die Funde sehen.
+    if suche.is_empty() {
+        let mut oben = vec![
+            schalterzeile(mtm, h, tun, ("lock.fill", Farbe::Gruen), ("Diktate merken", if s.e.verlauf { "Verschlüsselt auf diesem Mac" } else { "Nach dem Einfügen bleibt nichts zurück" }), s.e.verlauf, Aktion::VerlaufFuehren),
+            zeile(mtm, ("calendar", Farbe::Blau), ("Aufbewahren", "Ältere Diktate löscht Vellum selbst"), Some((&dauer, 120.0))),
+        ];
+        if !alle.is_empty() {
+            oben.push(knopfzeile(mtm, h, tun, ("trash.fill", Farbe::Rot), ("Alle Diktate löschen", "Lässt sich nicht rückgängig machen"), "Alle löschen …", Aktion::VerlaufLoeschen));
+        }
+        teile.push(platte(mtm, &oben.iter().map(|z| &**z).collect::<Vec<_>>()));
+    }
+    if funde.is_empty() && fehler.is_none() {
+        teile.push(if !suche.is_empty() {
+            leere(mtm, "magnifyingglass", "Keine Ergebnisse", &format!("Kein Diktat enthält „{suche}“."), SPALTE)
+        } else if s.e.verlauf {
+            leere(mtm, "clock", "Keine Diktate", "Neue Diktate erscheinen hier.", SPALTE)
+        } else {
+            leere(mtm, "clock", "Verlauf ist aus", "Nach dem Einfügen bleibt nichts zurück.", SPALTE)
+        });
+    }
     let format = |tag, uhr| {
         let f = NSDateFormatter::new();
         f.setDateStyle(tag);
@@ -444,35 +485,25 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         f
     };
     let (tag, uhr) = (format(NSDateFormatterStyle::FullStyle, NSDateFormatterStyle::NoStyle), format(NSDateFormatterStyle::NoStyle, NSDateFormatterStyle::ShortStyle));
-    let (alle, fehler) = match &s.eintraege {
-        Ok(e) => (e.as_slice(), None),
-        Err(f) => (&[][..], Some(format!("{f} Die Datei bleibt unverändert."))),
-    };
-    let funde = gefunden(alle, &s.suche);
-    let anzahl = |n: usize| if n == 1 { "1 Diktat".to_string() } else { format!("{n} Diktate") };
-    let satz = match fehler {
-        Some(f) => f,
-        None if alle.is_empty() => if s.e.verlauf { "Neue Diktate erscheinen hier." } else { "Nach dem Einfügen bleibt nichts zurück." }.into(),
-        None if funde.is_empty() => format!("Kein Diktat enthält „{}“.", s.suche.trim()),
-        None if funde.len() > HOECHSTENS => format!("{}, die neuesten {HOECHSTENS} werden gezeigt. Ältere findest du mit der Suche.", anzahl(funde.len())),
-        None if s.suche.trim().is_empty() => "Verschlüsselt auf diesem Mac, die neuesten zuerst.".into(),
-        None => format!("{} von {} gefunden", funde.len(), anzahl(alle.len())),
-    };
-    if !alle.is_empty() {
-        oben.push(knopfzeile(mtm, h, tun, ("trash.fill", Farbe::Rot), ("Alle Diktate löschen", "Lässt sich nicht rückgängig machen"), "Alle löschen …", Aktion::VerlaufLoeschen));
-    }
-    let titel = if alle.is_empty() { "Keine Diktate".into() } else { anzahl(alle.len()) };
-    let mut teile = vec![kopf(mtm, ("clock.fill", Farbe::Orange), &titel, &satz, None), platte(mtm, &oben.iter().map(|z| &**z).collect::<Vec<_>>())];
     // Nach Tagen gegliedert: „Heute“, „Gestern“, dann das Datum.
     let mut tage: Vec<(String, Teile)> = Vec::new();
     for e in funde.iter().take(HOECHSTENS) {
         let wann = NSDate::dateWithTimeIntervalSinceReferenceDate(e.zeit);
-        let kopieren = listenknopf(mtm, h, tun, "Kopieren", Aktion::Kopieren(e.text.clone()));
-        let weg = listenknopf(mtm, h, tun, "Löschen", Aktion::EintragLoeschen(e.id.clone()));
-        let oben = reihe(mtm, &[&text(mtm, &uhr.stringFromDate(&wann).to_string(), Schrift::Zeile, true), &luft(mtm), &kopieren, &weg], 6.0);
-        let worte = absatz(mtm, &e.text, Schrift::Koerper, false, SPALTE - 24.0);
+        let zeit = text(mtm, &uhr.stringFromDate(&wann).to_string(), Schrift::Zeile, true);
+        zeit.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
+        let tat = |a: Aktion| {
+            let t = tun.clone();
+            move || t(a.clone())
+        };
+        let kopieren = symbolknopf(mtm, h, "doc.on.doc", "Kopieren", tat(Aktion::Kopieren(e.text.clone())));
+        let weg = symbolknopf(mtm, h, "trash", "Löschen", tat(Aktion::EintragLoeschen(e.id.clone())));
+        let rechts = reihe(mtm, &[&zeit, &kopieren, &weg], 6.0);
+        rechts.setHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
+        let worte = absatz(mtm, &e.text, Schrift::Koerper, false, SPALTE - 20.0 - 32.0 - 10.0 - rechts.fittingSize().width);
         worte.setSelectable(true);
-        let zeile = Retained::into_super(volle_spalte(mtm, &[&oben, &worte], 4.0));
+        worte.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+        let zeile = fuellzeile(mtm, &zeichen(mtm, "text.quote", Farbe::Violett, 22.0, 6.0, 11.0), &volle_spalte(mtm, &[&worte], 0.0), Some(&rechts), 10.0);
+        let zeile = Retained::into_super(zeile);
         let name = gross_vorn(&tag.stringFromDate(&wann).to_string());
         match tage.last_mut().filter(|t| t.0 == name) {
             Some(t) => t.1.push(zeile),

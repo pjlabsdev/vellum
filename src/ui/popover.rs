@@ -2,13 +2,13 @@
 //! Auslösen, Kacheln und Menüzeilen. Alles Weitere steht im Hauptfenster (`fenster.rs`), dessen Übersicht dieselben Teile zeigt.
 use super::bausteine::*;
 use super::{Aktion, Seite, Stand, Tun};
-use crate::einstellungen::Modus;
+use crate::einstellungen::{Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::update::Update;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2::rc::Retained;
-use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSControlSize, NSStackView, NSView};
+use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSColor, NSControlSize, NSStackView, NSView};
 use objc2_foundation::NSArray;
 
 pub const BREITE: f64 = 340.0;
@@ -29,10 +29,10 @@ pub fn titel(zustand: Zustand, aktiv: bool, holt: bool) -> &'static str {
     }
 }
 
-/// Zustand in einer Zeile, für den Titel des Hauptfensters.
+/// Zustand in wenigen Worten, für die Seitenleiste des Hauptfensters.
 pub fn kurz(s: &Stand) -> String {
     match s.lage.zustand {
-        Zustand::Bereit if s.aktiv => format!("Bereit, {}", unterzeile(s)),
+        Zustand::Bereit if s.aktiv => format!("Bereit, {}", s.kombination),
         _ => titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()).into(),
     }
 }
@@ -64,23 +64,33 @@ fn tempo(s: &Stand) -> Option<String> {
     s.lage.erkennung_ms.filter(|_| s.lage.zustand == Zustand::Bereit).map(|ms| format!("{ms:.0}"))
 }
 
-/// `zahl` zeigt rechts, wie schnell der letzte Text da war; die Übersicht im Hauptfenster hat dafür eine eigene Kachel.
-pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
+/// Farbe und Symbol des Zustands; ohne Farbe ist Vellum nicht bereit.
+pub fn zustandsbild(s: &Stand) -> (Option<Farbe>, &'static str) {
     let fehlt = s.mikrofon != Freigabe::Erteilt || !s.bedienungshilfen;
-    let (farbe, sym) = match s.lage.zustand {
+    match s.lage.zustand {
         Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s.lage.zustand, s.aktiv)),
         Zustand::Erkennt => (Some(Farbe::Blau), statussymbol(s.lage.zustand, s.aktiv)),
         Zustand::Bereit if s.aktiv && fehlt => (Some(Farbe::Orange), "exclamationmark"),
         Zustand::Bereit if s.aktiv => (Some(Farbe::Gruen), statussymbol(s.lage.zustand, s.aktiv)),
         Zustand::OhneModell => (Some(Farbe::Orange), statussymbol(s.lage.zustand, s.aktiv)),
         _ => (None, statussymbol(s.lage.zustand, s.aktiv)),
-    };
-    let kreis = kreis(mtm, sym, farbe, 36.0, 16.0);
+    }
+}
+
+/// `zahl` zeigt rechts, wie schnell der letzte Text da war; die Übersicht im Hauptfenster hat dafür eine eigene Kachel und lässt den Rand
+/// weg, damit der Kopf mit den Kacheln darunter abschließt.
+pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
+    let (farbe, sym) = zustandsbild(s);
+    let kreis = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&kreis(mtm, sym, farbe, 36.0, 16.0), 4.0, 4.0, 4.0);
     let worte = spalte(mtm, &[&text(mtm, titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
-    let zahl = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
-    zahl.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
-    let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &zahl], 12.0);
-    rand(&r, 14.0, 16.0, 10.0);
+    let rechts = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
+    rechts.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
+    let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &rechts], 12.0);
+    if zahl {
+        rand(&r, 16.0, 16.0, 12.0);
+    } else {
+        rand(&r, 0.0, 0.0, 2.0);
+    }
     Retained::into_super(r)
 }
 
@@ -90,7 +100,9 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
     let mut dazu = |titel: &str, satz: Option<&str>, k: Option<(&str, Aktion)>| {
         let k = k.map(|(name, a)| {
             let t = tun.clone();
-            betont(knopf(mtm, h, name, move || t(a.clone())))
+            let k = knopf(mtm, h, name, move || t(a.clone()));
+            k.setControlSize(NSControlSize::Small);
+            k
         });
         alle.push(Retained::into_super(hinweis(mtm, titel, satz, k.as_deref().map(|k| &***k), breit)));
     };
@@ -208,15 +220,27 @@ fn tempokachel(mtm: MainThreadMarker, s: &Stand) -> Retained<Flaeche> {
     f
 }
 
-fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, spalten: usize) -> Vec<Retained<NSView>> {
+/// Im Hauptfenster sind es vier schmale nebeneinander, unter der Menüleiste zwei.
+fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, gross: bool) -> Vec<Retained<NSView>> {
     let k = |sym: &str, farbe: Farbe, titel: &str, wert: &str, an: bool, a: Aktion| {
         let t = tun.clone();
         kachel(mtm, sym, farbe, titel, wert, an, move || t(a.clone()))
     };
     let frei = s.mikrofon == Freigabe::Erteilt;
+    let freigabe = |da: bool| match (da, gross) {
+        (true, true) => "Erlaubt",
+        (false, true) => "Fehlt",
+        (true, false) => "Freigegeben",
+        (false, false) => "Freigeben …",
+    };
+    let live = match (gross, s.e.live) {
+        (true, an) => ("Mitschreiben", if an { "An" } else { "Aus" }),
+        (false, true) => ("Beim Sprechen", "Mitschreiben"),
+        (false, false) => ("Beim Sprechen", "Erst am Ende"),
+    };
     let genau = match s.laedt_genaues_modell {
         Some(a) => (format!("Lädt, {:.0} %", a * 100.0), true, Aktion::GenauesModellHolen),
-        None if !s.genaues_modell => ("Laden, 1,7 GB".into(), false, Aktion::GenauesModellHolen),
+        None if !s.genaues_modell => (if gross { "Laden …" } else { "Laden, 1,7 GB" }.into(), false, Aktion::GenauesModellHolen),
         None => (if s.e.genau { "An" } else { "Aus" }.to_string(), s.e.genau, Aktion::Genau(!s.e.genau)),
     };
     let worte = match s.e.korrekturen.len() {
@@ -224,22 +248,34 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, spalten: usize) -> Vec<R
         1 => "1 Eintrag".into(),
         n => format!("{n} Einträge"),
     };
-    let paare = [
+    let mut paare = vec![
         [
-            k("mic.fill", if frei { Farbe::Gruen } else { Farbe::Orange }, "Mikrofon", if frei { "Freigegeben" } else { "Freigeben …" }, true, Aktion::Mikrofon),
-            k("text.cursor", if s.bedienungshilfen { Farbe::Gruen } else { Farbe::Orange }, "Schreiben in Apps", if s.bedienungshilfen { "Freigegeben" } else { "Freigeben …" }, true, Aktion::Bedienungshilfen),
+            k("mic.fill", if frei { Farbe::Gruen } else { Farbe::Orange }, "Mikrofon", freigabe(frei), true, Aktion::Mikrofon),
+            k("text.cursor", if s.bedienungshilfen { Farbe::Gruen } else { Farbe::Orange }, if gross { "Schreiben" } else { "Schreiben in Apps" }, freigabe(s.bedienungshilfen), true, Aktion::Bedienungshilfen),
         ],
         [
-            k("bolt.fill", Farbe::Blau, "Beim Sprechen", if s.e.live { "Mitschreiben" } else { "Erst am Ende" }, s.e.live, Aktion::Live(!s.e.live)),
+            k("bolt.fill", Farbe::Blau, live.0, live.1, s.e.live, Aktion::Live(!s.e.live)),
             k("checkmark.seal.fill", Farbe::Violett, "Genau hören", &genau.0, genau.1, genau.2),
         ],
         [
-            k("clock.fill", Farbe::Orange, "Verlauf", if s.e.verlauf { "Diktate merken" } else { "Aus" }, s.e.verlauf, Aktion::Seite(Seite::Verlauf)),
+            k("clock.fill", Farbe::Orange, "Verlauf", if s.e.verlauf { "An" } else { "Aus" }, s.e.verlauf, Aktion::Seite(Seite::Verlauf)),
             k("character.book.closed.fill", Farbe::Tuerkis, "Wörterbuch", &worte, !s.e.korrekturen.is_empty(), Aktion::Seite(Seite::Woerterbuch)),
         ],
     ];
+    if gross {
+        let groesse = match s.e.groesse {
+            _ if !s.e.anzeige => "Aus",
+            Groesse::Klein => "Klein",
+            Groesse::Mittel => "Mittel",
+            Groesse::Gross => "Groß",
+        };
+        paare.push([
+            k("globe", Farbe::Tuerkis, "Sprache", s.e.sprache.name(), true, Aktion::Seite(Seite::Diktat)),
+            k("capsule.fill", Farbe::Violett, "Anzeige", groesse, s.e.anzeige, Aktion::Seite(Seite::Pille)),
+        ]);
+    }
     let alle: Vec<&NSView> = paare.iter().flatten().map(|k| &***k).collect();
-    alle.chunks(spalten).map(|r| Retained::into_super(gleich_breit(mtm, r, 8.0))).collect()
+    alle.chunks(if gross { 4 } else { 2 }).map(|r| Retained::into_super(gleich_breit(mtm, r, 8.0))).collect()
 }
 
 /// Alles zwischen Kopf und Menü, `breit` Punkte breit. Im Hauptfenster (`gross`) stehen mehr Kacheln nebeneinander.
@@ -251,9 +287,9 @@ pub fn mitte(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64
         mitte.extend(diktat);
     } else {
         mitte.extend(diktat);
-        mitte.push(Retained::into_super(modi(mtm, s, tun, 60.0)));
+        mitte.push(Retained::into_super(modi(mtm, s, tun, 52.0)));
     }
-    mitte.extend(kacheln(mtm, s, tun, if gross { 3 } else { 2 }));
+    mitte.extend(kacheln(mtm, s, tun, gross));
     mitte
 }
 
@@ -278,6 +314,7 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
     let menue: Vec<&NSView> = menue.iter().map(|v| &***v).collect();
     let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 4.0);
     let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Klein, true);
+    fassung.setTextColor(Some(&NSColor::tertiaryLabelColor()));
     let fassung = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&fassung, 0.0, 14.0, 10.0);
     Retained::into_super(volle_spalte(mtm, &[&kopf(mtm, s, true), &mitte, &trennlinie(mtm), &menue, &fassung], 0.0))
 }
