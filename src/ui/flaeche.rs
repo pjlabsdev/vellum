@@ -10,7 +10,10 @@ use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub enum Fuellung {
+    /// Durchsichtig; ein Knopf leuchtet unter dem Zeiger auf.
     Leer,
+    /// Durchsichtig, auch unter dem Zeiger.
+    Keine,
     Kachel,
     Zeigen,
     Farbe(Farbe),
@@ -23,7 +26,7 @@ pub enum Fuellung {
     Linie,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Farbe {
     Akzent,
     Blau,
@@ -32,6 +35,7 @@ pub enum Farbe {
     Rot,
     Violett,
     Tuerkis,
+    Indigo,
     Grau,
 }
 
@@ -45,6 +49,7 @@ impl Farbe {
             Farbe::Rot => NSColor::systemRedColor(),
             Farbe::Violett => NSColor::systemPurpleColor(),
             Farbe::Tuerkis => NSColor::systemTealColor(),
+            Farbe::Indigo => NSColor::systemIndigoColor(),
             Farbe::Grau => NSColor::systemGrayColor(),
         }
     }
@@ -86,7 +91,7 @@ define_class!(
                 f => f,
             };
             let farbe = match fuellung {
-                Fuellung::Leer => return,
+                Fuellung::Leer | Fuellung::Keine => return,
                 Fuellung::Kachel => NSColor::quaternarySystemFillColor(),
                 Fuellung::Zeigen => NSColor::secondarySystemFillColor(),
                 Fuellung::Farbe(f) => f.ns(),

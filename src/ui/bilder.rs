@@ -70,6 +70,7 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-verlauf", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.to_vec()));
     dazu("seite-verlauf-lang", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect()));
     dazu("seite-verlauf-suche", Seite::Verlauf, &|s| (s.eintraege, s.suche) = (Ok(eintraege.to_vec()), "Birne".into()));
+    dazu("seite-verlauf-leer", Seite::Verlauf, &|_| {});
     dazu("seite-verlauf-ohne-merken", Seite::Verlauf, &|s| s.e.verlauf = false);
     dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
     dazu("seite-modelle", Seite::Modelle, &|_| {});
@@ -147,11 +148,11 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
         }
     }
     // Das Hauptfenster, jede Seite wie in der App.
-    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
     let tun: Tun = Rc::new(|_| {});
     let f = Fenster::neu(mtm, &tun, || {});
-    f.fenster.makeKeyAndOrderFront(None);
-    app.activate();
+    // Weit neben dem Bildschirm und ohne den Fokus, damit nebenher niemand gestört wird.
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, 0.0));
+    f.fenster.orderFrontRegardless();
     for dunkel in [false, true] {
         erscheinung(dunkel);
         for (name, s) in seitenstaende() {
@@ -159,6 +160,13 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
             warten(0.35);
             aufnehmen(&f.fenster, &datei(&format!("haupt-{name}"), dunkel))?;
         }
+        for (name, suche) in [("suche", "modell"), ("suche-leer", "Birne")] {
+            f.leiste.suchfeld().setStringValue(&ns(suche));
+            f.zeigen(&stand(Zustand::Bereit), &tun);
+            warten(0.35);
+            aufnehmen(&f.fenster, &datei(&format!("haupt-{name}"), dunkel))?;
+        }
+        f.leiste.leeren();
     }
     // Niedrig, hoch und wieder zurück: Die Breite bleibt, der Inhalt rollt.
     let klein = f.fenster.contentMinSize();

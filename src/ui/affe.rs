@@ -13,7 +13,7 @@ use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::MainThreadMarker;
 use objc2_app_kit::*;
-use objc2_foundation::{NSDate, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSDate, NSIndexSet, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -46,7 +46,6 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Aktiv(an) => s.aktiv = an,
         Aktion::Modus(m) => s.e.modus = m,
         Aktion::Seite(seite) => s.seite = seite,
-        Aktion::Suchen => s.seite = Seite::Verlauf,
         Aktion::Form(f) => s.e.form = f,
         Aktion::Frost(w, _) => s.e.frost = w,
         Aktion::Groesse(g) => s.e.groesse = g,
@@ -68,7 +67,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
         Aktion::ModellHolen => s.laedt_modell = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
-        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
+        Aktion::Zurueck | Aktion::Vor | Aktion::Suchen | Aktion::Gesucht | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
     }
 }
 
@@ -115,6 +114,13 @@ fn betaetigen(z: &mut Zufall, v: &NSView) {
         r.setDoubleValue(z.zahl(101) as f64);
         // SAFETY: wie oben.
         unsafe { r.sendAction_to(r.action(), r.target().as_deref()) };
+    } else if let Some(f) = v.downcast_ref::<NSSearchField>() {
+        f.setStringValue(&ns(["", "a", "Modell", "glas", "gibt es nicht"][z.zahl(5)]));
+        // SAFETY: wie oben.
+        unsafe { f.sendAction_to(f.action(), f.target().as_deref()) };
+    } else if let Some(t) = v.downcast_ref::<NSTableView>() {
+        // Wie die Pfeiltasten: wählt eine Zeile, die sich wählen lässt.
+        t.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(z.zahl(t.numberOfRows().max(1) as usize)), false);
     } else if let Some(f) = v.downcast_ref::<NSTextField>() {
         f.setStringValue(&ns(&z.text()));
     } else if let Some(f) = v.downcast_ref::<Flaeche>() {

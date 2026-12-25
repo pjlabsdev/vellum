@@ -2,7 +2,7 @@
 use super::bausteine::*;
 use super::leiste::{Besucht, Leiste};
 use super::seiten::{self, Felder, SPALTE};
-use super::{Aktion, Seite, Stand, Tun, popover};
+use super::{Aktion, Seite, Stand, Tun};
 use crate::mac::diktat::Zustand;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -12,11 +12,11 @@ use objc2_foundation::{NSArray, NSNotification, NSObjectProtocol, NSPoint, NSRec
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const LEISTE: f64 = 190.0;
+const LEISTE: f64 = 220.0;
 /// Platz links und rechts neben der Spalte.
 const RAND: f64 = 20.0;
 /// Wie die Systemeinstellungen lässt sich das Fenster nur in der Höhe ziehen, auch mit dem grünen Knopf.
-const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 680.0);
+const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 2.0 * RAND, 680.0);
 /// So niedrig werden auch die Systemeinstellungen.
 const NIEDRIGSTENS: f64 = 470.0;
 
@@ -95,7 +95,7 @@ impl Waechter {
 pub struct Fenster {
     mtm: MainThreadMarker,
     pub fenster: Retained<NSWindow>,
-    leiste: Leiste,
+    pub leiste: Leiste,
     blaettern: Retained<NSToolbarItemGroup>,
     besucht: RefCell<Besucht>,
     blatt: Retained<Blatt>,
@@ -186,7 +186,7 @@ impl Fenster {
         werkzeuge.setAllowsUserCustomization(false);
         werkzeuge.setDisplayMode(NSToolbarDisplayMode::IconOnly);
 
-        let leiste = Leiste::neu(mtm);
+        let leiste = Leiste::neu(mtm, tun);
         let rechts = blatt(mtm);
         rechts.setTranslatesAutoresizingMaskIntoConstraints(false);
         let rollen = NSScrollView::new(mtm);
@@ -207,7 +207,7 @@ impl Fenster {
         links.setMaximumThickness(LEISTE);
         links.setCanCollapse(false);
         let inhalt = NSSplitViewItem::splitViewItemWithViewController(&rechts_c);
-        inhalt.setMinimumThickness(SPALTE + 40.0);
+        inhalt.setMinimumThickness(SPALTE + 2.0 * RAND);
         teilung.addSplitViewItem(&links);
         teilung.addSplitViewItem(&inhalt);
 
@@ -226,15 +226,14 @@ impl Fenster {
         // Frühere Fassungen haben auch andere Breiten gemerkt.
         let hoch = fenster.contentRectForFrameRect(fenster.frame()).size.height;
         fenster.setContentSize(NSSize::new(GROESSE.width, hoch.max(NIEDRIGSTENS)));
+        fenster.setInitialFirstResponder(Some(leiste.liste()));
         fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
         Self { mtm, fenster, leiste, blaettern, besucht: RefCell::default(), blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
     }
 
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
     pub fn zeigen(&self, s: &Stand, tun: &Tun) {
-        // Die Übersicht sagt es selbst, groß und mit Symbol.
-        self.fenster.setSubtitle(&ns(&if s.seite == Seite::Uebersicht { String::new() } else { popover::kurz(s) }));
-        self.leiste.zeigen(s, tun);
+        self.leiste.zeigen(s);
         self.besucht.borrow_mut().besuchen(s.seite);
         let (zurueck, vor) = self.besucht.borrow().geht();
         for (p, geht) in self.blaettern.subitems().iter().zip([zurueck, vor]) {
@@ -245,6 +244,7 @@ impl Fenster {
         // Während der Aufnahme bewegt sich in der Übersicht auch die Kurve.
         let lebt = s.seite == Seite::Uebersicht && s.lage.zustand == Zustand::Aufnahme;
         if vorher == Some(neu) && !lebt {
+            self.springen(s.seite);
             return;
         }
         self.zeigt.set(Some(neu));
@@ -255,10 +255,10 @@ impl Fenster {
 
         let spalte = seiten::bauen(self.mtm, &h, s, tun, &self.felder);
         ersetzen(&self.blatt, &spalte);
-        an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 16.0));
+        an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), RAND));
         an(&spalte.centerXAnchor().constraintEqualToAnchor(&self.blatt.centerXAnchor()));
         an(&spalte.widthAnchor().constraintEqualToAnchor_constant(&self.blatt.widthAnchor(), -2.0 * RAND));
-        an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -24.0));
+        an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -RAND));
         self.fenster.layoutIfNeeded();
         if !gleiche_seite {
             self.fenster.setTitle(&ns(seiten::name(s.seite)));
@@ -277,6 +277,20 @@ impl Fenster {
             }
         }
         self.halter.replace(h);
+        self.springen(s.seite);
+    }
+
+    /// Rollt zu dem Abschnitt, den die Suche in der Seitenleiste gefunden hat.
+    fn springen(&self, seite: Seite) {
+        let Some(name) = self.leiste.sprung(seite) else { return };
+        let Some(spalte) = self.blatt.subviews().firstObject() else { return };
+        let ziel = spalte.subviews().iter().find(|v| v.identifier().is_some_and(|i| *i == *ns(name)));
+        let sicht = self.rollen.contentView();
+        let oben = self.rollen.contentInsets().top;
+        let unten = (self.blatt.frame().size.height - sicht.bounds().size.height).max(-oben);
+        let y = ziel.map_or(-oben, |v| (v.convertRect_toView(v.bounds(), Some(&self.blatt)).origin.y - oben).min(unten));
+        sicht.scrollToPoint(NSPoint::new(0.0, y));
+        self.rollen.reflectScrolledClipView(&sicht);
     }
 
     /// Seite, zu der „Zurück“ oder „Vorwärts“ führt.
@@ -284,8 +298,9 @@ impl Fenster {
         self.besucht.borrow_mut().blaettern(vor)
     }
 
+    /// Setzt die Schreibmarke in die Suche der Seitenleiste.
     pub fn suchen(&self) {
-        self.suche.beginSearchInteraction();
+        self.fenster.makeFirstResponder(Some(self.leiste.suchfeld()));
     }
 
     /// Beim nächsten `zeigen` entsteht die Seite neu, auch wenn sich am Stand nichts geändert hat.
@@ -304,6 +319,7 @@ impl Fenster {
     pub fn leeren(&self) {
         self.blatt.setSubviews(&NSArray::new());
         self.suche.searchField().setStringValue(&ns(""));
+        self.leiste.leeren();
         self.halter.take();
         self.besucht.take();
         self.zeigt.set(None);

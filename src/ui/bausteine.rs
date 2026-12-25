@@ -78,6 +78,8 @@ pub enum Schrift {
     /// Große Zahl einer Kachel, gerundet.
     Zahl,
     Einheit,
+    /// Überschrift einer leeren Seite.
+    Leer,
     Titel,
     Koerper,
     Betont,
@@ -96,6 +98,7 @@ impl Schrift {
             match self {
                 Schrift::Zahl => (22.0, NSFontWeightSemibold),
                 Schrift::Einheit => (12.0, NSFontWeightMedium),
+                Schrift::Leer => (17.0, NSFontWeightBold),
                 Schrift::Titel => (15.0, NSFontWeightSemibold),
                 Schrift::Koerper => (13.0, NSFontWeightRegular),
                 Schrift::Betont => (13.0, NSFontWeightSemibold),
@@ -289,9 +292,13 @@ pub fn kachel(mtm: MainThreadMarker, sym: &str, farbe: Farbe, titel: &str, wert:
     f
 }
 
-/// Hohe Kachel mit Symbol über der Beschriftung, das Gewählte in Farbe mit Rahmen.
+/// Knopf mit Symbol über der Beschriftung, das Gewählte in Farbe mit Rahmen.
 pub fn wahlkachel(mtm: MainThreadMarker, titel: &str, sym: &str, farbe: Farbe, gewaehlt: bool, hoch: f64, tat: impl Fn() + 'static) -> Retained<Flaeche> {
-    let s = spalte(mtm, &[&kreis(mtm, sym, gewaehlt.then_some(farbe), 28.0, 13.0), &text(mtm, titel, if gewaehlt { Schrift::UnterzeileMittel } else { Schrift::Unterzeile }, !gewaehlt)], 5.0);
+    let tinte = if gewaehlt { farbe.ns() } else { NSColor::labelColor() };
+    let zeichen = symbol(mtm, sym, 15.0, &tinte);
+    // Symbole sind verschieden hoch, die Beschriftungen stehen trotzdem auf einer Linie.
+    hoehe(&zeichen, 18.0);
+    let s = spalte(mtm, &[&zeichen, &text(mtm, titel, Schrift::Klein, false)], 4.0);
     s.setAlignment(NSLayoutAttribute::CenterX);
     let f = Flaeche::neu(mtm, Fuellung::Kachel, 14.0);
     f.addSubview(&s);
@@ -319,9 +326,9 @@ pub fn kachelkopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, wert:
 
 /// Kopf einer Seite: großes Symbol, der Zustand in Worten und rechts, was man damit tun kann.
 pub fn seitenkopf(mtm: MainThreadMarker, bild: &NSView, titel: &str, satz: &str, rechts: Option<&NSView>, breit: f64) -> Retained<NSView> {
-    let breit = breit - 28.0 - 58.0 - rechts.map_or(0.0, |r| r.fittingSize().width + 14.0);
+    let breit = breit - 20.0 - 14.0 - bild.fittingSize().width - rechts.map_or(0.0, |r| r.fittingSize().width + 14.0);
     let worte = volle_spalte(mtm, &[&text(mtm, titel, Schrift::Titel, false), &absatz(mtm, satz, Schrift::Zeile, true, breit)], 2.0);
-    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&fuellzeile(mtm, bild, &worte, rechts, 14.0), 14.0, 14.0, 14.0))
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 12.0).mit(&fuellzeile(mtm, bild, &worte, rechts, 14.0), 12.0, 10.0, 12.0))
 }
 
 /// Hinweis auf orangem Grund, bei Bedarf mit Erklärung und dem Knopf, der hilft.
@@ -344,13 +351,30 @@ pub fn hinweis(mtm: MainThreadMarker, titel: &str, satz: Option<&str>, knopf: Op
     }
     let r = fuellzeile(mtm, &s, &worte, None, 8.0);
     r.setAlignment(NSLayoutAttribute::Top);
-    Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Orange), 12.0).mit(&r, 10.0, 12.0, 10.0)
+    Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Orange), 12.0).mit(&r, 12.0, 12.0, 12.0)
 }
 
-/// Kleiner farbiger Knopf für das, was als Nächstes zu tun ist.
-pub fn betont(k: Retained<NSButton>) -> Retained<NSButton> {
-    k.setControlSize(NSControlSize::Small);
-    k.setBezelColor(Some(&Farbe::Akzent.ns()));
+/// Wenn es nichts zu zeigen gibt: großes Symbol, was fehlt und ein Satz dazu, in der Mitte.
+pub fn leere(mtm: MainThreadMarker, sym: &str, titel: &str, satz: &str, breit: f64) -> Retained<NSView> {
+    let satz = absatz(mtm, satz, Schrift::Koerper, true, breit - 40.0);
+    let s = spalte(mtm, &[&symbol(mtm, sym, 36.0, &NSColor::secondaryLabelColor()), &text(mtm, titel, Schrift::Leer, false), &satz], 6.0);
+    s.setAlignment(NSLayoutAttribute::CenterX);
+    satz.setAlignment(NSTextAlignment::Center);
+    s.setCustomSpacing_afterView(12.0, &s.arrangedSubviews().objectAtIndex(0));
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&s, 48.0, 20.0, 24.0))
+}
+
+/// Symbol als Knopf am Ende einer Zeile; `name` steht beim Zeigen da und wird vorgelesen.
+pub fn symbolknopf(mtm: MainThreadMarker, h: &Halter, sym: &str, name: &str, tat: impl Fn() + 'static) -> Retained<NSButton> {
+    let k = knopf(mtm, h, "", tat);
+    k.setImage(Some(&bild(sym, 12.0)));
+    k.setImagePosition(NSCellImagePosition::ImageOnly);
+    k.setBordered(false);
+    k.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    k.setToolTip(Some(&ns(name)));
+    k.setAccessibilityLabel(Some(&ns(name)));
+    breite(&k, 20.0);
+    hoehe(&k, 20.0);
     k
 }
 
@@ -363,6 +387,7 @@ pub fn knopf(mtm: MainThreadMarker, h: &Halter, titel: &str, tat: impl Fn() + 's
 
 pub fn schalter(mtm: MainThreadMarker, h: &Halter, name: &str, an: bool, tat: impl Fn(bool) + 'static) -> Retained<NSSwitch> {
     let s = NSSwitch::new(mtm);
+    s.setControlSize(NSControlSize::Mini);
     s.setState(if an { NSControlStateValueOn } else { NSControlStateValueOff });
     s.setAccessibilityLabel(Some(&ns(name)));
     let da = s.clone();
