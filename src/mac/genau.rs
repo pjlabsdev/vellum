@@ -320,7 +320,9 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool) {
             // Ein Fehler zeigt sich beim Hören noch einmal, dort hat er einen Empfänger.
             Auftrag::Bereit(laengen) => {
                 let uhr = Instant::now();
-                let r = geladen.and_then(|m| laengen.iter().try_for_each(|&l| m.bereithalten(l)));
+                // Nach dem Einrichten kommt das kleinste noch einmal, sonst lädt es erst im nächsten Diktat und hält dessen Ende auf.
+                let zuletzt = (laengen.len() == FENSTER.len()).then_some(FENSTER[0]);
+                let r = geladen.and_then(|m| laengen.iter().copied().chain(zuletzt).try_for_each(|l| m.bereithalten(l)));
                 if r.is_ok() && laengen.len() == FENSTER.len() && let Some(u) = umgebung() {
                     let _ = std::fs::write(ordner.join("eingerichtet"), u);
                 }
