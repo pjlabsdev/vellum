@@ -165,14 +165,10 @@ impl Haupt {
                 self.neu_zeichnen();
             }
             Aktion::VerlaufFuehren(an) => self.aendern(|e| e.verlauf = an),
-            Aktion::Aufbewahrung(t) => {
-                self.aendern(|e| e.aufbewahrung = t);
-                // Beim Laden fallen zu alte Einträge heraus.
-                let _ = self.speicher().laden(jetzt());
-            }
+            Aktion::Aufbewahrung(t) => self.aufbewahren(t),
             Aktion::VerlaufLoeschen => self.verlauf_loeschen(),
             Aktion::EintragLoeschen(id) => {
-                let _ = self.speicher().loeschen(&id, jetzt());
+                self.meldung.replace(self.speicher().loeschen(&id, jetzt()).err());
                 self.neu_zeichnen();
             }
             Aktion::KorrekturNeu(von, nach) => {
@@ -187,6 +183,32 @@ impl Haupt {
             }
             Aktion::KorrekturWeg(id) => self.aendern(|e| e.korrekturen.retain(|k| k.id != id)),
         }
+    }
+
+    /// Kürzer aufbewahren löscht sofort, was älter ist. Davor fragt Vellum, sonst wären die Diktate nach einem falschen Klick weg.
+    fn aufbewahren(&'static self, tage: u32) {
+        let ab = jetzt() - f64::from(tage) * 86_400.0;
+        let zu_alt = if tage == 0 { 0 } else { self.speicher().laden(jetzt()).map_or(0, |e| e.iter().filter(|e| e.zeit < ab).count()) };
+        if zu_alt > 0 {
+            let f = NSAlert::new(self.mtm);
+            f.setMessageText(&ns(&if zu_alt == 1 { "Ein älteres Diktat löschen?".into() } else { format!("{zu_alt} ältere Diktate löschen?") }));
+            f.setInformativeText(&ns("Sie sind älter als die neue Aufbewahrung. Das lässt sich nicht rückgängig machen."));
+            f.addButtonWithTitle(&ns("Abbrechen"));
+            f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
+            if f.runModal() != NSAlertSecondButtonReturn {
+                // Das Menü zeigt schon die neue Dauer, die Seite muss es zurückstellen.
+                if let Some(f) = self.fenster.get() {
+                    f.neu_bauen();
+                }
+                return self.neu_zeichnen();
+            }
+        }
+        self.aendern(|e| e.aufbewahrung = tage);
+        // Beim Laden fallen zu alte Einträge heraus.
+        if let Err(f) = self.speicher().laden(jetzt()) {
+            self.meldung.replace(Some(f));
+        }
+        self.neu_zeichnen();
     }
 
     pub(super) fn verlauf_loeschen(&'static self) {

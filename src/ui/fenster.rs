@@ -288,6 +288,11 @@ impl Fenster {
         self.suche.beginSearchInteraction();
     }
 
+    /// Beim nächsten `zeigen` entsteht die Seite neu, auch wenn sich am Stand nichts geändert hat.
+    pub fn neu_bauen(&self) {
+        self.zeigt.set(None);
+    }
+
     /// Das Wort ist aufgenommen, die Felder sind wieder frei.
     pub fn felder_leeren(&self) {
         self.felder.von.setStringValue(&ns(""));
