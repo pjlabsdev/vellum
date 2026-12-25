@@ -19,15 +19,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
+# Rust ist die Version, mit der Tempo und Genauigkeit gemessen sind. Eine neue erst nach neuer Messung.
 jobs:
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG || github.sha }}
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --lib --locked
   paket:
@@ -38,13 +39,13 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG || github.sha }}
       - name: Version prüfen
         if: env.TAG != ''
         run: grep -qx "version = \"${TAG#v}\"" Cargo.toml || { echo "Cargo.toml nennt eine andere Version als $TAG"; exit 1; }
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: aarch64-apple-darwin
           components: clippy
