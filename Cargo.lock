@@ -733,7 +733,7 @@ dependencies = [
 
 [[package]]
 name = "vellum"
-version = "2.1.8"
+version = "2.1.9"
 dependencies = [
  "aes-gcm",
  "block2",

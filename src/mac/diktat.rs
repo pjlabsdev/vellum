@@ -47,6 +47,8 @@ pub struct Lage {
     pub hinweis: Option<String>,
     /// Das letzte Diktat steht nicht im Zielfeld, sondern wartet hier darauf, kopiert zu werden.
     pub nicht_eingefuegt: bool,
+    /// Der Text ist sicher im Zielfeld. Merkt Vellum keine Diktate, wird er dann nirgends mehr gebraucht.
+    pub erledigt: bool,
     pub erkennung_ms: Option<f64>,
     pub ton: Option<Ton>,
     pub seit: Option<Instant>,
@@ -66,6 +68,13 @@ pub struct Diktat {
     lage: Arc<Mutex<Lage>>,
 }
 
+impl Lage {
+    /// Ohne „Diktate merken“ bleibt von einem fertigen Diktat nichts stehen, auch nicht in der Anzeige.
+    fn vergessen(&mut self) {
+        (self.text, self.nicht_eingefuegt, self.erkennung_ms) = (String::new(), false, None);
+    }
+}
+
 fn sperren(m: &Mutex<Lage>) -> MutexGuard<'_, Lage> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
@@ -74,7 +83,7 @@ impl Diktat {
     /// `geaendert` läuft auf dem Faden des Diktats, sobald sich die Lage ändert.
     pub fn starten(ordner: PathBuf, modell: PathBuf, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
         let (befehle, kommt) = channel();
-        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erkennung_ms: None, ton: None, seit: None };
+        let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
         let lage = Arc::new(Mutex::new(lage));
         let mut arbeiter = Arbeiter { kommt, lage: lage.clone(), geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0 };
         std::thread::Builder::new().name("diktat".into()).spawn(move || arbeiter.laufen()).map_err(|e| e.to_string())?;
@@ -88,6 +97,15 @@ impl Diktat {
     /// Der Ton der laufenden Aufnahme, ohne den Rest der Lage zu kopieren.
     pub fn ton(&self) -> Option<Ton> {
         sperren(&self.lage).ton.clone()
+    }
+
+    /// Der wartende Text ist kopiert und wird hier nicht mehr gebraucht. Ein laufendes Diktat bleibt unberührt.
+    pub fn kopiert(&self, text: &str) {
+        let mut l = sperren(&self.lage);
+        if l.zustand == Zustand::Bereit && l.text == text {
+            l.vergessen();
+            l.hinweis = None;
+        }
     }
 
     // Der Arbeiter endet nur mit dem Programm, ein Sendefehler ist dann ohne Belang.
@@ -151,6 +169,9 @@ impl Arbeiter {
                         self.genau.vorbereiten();
                     }
                     self.e = *e;
+                    if !self.e.verlauf {
+                        self.zeigen(|l| if l.erledigt { l.vergessen() });
+                    }
                 }
                 Befehl::Laden => self.laden(),
                 Befehl::Start => self.zeigen(|l| l.hinweis = Some("Das Sprachmodell ist noch nicht geladen.".into())),
@@ -210,7 +231,7 @@ impl Arbeiter {
         };
         let ton = aufnahme.ton();
         self.zeigen(|l| {
-            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
+            *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: Some(ton.clone()), seit: Some(Instant::now()) };
         });
         let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren()).flatten();
         let (mut sitzung, mut web, mut am_ende) = (None, false, None);

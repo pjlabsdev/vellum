@@ -7,8 +7,7 @@ NAME=${1:?Signaturname fehlt, „-“ für keinen}
 [[ $NAME == "Apple Development"* ]] && { echo "Dieses Zertifikat enthält eine E-Mail-Adresse und ist nicht zum Weitergeben."; exit 1; }
 scripts/buendel.sh "$NAME"
 Z=target.nosync; APP="$Z/Vellum 2.app"
-V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-D=$Z/dmg; DMG="$Z/Vellum-$V.dmg"
+D=$Z/dmg; DMG="$Z/Vellum.dmg"
 rm -rf $D "$DMG" && mkdir $D
 ditto "$APP" "$D/Vellum 2.app"
 ln -s /Applications $D/Applications

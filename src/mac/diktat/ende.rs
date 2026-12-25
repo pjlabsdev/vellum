@@ -86,8 +86,10 @@ impl Arbeiter {
         }
         let unklar = sitzung.as_ref().is_some_and(|s| s.unbestaetigt());
         let gemerkt = if self.e.verlauf { Verlauf::neu(&self.ordner, self.e.aufbewahrung).anfuegen(&text, jetzt()) } else { Ok(()) };
+        let merken = self.e.verlauf;
         self.fertig(|l| {
             l.text = text;
+            l.erledigt = eingefuegt && !unklar;
             l.erkennung_ms = Some(erkannt);
             l.nicht_eingefuegt = !eingefuegt;
             if unklar {
@@ -96,6 +98,10 @@ impl Arbeiter {
                 l.hinweis = Some("Der Text wurde nicht eingefügt und lässt sich hier kopieren.".into());
             } else if let Err(e) = gemerkt {
                 l.hinweis = Some(e);
+            }
+            // Nicht oder nicht sicher Eingefügtes wartet noch aufs Kopieren, sonst wäre es verloren.
+            if !merken && l.erledigt {
+                l.vergessen();
             }
         });
     }

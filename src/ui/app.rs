@@ -149,6 +149,10 @@ impl Haupt {
         }
         if self.pop.isShown() {
             self.popover_bauen(&s);
+        } else if !s.e.verlauf {
+            // Das geschlossene Fenster hielte sonst den Text, den es zuletzt zeigte.
+            self.pop_inhalt.setView(&NSView::new(self.mtm));
+            self.pop_halter.take();
         }
     }
 
