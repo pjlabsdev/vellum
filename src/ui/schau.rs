@@ -1,4 +1,4 @@
-//! Die Seite „Pille“ führt vor, wie die Diktatanzeige aussieht: groß mit ihrem echten Glas über hellem und dunklem Grund, darunter
+//! Die Seite „Anzeige“ führt vor, wie die Diktatanzeige aussieht: groß mit ihrem echten Glas über hellem und dunklem Grund, darunter
 //! jede Animation in einer Kachel. Alles überdauert den Neuaufbau der Seite und bewegt sich nur, solange es zu sehen ist.
 use super::bausteine::*;
 use super::hud::{Bild, Pille, stimme};

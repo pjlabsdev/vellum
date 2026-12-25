@@ -21,7 +21,7 @@ pub const SPALTE: f64 = 620.0;
 pub const ALLE: [(Seite, &str, &str); 7] = [
     (Seite::Uebersicht, "Übersicht", "square.grid.2x2.fill"),
     (Seite::Diktat, "Diktat", "mic.fill"),
-    (Seite::Pille, "Pille", "capsule.fill"),
+    (Seite::Pille, "Anzeige", "capsule.fill"),
     (Seite::Verlauf, "Verlauf", "clock.fill"),
     (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill"),
     (Seite::Modelle, "Modelle", "cpu"),
