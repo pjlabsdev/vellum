@@ -5,6 +5,7 @@ pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
 use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
+use crate::markieren::{Tastatur, markieren};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSWorkspace;
@@ -17,6 +18,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const LINKS: u16 = 123;
+const RECHTS: u16 = 124;
+/// So lange darf ein Webeditor beim Markieren stillstehen.
+const STOCKEN: Duration = Duration::from_millis(600);
 pub(super) const RUECKSCHRITT: u16 = 51;
 pub(super) const ZEILENSCHALTER: u16 = 36;
 /// Mehr Einheiten nimmt ein einzelnes Tastenereignis nicht zuverlässig mit.
@@ -337,6 +341,28 @@ impl FremdesFeld {
     }
 }
 
+/// Markiert in einem Webfeld von `ende` aus nach vorn.
+struct Rueckwaerts<'a> {
+    feld: &'a FremdesFeld,
+    ende: usize,
+}
+
+impl Tastatur for Rueckwaerts<'_> {
+    fn druecken(&mut self, mal: usize) -> bool {
+        self.feld.noch_da() && (0..mal).all(|_| taste(self.feld.pid, LINKS, CGEventFlags::MaskShift).is_ok())
+    }
+
+    fn markiert(&mut self) -> Option<usize> {
+        // Antwortet der Editor gerade nicht, zählt das als Stillstand.
+        let Some((ab, laenge)) = auswahl(&self.feld.feld) else { return self.feld.noch_da().then_some(0) };
+        (ab + laenge == self.ende).then_some(laenge)
+    }
+
+    fn warten(&mut self) {
+        warten(2);
+    }
+}
+
 /// Kennung des Webfelds, in dem das vorige Diktat begann.
 static VORIGES: AtomicUsize = AtomicUsize::new(0);
 
@@ -364,37 +390,19 @@ impl Zielfeld for FremdesFeld {
             if da != ab + laenge {
                 return false;
             }
-            let mut bisher = 0;
-            // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, geht alles auf einmal.
+            // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, gehen viele auf einmal.
             let einfach = |u: &u16| matches!(*u, 0x20..0x7F | 0xA1..0x300 | 0x2010..0x2028 | 0x20AC);
-            if inhalt(&self.feld).is_some_and(|t| t.get(ab..da).is_some_and(|t| t.iter().all(einfach))) {
-                for _ in 0..laenge {
-                    if taste(self.pid, LINKS, CGEventFlags::MaskShift).is_err() {
-                        return false;
-                    }
-                }
-                // Solange die Auswahl noch wächst, wird gewartet.
-                let mut still = 0;
-                while bisher < laenge && still < 60 && self.noch_da() {
+            let einfach = inhalt(&self.feld).is_some_and(|t| t.get(ab..da).is_some_and(|t| t.iter().all(einfach)));
+            let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, laenge, einfach, STOCKEN);
+            // Bliebe etwas markiert, löschte die nächste Taste es. Pfeil rechts setzt die Schreibmarke wieder ans Ende.
+            if !gut && self.noch_da() && auswahl(&self.feld).is_some_and(|(a, l)| l > 0 && a + l == da) {
+                let _ = taste(self.pid, RECHTS, CGEventFlags(0));
+                (0..100).any(|_| {
                     warten(2);
-                    match auswahl(&self.feld) {
-                        Some((a, l)) if l > bisher && a + l == da => (bisher, still) = (l, 0),
-                        _ => still += 1,
-                    }
-                }
-            }
-            while bisher < laenge {
-                if !self.noch_da() || taste(self.pid, LINKS, CGEventFlags::MaskShift).is_err() {
-                    return false;
-                }
-                let neu = (0..40).find_map(|_| {
-                    warten(2);
-                    auswahl(&self.feld).filter(|(a, l)| *l > bisher && a + l == da)
+                    auswahl(&self.feld) == Some((da, 0))
                 });
-                let Some((_, l)) = neu else { return false };
-                bisher = l;
             }
-            return bisher == laenge;
+            return gut;
         }
         let Some(r) = bereich(ab, laenge) else { return false };
         setzen(&self.feld, "AXSelectedTextRange", &r) && (0..20).any(|i| {

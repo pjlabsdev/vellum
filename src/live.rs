@@ -93,6 +93,9 @@ pub enum Ende {
     Unbestaetigt,
 }
 
+/// So oft darf sich eine Stelle in Folge nicht markieren lassen, dann endet die Sitzung.
+const VERFEHLT: usize = 3;
+
 pub struct Sitzung<F> {
     feld: F,
     anfang: Stand,
@@ -105,6 +108,8 @@ pub struct Sitzung<F> {
     /// Es wurde schon etwas geschrieben, auch wenn davon nichts mehr dasteht.
     geschrieben: bool,
     beendet: bool,
+    /// Wie oft in Folge sich die Stelle nicht markieren ließ, obwohl das Feld unverändert blieb.
+    verfehlt: usize,
     unbestaetigt: bool,
     verschluckt: Option<String>,
 }
@@ -159,7 +164,7 @@ impl<F: Zielfeld> Sitzung<F> {
             return Err(Ende::AuswahlUnklar);
         }
         let luecke = feld.davor(&anfang).is_some_and(braucht_luecke);
-        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), beendet: false, unbestaetigt: false, verschluckt: None })
+        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     pub fn hat_text(&self) -> bool {
@@ -191,12 +196,16 @@ impl<F: Zielfeld> Sitzung<F> {
     pub fn fortsetzen(mut feld: F, text: &str) -> Option<Self> {
         let erwartet = feld.lesen()?;
         let anfang = Stand { text: Vec::new(), ab: 0, laenge: 0 };
-        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), luecke: text.starts_with(' '), geschrieben: true, beendet: false, unbestaetigt: false, verschluckt: None })
+        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
     pub fn aufwand(&self, text: &str) -> usize {
         einheiten(&self.eigenes[gemeinsam(&self.eigenes, &self.gestalten(text))..])
+    }
+
+    pub fn beendet(&self) -> bool {
+        self.beendet
     }
 
     pub fn abbrechen(&mut self) {
@@ -227,7 +236,10 @@ impl<F: Zielfeld> Sitzung<F> {
             Some((erste, _)) if umbruch == Umbruch::Taste && !self.hat_text() => self.versuchen(erste).and_then(|()| self.versuchen(&text)),
             _ => self.versuchen(&text),
         };
-        self.beendet |= e.is_err();
+        // Kam nur die Auswahl nicht zustande und steht alles noch wie zuvor, darf der nächste Stand es wieder versuchen.
+        self.verfehlt = if e == Err(Ende::AuswahlUnklar) { self.verfehlt + 1 } else { 0 };
+        let unberuehrt = (1..VERFEHLT).contains(&self.verfehlt) && !self.unbestaetigt && self.feld.lesen().as_ref() == Some(&self.erwartet);
+        self.beendet |= e.is_err() && !unberuehrt;
         e
     }
 

@@ -53,6 +53,11 @@ fn fehlt<'a>(da: &str, neu: &'a str) -> &'a str {
     &neu[ort + ganz..]
 }
 
+/// `da` samt dem, was hinter ihm bis zum Ende von `text` noch fehlt.
+pub fn ergaenzt(da: &str, text: &str) -> String {
+    format!("{da}{}", fehlt(da, text))
+}
+
 impl<F: Zielfeld> Anhang<F> {
     pub fn neu(s: Sitzung<F>) -> Self {
         Self(s)
@@ -77,8 +82,7 @@ impl<F: Zielfeld> Anhang<F> {
     }
 
     pub fn fertig(&mut self, text: &str) -> Result<(), Ende> {
-        let da = self.0.eigenes();
-        let ganz = format!("{da}{}", fehlt(da, text));
+        let ganz = ergaenzt(self.0.eigenes(), text);
         self.0.setzen(&ganz)
     }
 }

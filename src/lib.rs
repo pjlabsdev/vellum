@@ -22,6 +22,7 @@ pub mod leistung;
 pub mod live;
 #[cfg(target_os = "macos")]
 pub mod mac;
+pub mod markieren;
 pub mod mel;
 pub mod mitschrift;
 pub mod packen;

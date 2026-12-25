@@ -543,7 +543,7 @@ impl Arbeiter {
         }
         // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.
         let Some(s) = sitzung.as_mut().filter(|s| !(web && s.aufwand(t) > ZURUECK_IM_WEB)) else { return };
-        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) {
+        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) && sitzung.as_ref().is_none_or(Sitzung::beendet) {
             self.zeigen(|l| l.hinweis = Some("Live-Eingabe angehalten. Der Text bleibt in der Vorschau.".into()));
         }
     }
