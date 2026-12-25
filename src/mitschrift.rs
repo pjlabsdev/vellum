@@ -98,7 +98,7 @@ impl Mitschrift {
 
     /// Lohnt es, mit dem schnellen Modell weiterzuhören? Schreibt das genaue mit, genügt das ab und zu.
     pub fn schnell_faellig(&self, laenge: usize) -> bool {
-        let abstand = if self.genau_dabei(laenge) { NEBENBEI } else if self.mitgehoert.is_some() { UEBERBRUECKEN } else { 0 };
+        let abstand = if self.genau_dabei(laenge) { NEBENBEI } else if self.bis > 0 || self.mitgehoert.is_some() { UEBERBRUECKEN } else { 0 };
         laenge >= self.gehoert + abstand
     }
 
