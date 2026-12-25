@@ -68,7 +68,8 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-uebersicht-aufnahme", Seite::Uebersicht, &|s| (s.lage.zustand, s.lage.text, s.lage.ziel, s.lage.ton) = (Zustand::Aufnahme, BEISPIEL.into(), Some("TextEdit".into()), Some(stimme())));
     dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
     dazu("seite-diktat", Seite::Diktat, &|_| {});
-    dazu("seite-diktat-durchsichtig", Seite::Diktat, &|s| (s.e.form, s.e.frost) = (crate::einstellungen::Form::Mikrofon, 35));
+    dazu("seite-pille", Seite::Pille, &|_| {});
+    dazu("seite-pille-durchsichtig", Seite::Pille, &|s| (s.e.form, s.e.frost) = (crate::einstellungen::Form::Mikrofon, 35));
     dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (true, false));
     dazu("seite-verlauf", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.to_vec()));
     dazu("seite-verlauf-lang", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect()));
@@ -183,7 +184,7 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
     let klein = f.fenster.contentMinSize();
     for (name, g) in [("niedrig", klein), ("hoch", NSSize::new(klein.width, 860.0)), ("zurueck", NSSize::new(klein.width, 680.0))] {
         f.fenster.setContentSize(g);
-        for (seite, s) in seitenstaende().iter().filter(|s| ["seite-uebersicht", "seite-diktat", "seite-verlauf", "seite-modelle"].contains(&s.0)) {
+        for (seite, s) in seitenstaende().iter().filter(|s| ["seite-uebersicht", "seite-diktat", "seite-pille", "seite-verlauf", "seite-modelle"].contains(&s.0)) {
             f.zeigen(s, &tun);
             warten(0.35);
             aufnehmen(&f.fenster, &datei(&format!("hoehe-{name}-{seite}"), true))?;

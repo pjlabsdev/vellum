@@ -3,6 +3,7 @@ use super::bausteine::*;
 use super::leiste::{Besucht, Leiste};
 use super::seiten::{self, Felder, SPALTE};
 use super::{Aktion, Seite, Stand, Tun, popover};
+use crate::einstellungen::Einstellungen;
 use crate::mac::diktat::Zustand;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -118,7 +119,9 @@ fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
 /// Es ist nur ein Prüfwert, damit kein diktierter Text liegen bleibt.
 fn pruefwert(s: &Stand) -> u64 {
     let mut h = DefaultHasher::new();
-    format!("{:?}", (&s.fassung, &s.e, s.aktiv, &s.kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
+    // Den Glasregler stellt die Hand, und die Pille daneben folgt von selbst. Neu gebaut verlöre er Maus und Tastatur.
+    let e = Einstellungen { frost: 0, ..s.e.clone() };
+    format!("{:?}", (&s.fassung, &e, s.aktiv, &s.kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
     format!("{:?}", (s.laedt_modell, s.genaues_modell, s.laedt_genaues_modell, &s.meldung)).hash(&mut h);
     match s.seite {
         Seite::Uebersicht => {
@@ -288,6 +291,11 @@ impl Fenster {
         self.besucht.borrow_mut().blaettern(vor)
     }
 
+    /// Der Glasregler bewegt sich: Nur die Pille auf der Seite folgt.
+    pub fn frost(&self, frost: u8) {
+        self.felder.schau.frost(frost);
+    }
+
     pub fn suchen(&self) {
         self.suche.beginSearchInteraction();
     }
@@ -309,6 +317,7 @@ impl Fenster {
         self.blatt.setSubviews(&NSArray::new());
         self.suche.searchField().setStringValue(&ns(""));
         self.halter.take();
+        self.felder.schau.leeren();
         self.besucht.take();
         self.zeigt.set(None);
     }
