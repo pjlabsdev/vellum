@@ -3,6 +3,7 @@ use super::Stand;
 use super::bausteine::*;
 use super::seiten::{Teile, abschnitt, klein, kopf, platte, zeile};
 use crate::leistung::{Modelllage, PROBEN, Probe, groesse, komma};
+use crate::mac::diktat::Zustand;
 use objc2::MainThreadMarker;
 use objc2::rc::Retained;
 use objc2_app_kit::NSView;
@@ -29,15 +30,24 @@ fn messkachel(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, wert: Opt
     f
 }
 
-fn modell(mtm: MainThreadMarker, bild: (&str, Farbe), name: &str, m: Modelllage) -> Retained<NSView> {
+fn modell(mtm: MainThreadMarker, bild: (&str, Farbe), name: &str, m: Modelllage, sonst: &str) -> Retained<NSView> {
     let satz = match m.fenster {
         _ if m.laedt => "Wird geladen".into(),
         Some(s) => format!("Geladen, hört bis zu {s} s am Stück"),
-        None => "Nicht geladen, kommt beim nächsten Diktat von selbst".into(),
+        None => sonst.into(),
     };
     let ms = text(mtm, &m.ms.map_or("–".into(), |ms| format!("{ms:.0} ms")), Schrift::Koerper, true);
     ms.setToolTip(Some(&ns("Dauer des letzten Durchgangs")));
     zeile(mtm, bild, (name, &satz), Some((&ms, 60.0)))
+}
+
+/// Warum ein Modell nicht geladen ist.
+fn ruht(da: bool, an: bool) -> &'static str {
+    match (da, an) {
+        (false, _) => "Liegt nicht auf diesem Mac",
+        (_, false) => "Nicht geladen, „Genau hören“ ist aus",
+        _ => "Nicht geladen, kommt beim nächsten Diktat von selbst",
+    }
 }
 
 pub fn bauen(mtm: MainThreadMarker, s: &Stand) -> Teile {
@@ -78,7 +88,7 @@ pub fn bauen(mtm: MainThreadMarker, s: &Stand) -> Teile {
         Retained::into_super(gleich_breit(mtm, &[&kacheln[0], &kacheln[1]], 8.0)),
         Retained::into_super(gleich_breit(mtm, &[&kacheln[2], &kacheln[3]], 8.0)),
         abschnitt(mtm, "Modelle"),
-        platte(mtm, &[&modell(mtm, ("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", s.modelle[0]), &modell(mtm, ("checkmark.seal.fill", Farbe::Violett), "Genau: Cohere Transcribe 2", s.modelle[1])]),
+        platte(mtm, &[&modell(mtm, ("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", s.modelle[0], ruht(s.lage.zustand != Zustand::OhneModell, true)), &modell(mtm, ("checkmark.seal.fill", Farbe::Violett), "Genau: Cohere Transcribe 2", s.modelle[1], ruht(s.genaues_modell, s.e.genau))]),
         abschnitt(mtm, "Letztes Diktat"),
         diktat,
         klein(mtm, "Die Zahl rechts neben einem Modell ist die Dauer des letzten Durchgangs. Den Strom der Neural Engine zeigt macOS nur mit Verwalterrechten, deshalb fehlt er hier."),
