@@ -247,6 +247,10 @@ pub fn ziehen() -> Result<(), String> {
     let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
     alle(&inhalt, &mut teile);
     let regler = teile.iter().find_map(|t| t.downcast_ref::<NSSlider>()).ok_or("Kein Regler auf der Seite")?;
+    f.fenster.orderFrontRegardless();
+    inhalt.layoutSubtreeIfNeeded();
+    regler.scrollRectToVisible(regler.bounds());
+    NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.3));
     let takte = Rc::new(std::cell::Cell::new(0));
     let (zaehler, laeuft) = (takte.clone(), hud.clone());
     let block = block2::RcBlock::new(move |_| {
@@ -281,7 +285,7 @@ pub fn ziehen() -> Result<(), String> {
         NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes);
     }
     let uhr = Instant::now();
-    f.fenster.sendEvent(&*maus(NSEventType::LeftMouseDown, 0.1)?);
+    regler.mouseDown(&*maus(NSEventType::LeftMouseDown, 0.1)?);
     let (dauer, waehrend) = (uhr.elapsed().as_secs_f64(), takte.get());
     let werte = gemeldet.take();
     println!("Gezogen {dauer:.2} s, {} Werte von {:?} bis {:?}, Anzeige {waehrend} Bilder, Regler steht auf {:.0}", werte.len(), werte.first(), werte.last(), regler.doubleValue());
