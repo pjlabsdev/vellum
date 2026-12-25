@@ -395,9 +395,45 @@ pub fn schalter(mtm: MainThreadMarker, h: &Halter, name: &str, an: bool, tat: im
     s
 }
 
+/// So weit rückt der Regler je Pfeiltaste.
+const RUCK: f64 = 5.0;
+
+define_class!(
+    // SAFETY: Überschrieben wird nur die Taste, alle anderen gehen an die Oberklasse weiter.
+    #[unsafe(super(NSSlider, NSControl, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumSchieber"]
+    struct Schieber;
+
+    impl Schieber {
+        /// Der Regler von macOS 27 lässt die Pfeiltasten fallen, deshalb rückt er hier selbst.
+        #[unsafe(method(keyDown:))]
+        fn taste(&self, e: &NSEvent) {
+            let ruck = match e.keyCode() {
+                // Links und unten, rechts und oben.
+                123 | 125 => -RUCK,
+                124 | 126 => RUCK,
+                // SAFETY: Aufruf der Oberklasse.
+                _ => return unsafe { msg_send![super(self), keyDown: e] },
+            };
+            let neu = (self.doubleValue() + ruck).clamp(self.minValue(), self.maxValue());
+            if neu != self.doubleValue() {
+                self.setDoubleValue(neu);
+                // SAFETY: Ziel und Auslöser hat `Halter::verbinden` gesetzt.
+                unsafe { self.sendAction_to(self.action(), self.target().as_deref()) };
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Schieber {}
+);
+
 /// Schieberegler von 0 bis 100. `tat` bekommt schon beim Schieben jeden Wert, und ob losgelassen wurde.
 pub fn regler(mtm: MainThreadMarker, h: &Halter, name: &str, wert: u8, tat: impl Fn(u8, bool) + 'static) -> Retained<NSSlider> {
-    let s = NSSlider::new(mtm);
+    let leer = Schieber::alloc(mtm).set_ivars(());
+    // SAFETY: `init` der Oberklasse.
+    let s: Retained<Schieber> = unsafe { msg_send![super(leer), init] };
+    let s: Retained<NSSlider> = Retained::into_super(s);
     s.setMinValue(0.0);
     s.setMaxValue(100.0);
     s.setDoubleValue(f64::from(wert));
