@@ -370,6 +370,22 @@ pub fn schalter(mtm: MainThreadMarker, h: &Halter, name: &str, an: bool, tat: im
     s
 }
 
+/// Schieberegler von 0 bis 100. `tat` bekommt schon beim Schieben jeden Wert, und ob losgelassen wurde.
+pub fn regler(mtm: MainThreadMarker, h: &Halter, name: &str, wert: u8, tat: impl Fn(u8, bool) + 'static) -> Retained<NSSlider> {
+    let s = NSSlider::new(mtm);
+    s.setMinValue(0.0);
+    s.setMaxValue(100.0);
+    s.setDoubleValue(f64::from(wert));
+    s.setContinuous(true);
+    s.setAccessibilityLabel(Some(&ns(name)));
+    let da = s.clone();
+    h.verbinden(&s, move |_| {
+        let los = NSApplication::sharedApplication(da.mtm()).currentEvent().is_some_and(|e| e.r#type() == NSEventType::LeftMouseUp);
+        tat(da.doubleValue().round() as u8, los);
+    });
+    s
+}
+
 /// Zeichnet eine Ansicht in eine PNG-Datei, für die Sichtprüfung ohne Bildschirmaufnahme.
 pub fn als_png(v: &NSView, dunkel: bool, groesse: NSSize, datei: &std::path::Path) -> Result<(), String> {
     // SAFETY: Name ist eine Konstante von AppKit.

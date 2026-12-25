@@ -1,17 +1,17 @@
 //! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
-use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
-use crate::einstellungen::{Glas, Groesse};
+use crate::bewegung::{self, HOCH, Kugel, Lage, Linie, Mikrofon, Pegel, Strich, Szene};
+use crate::einstellungen::{Form, Groesse};
 use crate::mac::aufnahme::Ton;
 use crate::mac::ort::{Beobachter, Fund};
 use crate::platz::{self, Kasten, Platz, Umgebung};
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, NSObject};
+use objc2::runtime::{AnyClass, AnyObject, NSObject};
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send};
 use objc2_app_kit::*;
 use objc2_core_graphics::{CGContext, CGLineCap, CGLineJoin};
-use objc2_foundation::{NSAffineTransform, NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSAffineTransform, NSArray, NSDictionary, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
 use std::time::{Duration, Instant};
 
@@ -81,28 +81,36 @@ pub struct Ablauf {
     uhr: f64,
     pegel: Pegel,
     ruhig: bool,
-    glas: Glas,
+    form: Form,
+    /// Wie klar das Glas ist, von 0 (Milchglas) bis 1.
+    klar: f64,
 }
 
 impl Ablauf {
     fn wechseln(&mut self, b: Bild) {
         self.von = self.bild();
+        if b == Bild::Hoert {
+            // Beim Übergang aus einem anderen Bild läuft die alte Tonspur weiter hinaus, statt zu verschwinden.
+            if self.von.is_some() {
+                self.pegel.zeit = 0.0;
+            } else {
+                self.pegel = Pegel::default();
+            }
+        }
         (self.zu, self.seit) = (Some(b), 0.0);
         if b.szene().zeichen() {
             self.zeichen = Some(b);
         }
-        if b == Bild::Hoert {
-            self.pegel = Pegel::default();
-        }
     }
 
-    fn weiter(&mut self, dt: f64) {
+    fn weiter(&mut self, dt: f64, laut: f64) {
         self.seit += dt;
         self.uhr += dt;
+        self.pegel.weiter(dt, laut, self.zu == Some(Bild::Hoert));
     }
 
     fn bild(&self) -> Option<bewegung::Bild> {
-        Some(bewegung::bild(self.von.as_ref(), self.zu?.szene(), self.seit, self.uhr, self.pegel.0, self.ruhig))
+        Some(bewegung::bild(self.von.as_ref(), self.zu?.szene(), self.seit, Lage { form: self.form, uhr: self.uhr, pegel: &self.pegel, ruhig: self.ruhig }))
     }
 }
 
@@ -129,11 +137,21 @@ define_class!(
             // Mitte und Seiten der Linie: das Violett der App.
             let [mitte, seite] = [0x9a6bea, 0x6a3bb4].map(rgb);
             let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe();
-            if a.glas == Glas::Klar {
-                hof(&c, &b);
+            if a.klar > 0.0 {
+                hof(&c, &b, a.klar);
+            }
+            if let Some(k) = &b.kugel {
+                kugel(&c, k, [&mitte, &seite]);
+            }
+            if let Some(m) = &b.mikrofon {
+                mikrofon(&c, m, [&mitte, &seite], a.klar);
             }
             for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
                 faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
+            }
+            for l in &b.striche {
+                let grund = gemischt(&seite, &mitte, 1.0 - (2.0 * l.stelle - 1.0).abs());
+                strich(l, 0.0, &gemischt(&grund, &farbe, bewegung::faerbung(l.stelle, b.zeichen)), l.deckkraft);
             }
             if b.licht.1 > 0.01 {
                 licht(b.licht, &mitte, &seite);
@@ -160,20 +178,23 @@ fn zug(c: &CGContext, l: &Linie) {
     CGContext::set_line_join(c, CGLineJoin::Round);
 }
 
-/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich. Je mehr sie Zeichen ist, desto weiter ist dessen
-/// Farbe von links her durchgelaufen, und desto fester sind die Enden.
+fn gemischt(a: &NSColor, b: &NSColor, k: f64) -> Retained<NSColor> {
+    a.blendedColorWithFraction_ofColor(k, b).unwrap_or_else(|| b.retain())
+}
+
+/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich, solange sie nicht fest sind. Je mehr sie Zeichen ist,
+/// desto weiter ist dessen Farbe von links her durchgelaufen.
 fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen: f64) {
     const ORTE: [f64; 13] = [0.0, 0.1, 0.2, 0.275, 0.35, 0.425, 0.5, 0.575, 0.65, 0.725, 0.8, 0.9, 1.0];
-    let mischen = |a: &NSColor, b: &NSColor, k: f64| a.blendedColorWithFraction_ofColor(k, b).unwrap_or_else(|| b.retain());
     let farben = ORTE.map(|v| {
         let rand = 1.0 - (2.0 * v - 1.0).abs();
-        let f = mischen(&mischen(seite, mitte, ((rand - 0.4) / 0.6).max(0.0)), farbe, bewegung::faerbung(v, zeichen));
+        let f = gemischt(&gemischt(seite, mitte, ((rand - 0.4) / 0.6).max(0.0)), farbe, bewegung::faerbung(v, zeichen));
         let sichtbar = (rand / 0.4).min(1.0);
-        f.colorWithAlphaComponent(f.alphaComponent() * l.deckkraft * (sichtbar + (1.0 - sichtbar) * zeichen))
+        f.colorWithAlphaComponent(f.alphaComponent() * l.deckkraft * (sichtbar + (1.0 - sichtbar) * l.enden))
     });
     // SAFETY: Zu jeder Farbe gibt es einen Ort.
     let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &NSArray::from_retained_slice(&farben), ORTE.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
-    let (Some(g), Some(von), Some(bis)) = (g, l.punkte.first(), l.punkte.last()) else { return };
+    let (Some(g), (von, bis)) = (g, l.achse) else { return };
     CGContext::save_g_state(Some(c));
     zug(c, l);
     CGContext::replace_path_with_stroked_path(Some(c));
@@ -184,18 +205,135 @@ fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen
     CGContext::restore_g_state(Some(c));
 }
 
-/// Weißer Hof unter Linie und Zeichen. Auf klarem Glas trennt er sie von jedem Untergrund: Auf Hell trägt die Farbe, auf Dunkel der Hof.
-fn hof(c: &CGContext, b: &bewegung::Bild) {
+fn strich(l: &Strich, breiter: f64, farbe: &NSColor, deckkraft: f64) {
+    let p = NSBezierPath::bezierPath();
+    p.moveToPoint(NSPoint::new(l.von.0, l.von.1));
+    p.lineToPoint(NSPoint::new(l.bis.0, l.bis.1));
+    p.setLineWidth(l.dicke + breiter);
+    p.setLineCapStyle(NSLineCapStyle::Round);
+    farbe.colorWithAlphaComponent(deckkraft).setStroke();
+    p.stroke();
+}
+
+/// Weißer Hof unter allem, was gezeichnet wird. Auf klarem Glas trennt er es von jedem Untergrund: Auf Hell trägt die Farbe, auf
+/// Dunkel der Hof. Je matter das Glas, desto schwächer ist er.
+fn hof(c: &CGContext, b: &bewegung::Bild, klar: f64) {
     let weiss = NSColor::whiteColor();
     for (breiter, deckt) in [(7.0, 0.16), (4.5, 0.28), (2.2, 0.75)] {
+        let deckt = deckt * klar;
         for l in b.linien.iter().filter(|l| l.deckkraft > 0.01) {
             faden(c, &Linie { dicke: l.dicke + breiter, deckkraft: l.deckkraft * deckt, ..l.clone() }, [&weiss; 3], b.zeichen);
         }
+        for l in &b.striche {
+            strich(l, breiter, &weiss, l.deckkraft * deckt);
+        }
+        weiss.colorWithAlphaComponent(deckt).setFill();
         if b.tupfer > 0.01 {
-            weiss.colorWithAlphaComponent(deckt).setFill();
             kreis((0.0, -6.6), 1.7 * b.tupfer + breiter / 2.0).fill();
         }
+        if let Some(k) = &b.kugel {
+            kreis((0.0, 0.0), k.radius + breiter / 2.0).fill();
+        }
+        if let Some(m) = &b.mikrofon {
+            kreis(m.mitte, m.radius + breiter / 2.0).fill();
+        }
     }
+}
+
+/// Der leuchtende Kreis: ein Schein, darin das Violett der App und drei wandernde Lichter.
+fn kugel(c: &CGContext, k: &Kugel, [mitte, seite]: [&NSColor; 2]) {
+    seite.colorWithAlphaComponent(0.22 * k.deckkraft).setFill();
+    kreis((0.0, 0.0), k.schein).fill();
+    CGContext::save_g_state(Some(c));
+    let rund = kreis((0.0, 0.0), k.radius);
+    rund.addClip();
+    if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), seite, mitte) {
+        g.drawInBezierPath_angle(&rund, 90.0);
+    }
+    for ((ort, weit), (farbe, deckt)) in k.lichter.iter().zip([(0xffffff, 0.6), (0xff78cd, 0.6), (0x6e82ff, 0.75)]) {
+        let p = NSPoint::new(ort.0, ort.1);
+        let farbe = rgb(farbe);
+        if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &farbe.colorWithAlphaComponent(deckt), &farbe.colorWithAlphaComponent(0.0)) {
+            g.drawFromCenter_radius_toCenter_radius_options(p, 0.0, p, *weit, NSGradientDrawingOptions::empty());
+        }
+    }
+    CGContext::restore_g_state(Some(c));
+}
+
+/// Rundes Mikrofonsymbol, beim Rechnen mit laufendem Bogen, und rechts die Zeit.
+fn mikrofon(c: &CGContext, m: &Mikrofon, [mitte, seite]: [&NSColor; 2], klar: f64) {
+    CGContext::save_g_state(Some(c));
+    let t = NSAffineTransform::transform();
+    t.translateXBy_yBy(m.mitte.0, m.mitte.1);
+    t.concat();
+    mitte.colorWithAlphaComponent(0.3 * m.deckkraft).setFill();
+    kreis((0.0, 0.0), m.schein).fill();
+    if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), seite, mitte) {
+        g.drawInBezierPath_angle(&kreis((0.0, 0.0), m.radius), 90.0);
+    }
+    t.invert();
+    t.concat();
+    let t = NSAffineTransform::transform();
+    t.translateXBy_yBy(m.mitte.0, m.mitte.1);
+    t.scaleBy(m.radius / 14.0);
+    t.concat();
+    let bogen = |r: f64, y: f64, von: f64, bis: f64, dick: f64| {
+        let p = NSBezierPath::bezierPath();
+        p.appendBezierPathWithArcWithCenter_radius_startAngle_endAngle(NSPoint::new(0.0, y), r, von, bis);
+        p.setLineWidth(dick);
+        p.setLineCapStyle(NSLineCapStyle::Round);
+        p
+    };
+    let weiss = |a: f64| NSColor::colorWithWhite_alpha(1.0, a);
+    let (dreht, winkel) = m.bogen;
+    if dreht < 1.0 {
+        let farbe = weiss(1.0 - dreht);
+        farbe.setFill();
+        farbe.setStroke();
+        NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(NSRect::new(NSPoint::new(-2.4, -1.6), NSSize::new(4.8, 8.6)), 2.4, 2.4).fill();
+        let fuss = bogen(4.7, 0.8, 201.6, 338.4, 1.4);
+        fuss.moveToPoint(NSPoint::new(0.0, -4.0));
+        fuss.lineToPoint(NSPoint::new(0.0, -6.6));
+        fuss.stroke();
+    }
+    if dreht > 0.0 {
+        weiss(0.3 * dreht).setStroke();
+        bogen(6.6, 0.0, 0.0, 360.0, 2.0).stroke();
+        weiss(dreht).setStroke();
+        let von = -winkel.to_degrees();
+        bogen(6.6, 0.0, von, von + 110.0, 2.0).stroke();
+    }
+    CGContext::restore_g_state(Some(c));
+    if m.zeit.1 > 0.01 {
+        let text = ns(&format!("{}:{:02}", m.sekunden / 60, m.sekunden % 60));
+        let schrift = NSFont::monospacedDigitSystemFontOfSize_weight(12.0, 0.23);
+        let malen = |farbe: &NSColor, dx: f64, dy: f64| {
+            let (farbe, schrift): (&AnyObject, &AnyObject) = (farbe, &schrift);
+            // SAFETY: Schlüssel und Werte passen zusammen.
+            unsafe {
+                let wie = NSDictionary::from_slices(&[NSForegroundColorAttributeName, NSFontAttributeName], &[farbe, schrift]);
+                let g = text.sizeWithAttributes(Some(&wie));
+                text.drawAtPoint_withAttributes(NSPoint::new(m.zeit.0 - g.width + dx, -g.height / 2.0 + dy), Some(&wie));
+            }
+        };
+        if klar > 0.0 {
+            let hell = weiss(0.7 * klar * m.zeit.1);
+            for i in 0..8 {
+                let w = f64::from(i) * std::f64::consts::FRAC_PI_4;
+                malen(&hell, 1.1 * w.cos(), 1.1 * w.sin());
+            }
+        }
+        malen(&rgb(0x4d4560).colorWithAlphaComponent(m.zeit.1), 0.0, 0.0);
+    }
+}
+
+/// Lautstärke eines gedachten Satzes für Proben: Silben, Wortgrenzen und eine Pause.
+pub(super) fn stimme(t: f64) -> f64 {
+    if !(0.35..3.1).contains(&t) || (1.7..2.0).contains(&t) {
+        return 0.0;
+    }
+    let silbe = (t * 4.3 * std::f64::consts::PI).sin().abs().powf(0.7);
+    silbe * (0.8 + 0.2 * (t * 5.1).sin()) * (0.85 + 0.15 * (t * 23.0).sin())
 }
 
 /// Heller Punkt mit weichem Schein.
@@ -219,6 +357,10 @@ impl Buehne {
         unsafe { msg_send![super(b), initWithFrame: NSRect::ZERO] }
     }
 
+    pub fn formen(&self, form: Form) {
+        self.ivars().borrow_mut().form = form;
+    }
+
     pub fn wechseln(&self, b: Bild) {
         self.ivars().borrow_mut().wechseln(b);
     }
@@ -226,17 +368,19 @@ impl Buehne {
     /// Rückt um `dt` Sekunden vor und gibt die Breite der Anzeige zurück.
     pub fn weiter(&self, dt: f64, laut: f64) -> f64 {
         let mut a = self.ivars().borrow_mut();
-        a.weiter(dt);
-        a.pegel.weiter(dt, laut);
+        a.weiter(dt, laut);
         a.bild().map_or(0.0, |b| b.breite)
     }
 }
 
 pub struct Hud {
     fenster: Retained<NSPanel>,
-    /// Größe gegenüber `BREIT` und `HOCH`.
+    /// Größe gegenüber `HOCH`.
     mass: Cell<f64>,
     buehne: Retained<Buehne>,
+    reif: Retained<Reif>,
+    /// Zu sehen ist nur eine Probe aus den Einstellungen, kein Diktat.
+    probe: Cell<bool>,
     zeigt: Cell<Option<Bild>>,
     /// Zeitpunkt, zu dem das Fenster erschien oder zu gehen begann.
     auftritt: Cell<Instant>,
@@ -252,7 +396,7 @@ pub struct Hud {
 
 impl Hud {
     pub fn neu(mtm: MainThreadMarker) -> Self {
-        let r = NSRect::new(NSPoint::ZERO, NSSize::new(BREIT, HOCH));
+        let r = NSRect::new(NSPoint::ZERO, NSSize::new(Form::default().breit(), HOCH));
         let stil = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
         let f = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), r, stil, NSBackingStoreType::Buffered, true);
         f.setLevel(NSFloatingWindowLevel);
@@ -270,23 +414,70 @@ impl Hud {
         let buehne = Buehne::neu(mtm);
         buehne.setFrame(r);
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        f.setContentView(Some(&grund(mtm, &buehne, r, Glas::Milch)));
+        // SAFETY: vorgesehener Initialisierer von NSView.
+        let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(Cell::new(1.0))), initWithFrame: r] };
+        reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        reif.addSubview(&buehne);
+        f.setContentView(Some(&grund(mtm, &reif, r)));
         let jetzt = Instant::now();
-        Self { fenster: f, mass: Cell::new(1.0), buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, mass: Cell::new(1.0), buehne, reif, probe: Cell::new(false), zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
-    /// Glas und Größe nach den Einstellungen. Was gerade zu sehen ist, bleibt, wie es ist.
-    pub fn einrichten(&self, g: Glas, groesse: Groesse) {
+    /// Nach den Einstellungen; `frost` geht von 0 (klar) bis 100. Er gilt sofort, Form und Größe erst, wenn nichts zu sehen ist.
+    pub fn einrichten(&self, form: Form, frost: u8, groesse: Groesse) {
+        let matt = f64::from(frost.min(100)) / 100.0;
+        self.buehne.ivars().borrow_mut().klar = 1.0 - matt;
+        if self.reif.ivars().replace(matt) != matt {
+            self.reif.setNeedsDisplay(true);
+            self.buehne.setNeedsDisplay(true);
+        }
         if self.fenster.isVisible() {
             return;
         }
+        self.buehne.ivars().borrow_mut().form = form;
         let m = groesse.mass();
-        let anders = self.mass.replace(m) != m;
-        if std::mem::replace(&mut self.buehne.ivars().borrow_mut().glas, g) != g || anders {
-            let r = NSRect::new(NSPoint::ZERO, NSSize::new(BREIT * m, HOCH * m));
+        if self.mass.replace(m) != m {
+            let r = NSRect::new(NSPoint::ZERO, NSSize::new(form.breit() * m, HOCH * m));
             self.fenster.setContentSize(r.size);
+            self.reif.setFrame(r);
             self.buehne.setFrame(r);
-            self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.buehne, r, g)));
+            self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.reif, r)));
+        }
+    }
+
+    /// Zeigt eine Probe neben der Maus. `false`, wenn gerade ein Diktat zu sehen ist: Das geht vor.
+    pub fn vorschau(&self, form: Form, frost: u8, groesse: Groesse) -> bool {
+        if self.fenster.isVisible() && !self.probe.get() {
+            return false;
+        }
+        if self.buehne.ivars().borrow().form != form || self.mass.get() != groesse.mass() || self.geht.get() {
+            self.probe_beenden();
+        }
+        self.einrichten(form, frost, groesse);
+        self.probe.set(true);
+        self.zeigen(Bild::Hoert);
+        true
+    }
+
+    pub fn probt(&self) -> bool {
+        self.probe.get()
+    }
+
+    /// Nach dem Zuhören zeigt die Probe noch den Haken. `false`, wenn er schon da war.
+    pub fn probe_fertig(&self) -> bool {
+        let weiter = self.probe.get() && self.zeigt.get() == Some(Bild::Hoert);
+        if weiter {
+            self.zeigen(Bild::Fertig);
+        }
+        weiter
+    }
+
+    /// Nimmt eine Probe sofort weg, damit ein Diktat neu und am richtigen Platz erscheint.
+    pub fn probe_beenden(&self) {
+        if self.probe.replace(false) {
+            self.zeigt.set(None);
+            self.geht.set(false);
+            self.fenster.orderOut(None);
         }
     }
 
@@ -305,11 +496,12 @@ impl Hud {
         }
         self.buehne.setAccessibilityLabel(Some(&ns(b.ansage())));
         if !sichtbar {
-            let b = Beobachter::starten();
-            let fund = b.fund(GEDULD);
-            self.beobachter.replace(Some(b));
+            // Eine Probe gehört zur Maus, nicht zu einem Textfeld.
+            let b = (!self.probe.get()).then(Beobachter::starten);
+            let fund = b.as_ref().and_then(|b| b.fund(GEDULD));
+            self.beobachter.replace(b);
             self.fund.set(fund);
-            self.platz.set(platz_fuer(fund, self.mass.get()));
+            self.platz.set(platz_fuer(fund, self.groesse()));
             if let Some(p) = self.platz.get() {
                 self.ort.set(unten(&p.kasten));
             }
@@ -340,7 +532,11 @@ impl Hud {
     /// Ein Bild weiter. `false`, wenn nichts mehr zu sehen ist.
     pub fn takt(&self, ton: Option<&Ton>) -> bool {
         let dt = self.zuletzt.replace(Instant::now()).elapsed().as_secs_f64().min(0.1);
-        let laut = ton.map_or(0.0, |t| laut(&t.ende(FENSTER)));
+        let laut = match ton {
+            _ if self.probe.get() => stimme(self.auftritt.get().elapsed().as_secs_f64() % 3.1),
+            Some(t) => laut(&t.ende(FENSTER)),
+            None => 0.0,
+        };
         self.buehne.weiter(dt, laut);
         if self.geht.get() && self.auftritt.get().elapsed().as_secs_f64() > 0.2 {
             self.geht.set(false);
@@ -362,7 +558,7 @@ impl Hud {
             let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
             let u = umgebung(fund, self.fenster.mtm());
             if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
-                self.platz.set(platz_fuer(fund, self.mass.get()));
+                self.platz.set(platz_fuer(fund, self.groesse()));
             }
         }
         let Some(p) = self.platz.get() else { return };
@@ -372,10 +568,16 @@ impl Hud {
         self.ort.set(NSPoint::new(o.x + (ziel.x - o.x) * k, o.y + (ziel.y - o.y) * k));
     }
 
+    /// Breite und Höhe in voller Länge.
+    fn groesse(&self) -> (f64, f64) {
+        let m = self.mass.get();
+        (self.buehne.ivars().borrow().form.breit() * m, HOCH * m)
+    }
+
     fn setzen(&self) {
         let a = self.buehne.ivars().borrow();
         let m = self.mass.get();
-        let breite = a.bild().map_or(BREIT, |b| b.breite) * m;
+        let breite = a.bild().map_or(a.form.breit(), |b| b.breite) * m;
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
         // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
@@ -398,9 +600,9 @@ impl Hud {
     }
 
     /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
-    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, glas: Glas, groesse: Groesse, mitte: NSPoint) -> Retained<NSPanel> {
+    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, (form, frost, groesse): (Form, u8, Groesse), mitte: NSPoint) -> Retained<NSPanel> {
         let h = Self::neu(mtm);
-        h.einrichten(glas, groesse);
+        h.einrichten(form, frost, groesse);
         h.buehne.wechseln(b);
         let mut breite = 0.0;
         for _ in 0..90 {
@@ -429,7 +631,7 @@ impl Hud {
         let aussen = NSView::new(mtm);
         // SAFETY: Der Name ist eine Konstante von AppKit.
         aussen.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }).as_deref());
-        an(&aussen.widthAnchor().constraintEqualToConstant(BREIT + 48.0));
+        an(&aussen.widthAnchor().constraintEqualToConstant(Form::default().breit() + 48.0));
         an(&aussen.heightAnchor().constraintEqualToConstant(HOCH + 48.0));
         for v in [&**g, &**buehne] {
             v.setTranslatesAutoresizingMaskIntoConstraints(false);
@@ -461,11 +663,11 @@ fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
 }
 
 /// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
-fn platz_fuer(fund: Option<Fund>, mass: f64) -> Option<Platz> {
+fn platz_fuer(fund: Option<Fund>, groesse: (f64, f64)) -> Option<Platz> {
     let mtm = MainThreadMarker::new()?;
     let u = umgebung(fund, mtm);
     let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
-    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT * mass, HOCH * mass)))
+    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, groesse))
 }
 
 define_class!(
@@ -473,12 +675,13 @@ define_class!(
     #[unsafe(super(NSView, NSResponder, NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "VellumReif"]
+    #[ivars = Cell<f64>]
     struct Reif;
 
     impl Reif {
         #[unsafe(method(drawRect:))]
         fn zeichnen(&self, _: NSRect) {
-            reif(self.bounds());
+            reif(self.bounds(), self.ivars().get());
         }
     }
 
@@ -487,22 +690,31 @@ define_class!(
 
 /// Der Reif auf dem Glas: ein kühler Schleier, der den Untergrund nur noch als Schimmer durchlässt, feines Korn und oben eine
 /// Lichtkante. Er ist eine Spur dunkler als Weiß, sonst verschwände die Anzeige auf einer weißen Seite.
-fn reif(r: NSRect) {
+/// `matt` geht von 0 (gar kein Reif) bis 1.
+fn reif(r: NSRect, matt: f64) {
+    if matt <= 0.0 {
+        return;
+    }
     let form = |ein: f64| {
         let k = NSRect::new(NSPoint::new(r.origin.x + ein, r.origin.y + ein), NSSize::new(r.size.width - 2.0 * ein, r.size.height - 2.0 * ein));
         NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(k, k.size.height / 2.0, k.size.height / 2.0)
     };
     let verlauf = |unten: (u32, f64), oben: (u32, f64), f: &NSBezierPath| {
-        let farbe = |(w, a): (u32, f64)| rgb(w).colorWithAlphaComponent(a);
+        let farbe = |(w, a): (u32, f64)| rgb(w).colorWithAlphaComponent(a * matt);
         if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &farbe(unten), &farbe(oben)) {
             g.drawInBezierPath_angle(f, 90.0);
         }
     };
     // Die Ecken schneidet das Glas.
     let ganz = NSBezierPath::bezierPathWithRect(r);
-    verlauf((0xdde1ee, 0.80), (0xf6f8fd, 0.80), &ganz);
-    korn().setFill();
-    ganz.fill();
+    verlauf((0xdde1ee, 0.86), (0xf6f8fd, 0.86), &ganz);
+    if let Some(c) = NSGraphicsContext::currentContext().map(|c| c.CGContext()) {
+        CGContext::save_g_state(Some(&c));
+        CGContext::set_alpha(Some(&c), matt);
+        korn().setFill();
+        ganz.fill();
+        CGContext::restore_g_state(Some(&c));
+    }
     let ring = form(1.0);
     ring.appendBezierPath(&form(2.0));
     ring.setWindingRule(NSWindingRule::EvenOdd);
@@ -531,24 +743,13 @@ fn korn() -> Retained<NSColor> {
     KORN.with(Clone::clone)
 }
 
-/// Das Glas unter der Linie. Milchglas ist das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
-/// die Farbe des Untergrunds an, auf Weiß wird es ein trübes Grau.
-fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retained<NSView> {
-    // SAFETY: vorgesehener Initialisierer von NSView.
-    let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(())), initWithFrame: r] };
-    reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-    let inhalt = if glas == Glas::Milch {
-        reif.addSubview(inhalt);
-        &**reif
-    } else {
-        inhalt
-    };
+/// Das Glas unter allem: das klare Glas von macOS 26, davor das Material der Systemanzeigen. Matt macht es erst der Reif in `inhalt`,
+/// so geht es stufenlos.
+fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> {
     if AnyClass::get(c"NSGlassEffectView").is_some() {
         let g = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), r);
         g.setCornerRadius(r.size.height / 2.0);
-        if glas == Glas::Klar {
-            g.setStyle(NSGlassEffectViewStyle::Clear);
-        }
+        g.setStyle(NSGlassEffectViewStyle::Clear);
         g.setContentView(Some(inhalt));
         return Retained::into_super(g);
     }

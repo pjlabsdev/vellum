@@ -14,7 +14,7 @@
 //!   vellum-validate bilder ORDNER
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate affe SAAT SCHRITTE                                   (klickt zufällig durch die Oberfläche, neben dem Bildschirm)
-//!   vellum-validate film ORDNER                                           (die Diktatanzeige Bild für Bild)
+//!   vellum-validate film ORDNER [linie|balken|mikrofon|kreis]              (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
 //!   vellum-validate glas ORDNER                                           (die Diktatanzeige über Weiß, Dunkel und Bunt)
 //!   vellum-validate auswerten SATZ.tsv ERGEBNIS.jsonl...
@@ -146,7 +146,12 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("word") if a.len() == 2 => a[1].parse().map_err(|_| "Prozessnummer fehlt".to_string()).and_then(vellum::mac::word::probe),
         #[cfg(target_os = "macos")]
-        Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
+        Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1]), Default::default()),
+        #[cfg(target_os = "macos")]
+        Some("film") if a.len() == 3 => match vellum::einstellungen::Form::ALLE.into_iter().find(|f| format!("{f:?}").eq_ignore_ascii_case(&a[2])) {
+            Some(f) => vellum::ui::film::drehen(Path::new(&a[1]), f),
+            None => Err("Form: linie, balken, mikrofon oder kreis".into()),
+        },
         #[cfg(target_os = "macos")]
         Some("glas") if a.len() == 2 => vellum::ui::glasprobe::aufnehmen(Path::new(&a[1])),
         _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|stimmen|diktate|bilder|fenster|affe|film|word|glas|zahlen|auswerten …".into()),

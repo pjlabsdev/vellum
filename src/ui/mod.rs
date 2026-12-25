@@ -14,7 +14,7 @@ pub mod platzprobe;
 pub mod popover;
 pub mod seiten;
 
-use crate::einstellungen::{Glas, Groesse, Modus};
+use crate::einstellungen::{Form, Groesse, Modus};
 use crate::sprache::Sprache;
 use std::rc::Rc;
 
@@ -43,7 +43,9 @@ pub enum Aktion {
     Sprachbefehle(bool),
     OhneFuellwoerter(bool),
     Anzeige(bool),
-    Glas(Glas),
+    Form(Form),
+    /// Wie matt das Glas ist, und ob der Regler losgelassen wurde.
+    Frost(u8, bool),
     Groesse(Groesse),
     Anmeldung(bool),
     VerlaufFuehren(bool),
