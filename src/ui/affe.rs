@@ -341,7 +341,7 @@ pub fn ziehen() -> Result<(), String> {
 pub fn leiste() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
     app.finishLaunching();
     let s = RefCell::new(bilder::stand(Zustand::OhneModell));
     (s.borrow_mut().seite, s.borrow_mut().bedienungshilfen) = (Seite::Diktat, false);
@@ -352,9 +352,9 @@ pub fn leiste() -> Result<(), String> {
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
     f.zeigen(&s.borrow(), &tun);
+    // macOS lässt immer eine Ecke auf dem Bildschirm stehen.
+    f.fenster.setAlphaValue(0.0);
     f.fenster.orderFrontRegardless();
-    // Beim Zeigen holt macOS das Fenster auf den Bildschirm, deshalb erst danach.
-    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     let warten = || {
         let uhr = Instant::now();
         while uhr.elapsed().as_secs_f64() < 0.3 {
@@ -375,12 +375,18 @@ pub fn leiste() -> Result<(), String> {
         let r = liste.rectOfRow(zeile);
         let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
         let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
-        // Das Loslassen liegt schon bereit, wenn die Liste nach dem Drücken darauf wartet.
-        maus(NSEventType::LeftMouseUp).inspect(|e| app.postEvent_atStart(e, false));
         // Nicht über das Fenster: Steht es nicht vorn, nimmt macOS den ersten Klick nur, um es nach vorn zu holen, und das soll die Prüfung nicht tun.
         // SAFETY: Das Fenster hält beide Ansichten während der ganzen Prüfung.
         let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(unsafe { v.superview() }.map_or(wo, |o| o.convertPoint_fromView(wo, None))));
-        maus(NSEventType::LeftMouseDown).zip(getroffen).inspect(|(e, v)| v.mouseDown(e));
+        if let (Some(v), Some(ab), Some(auf)) = (getroffen, maus(NSEventType::LeftMouseDown), maus(NSEventType::LeftMouseUp)) {
+            // Die Liste wartet nach dem Drücken selbst auf das Loslassen, die Flächen bekommen es wie gewohnt danach.
+            app.postEvent_atStart(&auf, false);
+            v.mouseDown(&ab);
+            // SAFETY: Konstante von Foundation.
+            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::LeftMouseUp, None, unsafe { NSDefaultRunLoopMode }, true) {
+                v.mouseUp(&e);
+            }
+        }
         warten()
     };
     let tippen = |zeichen: &str, code: u16| {
