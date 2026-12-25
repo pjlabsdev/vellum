@@ -138,7 +138,7 @@ fn pegel(mtm: MainThreadMarker, s: &Stand, breit: f64, hoch: f64) -> Option<Reta
 }
 
 /// Das laufende oder letzte Diktat: womit und wohin, der Pegel und der Text.
-fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -> Retained<Flaeche> {
+fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, gross: bool) -> Retained<Flaeche> {
     let modelle = if s.e.genau && s.genaues_modell { "Parakeet Ultra und Cohere 2" } else { "Parakeet Ultra" };
     let (zeichen, titel, wert) = match (s.lage.zustand, &s.lage.ziel) {
         (Zustand::Aufnahme, Some(app)) => ("waveform", modelle, format!("Schreibt in {app}")),
@@ -149,8 +149,9 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -
     };
     let kopf = kachelkopf(mtm, (zeichen, Farbe::Violett), titel, &wert);
     let mut oben: Vec<Retained<NSView>> = vec![Retained::into_super(kopf), luft(mtm)];
-    if let Some(k) = pegel(mtm, s, 96.0, 24.0) {
-        oben.push(Retained::into_super(k));
+    if s.lage.zustand == Zustand::Aufnahme {
+        // Im Hauptfenster steht der Pegel schon groß in der Kachel darüber.
+        oben.extend(pegel(mtm, s, 96.0, 24.0).filter(|_| !gross).map(Retained::into_super));
     } else if !s.lage.text.is_empty() {
         let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
         let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
@@ -177,7 +178,8 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64) -
 
 /// Kachel mit großer Zahl: wie schnell der letzte Text da war, beim Sprechen der Pegel.
 fn tempokachel(mtm: MainThreadMarker, s: &Stand) -> Retained<Flaeche> {
-    let kopf = reihe(mtm, &[&kreis(mtm, "speedometer", Some(Farbe::Tuerkis), 28.0, 13.0), &text(mtm, "Tempo", Schrift::ZeileMittel, true)], 8.0);
+    let (sym, farbe, titel) = if s.lage.zustand == Zustand::Aufnahme { ("waveform", Farbe::Rot, "Aufnahme") } else { ("speedometer", Farbe::Tuerkis, "Tempo") };
+    let kopf = reihe(mtm, &[&kreis(mtm, sym, Some(farbe), 28.0, 13.0), &text(mtm, titel, Schrift::ZeileMittel, true)], 8.0);
     let (wert, satz) = match (tempo(s), s.lage.zustand) {
         (Some(ms), _) => (grosswert(mtm, &ms, "ms"), "vom Ende bis zum Text"),
         (None, Zustand::Aufnahme) => (grosswert(mtm, "Hört zu", ""), "bis du fertig bist"),
@@ -238,7 +240,7 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, spalten: usize) -> Vec<R
 /// Alles zwischen Kopf und Menü, `breit` Punkte breit. Im Hauptfenster (`gross`) stehen mehr Kacheln nebeneinander.
 pub fn mitte(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, gross: bool) -> Vec<Retained<NSView>> {
     let mut mitte = hinweise(mtm, h, s, tun, breit);
-    let diktat = (!s.lage.text.is_empty() || matches!(s.lage.zustand, Zustand::Aufnahme | Zustand::Erkennt)).then(|| Retained::into_super(diktat(mtm, h, s, tun, breit)));
+    let diktat = (!s.lage.text.is_empty() || matches!(s.lage.zustand, Zustand::Aufnahme | Zustand::Erkennt)).then(|| Retained::into_super(diktat(mtm, h, s, tun, breit, gross)));
     if gross {
         mitte.push(Retained::into_super(gleich_breit(mtm, &[&tempokachel(mtm, s), &modi(mtm, s, tun, GROSS)], 8.0)));
         mitte.extend(diktat);
