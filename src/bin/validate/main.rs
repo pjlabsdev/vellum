@@ -14,6 +14,8 @@
 //!   vellum-validate film ORDNER                                           (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
 //!   vellum-validate auswerten SATZ.tsv ERGEBNIS.jsonl...
+//!
+//! `VELLUM_SPRACHE` legt die Sprache fest, etwa „Englisch“ oder „Automatisch“; sonst Deutsch.
 use std::collections::BTreeMap;
 use std::path::Path;
 use vellum::wer::{abstand, normal};

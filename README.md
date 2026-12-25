@@ -2,6 +2,8 @@
 
 Local dictation for macOS (Apple Silicon), written in Rust. Hold the shortcut, speak, and the text appears in whatever app has the keyboard focus. Speech recognition runs on the Mac; audio and transcripts are not uploaded.
 
+Pick the language you dictate in on the "Diktat" page: German (default), English, French, Italian, Spanish, Portuguese, Dutch, Polish or Greek, or let the models guess it. With a fixed language, words appear while you speak only once they fit that language; foreign words and names still work. The number, command and filler rules below apply to German only.
+
 Spoken numbers become digits: "null Komma eins neun null" is written as 0,190, while "ein Haus" stays words.
 
 Text appears while you speak. In Microsoft Word, Vellum uses Word's own scripting interface to read and replace only the passage it wrote itself; macOS asks once whether Vellum may control Word (later under Privacy & Security, Automation). In apps that reveal nothing about their text, such as remote desktops, Vellum only appends and never deletes.
@@ -19,7 +21,7 @@ Models and test data are not part of this repository. The app downloads its mode
 
 ## Install
 
-Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Intel Macs are not supported. Vellum has been tested on one Mac so far, an M5 with macOS 27.3. The interface is in German and the models are chosen and measured for German.
+Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Intel Macs are not supported. Vellum has been tested on one Mac so far, an M5 with macOS 27.3. The interface is in German and the models are chosen and measured for German; the other languages have only been tried with synthetic voices.
 
 1. Download [Vellum.dmg](https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg) and drag Vellum 2 to Applications.
 2. The app is not notarized by Apple, so macOS blocks the first start. Open it once, then go to System Settings, Privacy & Security, scroll down and click **Open Anyway**.
