@@ -1,0 +1,14 @@
+name: Vorschau
+on: { push: { branches: [vorschau-pille-temp] } }
+permissions: { contents: read }
+jobs:
+  bilder:
+    runs-on: macos-26-intel
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.99.0
+      - run: cargo build --locked --bin vellum-validate
+      - run: |
+          V=./target.nosync/debug/vellum-validate
+          perl -e 'alarm 60; exec @ARGV' "$V" regler 2>&1 | cut -c1-300

@@ -297,7 +297,7 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     };
     let farbe = |da: bool| if da { Farbe::Gruen } else { Farbe::Orange };
     let mikrofon = s.mikrofon == Freigabe::Erteilt;
-    let bild = NSImageView::imageViewWithImage(&NSApplication::sharedApplication(mtm).applicationIconImage().unwrap_or_default(), mtm);
+    let bild = NSImageView::imageViewWithImage(&NSImage::new(), mtm);
     bild.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
     bild.setAccessibilityElement(false);
     breite(&bild, 56.0);
