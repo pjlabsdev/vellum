@@ -17,6 +17,8 @@ pub struct Parakeet {
     ton: Feld,
     ton_laenge: Feld,
     klang: Modell,
+    /// Dasselbe für kürzere Aufnahmen, das kürzeste zuerst: Rahmen im Spektrum, Klangteil und sein Eingang.
+    kurz: Vec<(usize, Modell, Feld)>,
     tdt: Tdt,
     worte: Wortschatz,
     sprache: Sprache,
@@ -49,11 +51,20 @@ impl Parakeet {
             ton: Feld::neu(&[1, FENSTER], Typ::F32)?,
             ton_laenge: Feld::neu(&[1], Typ::I32)?,
             klang: klang?,
+            kurz: Vec::new(),
             tdt: tdt.map_err(kaputt)??,
             worte: worte.map_err(kaputt)??,
             sprache: Sprache::Automatisch,
             eingestimmt: None,
         })
+    }
+
+    pub fn kurz_laden(&mut self, ordner: &Path, sekunden: usize, einheit: Einheit) -> Result<(), String> {
+        let rahmen = sekunden * 100 + 1;
+        let klang = Modell::laden(&ordner.join("Encoder.mlmodelc"), einheit)?;
+        self.kurz.push((rahmen, klang, Feld::neu(&[1, BAENDER, rahmen], Typ::F32)?));
+        self.kurz.sort_by_key(|k| k.0);
+        Ok(())
     }
 
     /// Legt fest, was gesprochen wird. Kostet nur beim Wechsel etwas.
@@ -101,8 +112,19 @@ impl Parakeet {
         self.klangbild(&feld, &laenge)
     }
 
-    fn klangbild(&self, mel: &Feld, laenge: &Feld) -> Result<Vec<f32>, String> {
-        let [klang, laenge] = self.klang.rechnen(&[("mel", mel), ("mel_length", laenge)], ["encoder", "encoder_length"])?;
+    fn klangbild(&mut self, mel: &Feld, laenge: &Feld) -> Result<Vec<f32>, String> {
+        let noetig = laenge.i32()[0].max(0) as usize;
+        let (modell, mel) = match self.kurz.iter_mut().find(|k| noetig <= k.0) {
+            Some((n, modell, feld)) => {
+                let (von, nach) = (mel.schritte()[1], feld.schritte()[1]);
+                for (z, q) in feld.f32_mut().chunks_mut(nach).zip(mel.f32().chunks(von)) {
+                    z[..*n].copy_from_slice(&q[..*n]);
+                }
+                (&*modell, &*feld)
+            }
+            None => (&self.klang, mel),
+        };
+        let [klang, laenge] = modell.rechnen(&[("mel", mel), ("mel_length", laenge)], ["encoder", "encoder_length"])?;
         let gueltig = (laenge.i32()[0].max(0) as usize).min(klang.form()[2]);
         let schritte = klang.schritte().to_vec();
         let quelle = klang.f32();
