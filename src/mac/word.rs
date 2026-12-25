@@ -204,6 +204,30 @@ pub fn probe(pid: i32) -> Result<(), String> {
             w.text(0, 19);
             einzeln.push((a, uhr.elapsed().as_secs_f64() * 1000.0 - a));
         }
+        // VERSUCH
+        let ber = |a: usize, b: usize| w.senden(b"sWRD", b"1430", &[(DIREKT, &w.dokument), (code(b"5263"), &zahl(a)), (code(b"5264"), &zahl(b))]);
+        let r = ber(3, 7)?.ok_or("x")?;
+        println!("Bereich: {r:?}");
+        let ms = |name: &str, f: &dyn Fn()| { let mut z: Vec<f64> = (0..25).map(|_| { let u = Instant::now(); f(); u.elapsed().as_secs_f64() * 1000.0 }).collect(); z.sort_by(f64::total_cmp); println!("{name}: {:.1} ms (kürzeste {:.1})", z[12], z[0]); };
+        ms("nur Bereich", &|| { let _ = ber(3, 7); });
+        let i = w.inhalt(3, 7)?;
+        ms("Inhalt lesen, Bereich schon da", &|| { let _ = w.lesen(&i); });
+        ms("Name des Programms", &|| { let _ = eigenschaft(b"pnam", None).and_then(|n| w.lesen(&n)); });
+        let g = |n| w.grenze(n).unwrap();
+        ms("sieben gleichzeitig", &|| std::thread::scope(|s| {
+            for _ in 0..7 { s.spawn(|| { let ziel = NSAppleEventDescriptor::descriptorWithProcessIdentifier(pid); let e = NSAppleEventDescriptor::appleEventWithEventClass_eventID_targetDescriptor_returnID_transactionID(code(b"core"), code(b"getd"), Some(&ziel), -1, 0);
+                let sel = eigenschaft(b"2903", Some(&*eigenschaft(b"sele", None).unwrap())).unwrap();
+                e.setParamDescriptor_forKeyword(&sel, DIREKT); e.sendEventWithOptions_timeout_error(NSAppleEventSendOptions::WaitForReply | NSAppleEventSendOptions::NeverInteract, 1.0).unwrap(); }); }
+        }));
+        let liste = NSAppleEventDescriptor::listDescriptor();
+        liste.insertDescriptor_atIndex(&g(b"2903"), 1); liste.insertDescriptor_atIndex(&g(b"2905"), 2); liste.insertDescriptor_atIndex(&i, 3);
+        println!("Liste: {:?}", w.lesen(&liste));
+        println!("Eigenschaften: {:?}", eigenschaft(b"pALL", Some(&*eigenschaft(b"sele", None)?)).and_then(|p| w.lesen(&p)));
+        for (a, b, t) in [(19, 19, "neu"), (19, 22, "längeres Wort"), (24, 28, "x"), (19, 29, ""), (0, 5, "Fremd")] {
+            w.ersetzen(a, b, t)?;
+            println!("ersetzt {a}..{b} durch {t:?}: Cursor {:?}", w.auswahl());
+        }
+        w.cursor(19)?;
         einzeln.sort_by(|a, b| a.0.total_cmp(&b.0));
         println!("Auswahl {:.1} ms, Text (nach Auswahl sortiert) {:.1} ms", einzeln[25].0, einzeln[25].1);
         let dokument = w.dokument.clone();
