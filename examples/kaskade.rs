@@ -47,7 +47,7 @@ fn jetzt(a: &A) -> Lauf {
 }
 
 #[derive(Clone, Copy)]
-struct P { f: usize, tau: f64, gap: f64, max: f64, best: usize, reif: f64, erst: usize, sofort: f64, mitte: f64 }
+struct P { f: usize, tau: f64, gap: f64, max: f64, best: usize, reif: f64, erst: usize, sofort: f64, anf: f64, cs: f64 }
 
 fn kaskade(a: &A, p: P) -> Lauf {
     let mut l = Lauf { bild: vec![], genau: 0, schnell: 0 };
@@ -69,6 +69,9 @@ fn kaskade(a: &A, p: P) -> Lauf {
         let pau = a.pause.get(s.bis / 1280).copied().unwrap_or(false);
         if pau { if !warp { l.genau += 1; offen = Some((i, t + 0.062)); zuletzt_genau = t; } warp = true; continue; }
         warp = false;
+        if zeigt.is_empty() && p.anf > 0.0 && offen.is_none() && t >= zuletzt_genau + p.anf - 0.01 && !s.s.trim().is_empty() {
+            l.genau += 1; offen = Some((i, t + 0.062)); zuletzt_genau = t;
+        }
         let takt = if zeigt.is_empty() { p.erst } else { p.f };
         if s.bis < letzt + takt * 1280 { continue; }
         letzt = s.bis; gz = s.bis; l.schnell += 1;
@@ -129,15 +132,15 @@ fn main() {
         println!("{name:44} Wort {:4.0} {:5.0} {:5.0} Mittel {:4.0} | erstes {:4.0} | weg {:3.0} % | genau {:.2}/s schnell {:.2}/s | {k:4.0} ms/s", q(0.5), q(0.75), q(0.9), lat.iter().sum::<f64>() / lat.len() as f64 * 1000.0, zuerst[zuerst.len() / 2] * 1000.0, 100.0 * weg as f64 / lang as f64, ng as f64 / sek, ns as f64 / sek);
     };
     bericht("2.10.0".into(), &jetzt, 22.0);
-    let mut p = P { f: 3, tau: 0.5, gap: 0.48, max: 9.0, best: 2, reif: 0.16, erst: 2, sofort: 2.0, mitte: 0.0 };
+    let mut p = P { f: 3, tau: 0.5, gap: 0.48, max: 9.0, best: 2, reif: 0.16, erst: 2, sofort: 2.0, anf: 0.0, cs: 22.0 };
     let mut n = 0;
     for z in std::env::args().skip(2) {
         n += 1;
         for kv in z.split(',') {
             let (k, v) = kv.split_once('=').unwrap();
             let v: f64 = v.parse().unwrap();
-            match k { "f" => p.f = v as usize, "tau" => p.tau = v, "gap" => p.gap = v, "max" => p.max = v, "best" => p.best = v as usize, "reif" => p.reif = v, "erst" => p.erst = v as usize, "sofort" => p.sofort = v, "mitte" => p.mitte = v, _ => panic!("{k}") }
+            match k { "f" => p.f = v as usize, "tau" => p.tau = v, "gap" => p.gap = v, "max" => p.max = v, "best" => p.best = v as usize, "reif" => p.reif = v, "erst" => p.erst = v as usize, "sofort" => p.sofort = v, "anf" => p.anf = v, "cs" => p.cs = v, _ => panic!("{k}") }
         }
-        bericht(format!("{n} {z}"), &|a| kaskade(a, p), 14.0);
+        bericht(format!("{n} {z}"), &|a| kaskade(a, p), p.cs);
     }
 }
