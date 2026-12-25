@@ -65,6 +65,7 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-uebersicht-aufnahme", Seite::Uebersicht, &|s| (s.lage.zustand, s.lage.text, s.lage.ziel, s.lage.ton) = (Zustand::Aufnahme, BEISPIEL.into(), Some("TextEdit".into()), Some(stimme())));
     dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
     dazu("seite-diktat", Seite::Diktat, &|_| {});
+    dazu("seite-diktat-durchsichtig", Seite::Diktat, &|s| s.e.glas = crate::einstellungen::Glas::Klar);
     dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (true, false));
     dazu("seite-verlauf", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.to_vec()));
     dazu("seite-verlauf-lang", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect()));

@@ -140,6 +140,7 @@ pub fn platz(u: &Umgebung, schirm: Kasten, (b, h): (f64, f64)) -> Platz {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::einstellungen::Groesse;
     const SCHIRM: Kasten = Kasten { x: 0.0, y: 60.0, b: 1512.0, h: 890.0 };
     const PILLE: (f64, f64) = (144.0, 40.0);
 
@@ -155,13 +156,16 @@ mod tests {
             z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
             (z >> 33) as f64 / (1u64 << 31) as f64 * bis
         };
-        for _ in 0..20_000 {
+        for i in 0..20_000 {
+            let m = Groesse::ALLE[i % 3].mass();
+            let pille = (PILLE.0 * m, PILLE.1 * m);
+            let (quer, hoch) = (pille.0 + 16.0, pille.1 + 20.0);
             let f = Kasten::neu(wurf(1600.0) - 100.0, wurf(1000.0) - 50.0, 20.0 + wurf(1500.0), 14.0 + wurf(900.0));
             let u = Umgebung { feld: Some(f), marke: None, maus: (wurf(1512.0), wurf(982.0)) };
-            let p = platz(&u, SCHIRM, PILLE);
+            let p = platz(&u, SCHIRM, pille);
             assert!(p.kasten.darin(&SCHIRM), "{u:?} {p:?}");
             let Some(f) = f.schnitt(&SCHIRM) else { continue };
-            let passt = f.x - SCHIRM.x > 160.0 || SCHIRM.x + SCHIRM.b - f.x - f.b > 160.0 || f.y - SCHIRM.y > 60.0 || SCHIRM.y + SCHIRM.h - f.y - f.h > 60.0;
+            let passt = f.x - SCHIRM.x > quer || SCHIRM.x + SCHIRM.b - f.x - f.b > quer || f.y - SCHIRM.y > hoch || SCHIRM.y + SCHIRM.h - f.y - f.h > hoch;
             assert!(!passt || p.kasten.schnitt(&f).is_none(), "{u:?} {p:?}");
             assert!(!passt || !stoert(&p, &u) || u.feld != Some(f), "gleich wieder weg: {u:?} {p:?}");
         }

@@ -13,7 +13,7 @@ pub mod platzprobe;
 pub mod popover;
 pub mod seiten;
 
-use crate::einstellungen::Modus;
+use crate::einstellungen::{Glas, Groesse, Modus};
 use std::rc::Rc;
 
 /// Alles, was ein Klick auslösen kann. Die Ansichten kennen nur das, nicht den Ablauf dahinter.
@@ -40,6 +40,8 @@ pub enum Aktion {
     Sprachbefehle(bool),
     OhneFuellwoerter(bool),
     Anzeige(bool),
+    Glas(Glas),
+    Groesse(Groesse),
     Anmeldung(bool),
     VerlaufFuehren(bool),
     Aufbewahrung(u32),
