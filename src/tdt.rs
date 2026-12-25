@@ -83,6 +83,11 @@ impl Spur {
         Self { anfang, da: Vec::new(), stellen: Vec::new() }
     }
 
+    pub fn vergessen(&mut self) {
+        self.da.clear();
+        self.stellen.clear();
+    }
+
     fn gedaechtnis(&self, n: usize) -> &Zustand {
         n.checked_sub(1).map_or(&self.anfang, |i| &self.da[i].1)
     }
@@ -294,5 +299,8 @@ mod tests {
             leer += spur.stellen.len() - soll.len();
         }
         assert!(stuecke > 10 && leer > 10, "{stuecke} {leer}");
+        spur.vergessen();
+        assert!(spur.da.is_empty() && spur.stellen.is_empty());
+        assert_eq!(t.nachlesen(&klang[..14 * KLANG], &mut spur), t.lesen(&klang[..14 * KLANG], &mut t.anfang()));
     }
 }

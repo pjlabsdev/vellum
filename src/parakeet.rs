@@ -141,6 +141,15 @@ impl Parakeet {
         self.kurz.as_mut().map_or(&mut self.voll, |k| &mut k.0).bereitstellen();
     }
 
+    /// Nach einem Diktat bleibt weder Ton noch Gelesenes im Speicher, auch nicht bis zum nächsten.
+    pub fn vergessen(&mut self) {
+        self.ton.leeren();
+        if let Some(k) = &mut self.kurz {
+            k.1.leeren();
+        }
+        self.spur.iter_mut().chain(&mut self.eingestimmt).for_each(Spur::vergessen);
+    }
+
     /// Gibt frei, was lange niemand gebraucht hat. `false`, solange noch etwas geladen ist.
     pub fn ruhen(&mut self) -> bool {
         let kurz = self.kurz.as_mut().is_none_or(|k| k.0.ruhen(KURZ_BEHALTEN));

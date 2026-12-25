@@ -207,7 +207,12 @@ impl Arbeiter {
         self.laden();
         while let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) {
             match b {
-                Befehl::Start if self.erkenner.is_some() => self.diktieren(),
+                Befehl::Start if self.erkenner.is_some() => {
+                    self.diktieren();
+                    if let Some(p) = &mut self.erkenner {
+                        p.vergessen();
+                    }
+                }
                 Befehl::Neu(e) => {
                     if e.genau && !self.e.genau {
                         self.genau.vorbereiten();
