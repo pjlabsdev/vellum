@@ -5,7 +5,7 @@ use super::einfuegen::{self, KeinFeld};
 use super::tasten::Tasten;
 use super::vorspiel;
 use super::genau::{Genau, Zuhoeren};
-use crate::anhang::Anhang;
+use crate::anhang::{Anhang, VORLAEUFIG, VORLAEUFIG_GENAU};
 use crate::{abschluss, befehle};
 use crate::coreml::Einheit;
 use crate::einstellungen::Einstellungen;
@@ -27,12 +27,16 @@ const TAKT: Duration = Duration::from_millis(80);
 /// So oft wird nach einem Diktat nachgesehen, ob ein Modell lange genug geruht hat.
 const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
 const ATEM: Duration = Duration::from_millis(8);
+/// Schreibt das genaue Modell selbst mit, hört das schnelle nur noch so oft: für den Vergleich am Ende und als Entwurf.
+const NEBENBEI: usize = 16_000 * 32 / 100;
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
 /// Kommt so lange kein Ton, wird das Mikrofon neu gestartet. Kopfhörer mit Bluetooth brauchen am Anfang bis zu zwei Sekunden.
 const VERSTUMMT: Duration = Duration::from_secs(3);
 /// Hat macOS die Aufnahme angehalten, etwa weil ein Mikrofon an- oder abgesteckt wurde, geht es schon nach dieser Zeit weiter.
 const ANGEHALTEN: Duration = Duration::from_millis(300);
+/// So viele Wörter mehr als das Doppelte des schnellen Textes darf das genaue Modell mitten im Satz schreiben. Das schnelle hinkt etwas nach.
+const UEBERSCHUSS: usize = 6;
 const MIKROFON_WEG: &str = "Das Mikrofon ist weg, was du jetzt sagst, fehlt.";
 /// Kürzere Aufnahmen sind ein versehentlicher Druck, kein Diktat.
 const MINDESTENS: usize = 16_000 * 3 / 10;
@@ -360,6 +364,7 @@ impl Arbeiter {
         let mut pause: Option<(usize, f32, usize)> = None;
         // Der zuletzt gehörte Text und ob ein Befehl an seinem Ende noch wartet.
         let (mut gezeigt, mut wartet) = (String::new(), false);
+        let mut takt_bis = naechster;
         // Wird macOS mit dem Einrichten fertig, während ein langes Diktat läuft, hört das genaue Modell es von vorn nach.
         let mut kommt_noch = zuhoeren.is_none() && self.genau.richtet_ein();
         loop {
@@ -378,6 +383,22 @@ impl Arbeiter {
                 Err(RecvTimeoutError::Timeout) => {}
             }
             let beginn = Instant::now();
+            if let Some((bis, genau)) = zuhoeren.as_mut().and_then(Zuhoeren::mitgehoert) {
+                let genau = aufbereiten(&self.e, &genau);
+                // Verrennt sich das genaue Modell, schreibt es viel mehr, als zu hören war.
+                let n = |t: &str| t.split_whitespace().count();
+                if self.e.live && n(&genau) <= 2 * n(&m.text()) + UEBERSCHUSS
+                    && let Some(t) = m.mitgehoert(bis, genau, !web)
+                {
+                    wartet = true;
+                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, true), VORLAEUFIG_GENAU);
+                    gezeigt = t;
+                }
+            }
+            if beginn < takt_bis {
+                naechster = if zuhoeren.as_ref().is_some_and(Zuhoeren::hoert_mit) { (Instant::now() + ATEM).min(takt_bis) } else { takt_bis };
+                continue;
+            }
             if kommt_noch && !self.genau.richtet_ein() {
                 kommt_noch = false;
                 *zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
@@ -399,14 +420,19 @@ impl Arbeiter {
             };
             // In einer Pause ändert sich nach ein paar Ständen nichts mehr; dann ruht das Modell.
             let ruht = pause.is_some_and(|p| p.2 > GENUG || m.bis() >= p.0);
-            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht {
+            // Das genaue Modell zuerst, denn beide teilen sich die Neural Engine.
+            if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
+                z.mitten(&samples, &m.text());
+            }
+            let nebenbei = m.genau_dabei(laenge) && laenge < gehoert + NEBENBEI;
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && !nebenbei {
                 match self.erkennen(m, &samples) {
                     Ok(frisch) => {
                         (gehoert, fehler) = (laenge, 0);
                         // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
-                        if let Some(t) = m.anzeige(frisch, !web || pause.is_some()) {
+                        if let Some(t) = m.anzeige(laenge, frisch, !web || pause.is_some()) {
                             wartet = pause.is_none();
-                            self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet), pause.is_some() && zuhoeren.is_none());
+                            self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet), if pause.is_some() && zuhoeren.is_none() { 0 } else { VORLAEUFIG });
                             gezeigt = t;
                         }
                     }
@@ -416,7 +442,7 @@ impl Arbeiter {
             // In der Pause ist klar, dass hinter dem Befehl nichts mehr kommt.
             if wartet && pause.is_some() {
                 wartet = false;
-                self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false), zuhoeren.is_none());
+                self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false), if zuhoeren.is_none() { 0 } else { VORLAEUFIG });
             }
             // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
@@ -426,21 +452,23 @@ impl Arbeiter {
                     && let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau))
                 {
                     wartet = false;
-                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
+                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), 0);
+                    gezeigt.clone_from(&genau);
                     m.festlegen(bis, genau);
                 }
             }
             let takt = if ruht && zuhoeren.as_ref().is_some_and(Zuhoeren::wartet) { ATEM } else { TAKT };
-            naechster = (beginn + takt).max(Instant::now() + ATEM);
+            takt_bis = (beginn + takt).max(Instant::now() + ATEM);
+            naechster = if zuhoeren.as_ref().is_some_and(Zuhoeren::hoert_mit) { Instant::now() + ATEM } else { takt_bis };
         }
     }
 
-    /// `fest`: In einer Pause bestätigt, daran ändert sich höchstens am Ende des Diktats noch etwas.
-    fn mitschrift_setzen(&mut self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str, fest: bool) {
+    /// `offen`: So viele Wörter am Ende können sich noch ändern. Bei 0 hat eine Pause alles bestätigt.
+    fn mitschrift_setzen(&mut self, sitzung: &mut Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, t: &str, offen: usize) {
         self.zeigen(|l| l.text = t.into());
         if let Some(a) = self.anhang.as_mut() {
             // Scheitert es, bleibt der Text in der Vorschau, und am Ende steht dort, dass er nicht ganz eingefügt ist.
-            let _ = a.mitschreiben(t, fest);
+            let _ = a.mitschreiben(t, offen);
             return;
         }
         // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.

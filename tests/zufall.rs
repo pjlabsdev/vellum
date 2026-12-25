@@ -122,7 +122,7 @@ fn angehaengtes_wird_nie_geloescht() {
         let mut vorher = String::new();
         for _ in 0..z.zahl(8) {
             let (t, fest) = (z.text(30), z.zahl(2) == 0);
-            b.mitschreiben(&t, fest).unwrap();
+            b.mitschreiben(&t, if fest { 0 } else { 12 }).unwrap();
             let ist = inhalt(&f);
             assert!(ist.starts_with(&vorher), "{vorher:?} wurde {ist:?}");
             vorher = ist;

@@ -56,7 +56,7 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
             let mut a = Anhang::neu(s);
             for t in SCHRITTE.into_iter().filter(|t| SCHRITTE[5].starts_with(t)) {
                 let uhr = Instant::now();
-                a.mitschreiben(t, true).map_err(|e| format!("„{t}“ {e:?}, {}", einfuegen::befund()))?;
+                a.mitschreiben(t, 0).map_err(|e| format!("„{t}“ {e:?}, {}", einfuegen::befund()))?;
                 zeiten.push(format!("{:.1}", uhr.elapsed().as_secs_f64() * 1000.0));
                 std::thread::sleep(Duration::from_millis(80));
             }

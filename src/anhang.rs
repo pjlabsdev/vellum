@@ -5,7 +5,9 @@ use crate::live::{Ende, Sitzung, Zielfeld};
 use crate::wer::abstand;
 
 /// So viele Wörter am Ende kann das schnelle Modell noch ändern. Meist kommt vorher eine Pause, und das genaue legt alles fest.
-const VORLAEUFIG: usize = 12;
+pub const VORLAEUFIG: usize = 12;
+/// Beim genauen Modell mitten im Satz sind es weniger: In 99 von 100 Ständen bleiben alle bis auf die letzten vier.
+pub const VORLAEUFIG_GENAU: usize = 5;
 /// So weit zurück wird verglichen. Mehr ist nicht nötig, um die Stelle wiederzufinden.
 const RUECKBLICK: usize = 40;
 const SATZZEICHEN: [char; 7] = ['.', ',', ';', ':', '?', '!', '…'];
@@ -60,10 +62,10 @@ impl<F: Zielfeld> Anhang<F> {
         self.0.hat_text()
     }
 
-    /// Ein Zwischenstand. `fest` heißt, dass eine Pause ihn bestätigt hat; sonst warten die letzten Wörter noch.
-    pub fn mitschreiben(&mut self, text: &str, fest: bool) -> Result<(), Ende> {
+    /// Ein Zwischenstand. Die letzten `offen` Wörter warten noch; 0 heißt, dass eine Pause ihn bestätigt hat.
+    pub fn mitschreiben(&mut self, text: &str, offen: usize) -> Result<(), Ende> {
         let w = woerter(text);
-        let n = if fest { w.len() } else { w.len().saturating_sub(VORLAEUFIG) };
+        let n = w.len().saturating_sub(offen);
         let Some((ort, wort)) = n.checked_sub(1).map(|i| w[i]) else { return Ok(()) };
         // Ob dort ein Satz endet, zeigt erst, was danach kommt.
         self.fertig(&text[..ort + wort.trim_end_matches(SATZZEICHEN).len()])
@@ -123,11 +125,11 @@ mod tests {
     fn haengt_nur_an() {
         let f = Blind::default();
         let mut a = Anhang::neu(Sitzung::beginnen(f.clone()).unwrap());
-        a.mitschreiben("Heute prüfen wir", false).unwrap();
+        a.mitschreiben("Heute prüfen wir", VORLAEUFIG).unwrap();
         assert!(!a.hat_text());
-        a.mitschreiben("Heute prüfen wir die Größe.", true).unwrap();
+        a.mitschreiben("Heute prüfen wir die Größe.", 0).unwrap();
         assert_eq!(*f.0.borrow(), "Heute prüfen wir die Größe");
-        a.mitschreiben("Heute prüfen wir die Größe, und zwar von eins zwei drei vier fünf sechs sieben acht neun zehn", false).unwrap();
+        a.mitschreiben("Heute prüfen wir die Größe, und zwar von eins zwei drei vier fünf sechs sieben acht neun zehn", VORLAEUFIG).unwrap();
         assert_eq!(*f.0.borrow(), "Heute prüfen wir die Größe, und");
         a.fertig("Heute prüfe ich die Größe, und zwar jetzt.").unwrap();
         assert_eq!(*f.0.borrow(), "Heute prüfen wir die Größe, und zwar jetzt.");

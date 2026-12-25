@@ -9,6 +9,8 @@ use crate::wortschatz::{Wortschatz, Zerleger};
 use crate::zuschneiden::{ordner_fuer, rahmen, zuschneiden};
 use half::slice::HalfFloatSliceExt;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 /// Längen der Fenster in Sekunden. Wie lang jemand spricht, ist dem Klangteil gleich, es zählt nur das Fenster. Die Neural Engine hat
@@ -45,6 +47,8 @@ pub struct CohereGross {
     worte: Wortschatz,
     zerleger: Zerleger,
     pub dauer: Dauer,
+    /// Gesetzt, wenn den Text niemand mehr braucht. Dann bleibt der Wortteil aus und das Wichtigere kommt früher dran.
+    pub hinfaellig: Option<Arc<AtomicBool>>,
 }
 
 impl CohereGross {
@@ -64,6 +68,7 @@ impl CohereGross {
             worte: Wortschatz::cohere(&liste)?,
             zerleger: Zerleger::laden(&liste)?,
             dauer: Dauer::default(),
+            hinfaellig: None,
         })
     }
 
@@ -115,6 +120,9 @@ impl CohereGross {
         let uhr = Instant::now();
         let [k, v] = h.rechnen(&ein, &maske)?;
         self.dauer.klang = ms(uhr);
+        if self.hinfaellig.as_ref().is_some_and(|h| h.load(Ordering::Relaxed)) {
+            return Err("Nicht mehr gebraucht.".into());
+        }
         let uhr = Instant::now();
         let klang = auspacken(&k, &v, gueltig);
         self.dauer.quer = ms(uhr);
