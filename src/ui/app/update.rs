@@ -104,7 +104,7 @@ impl Haupt {
         } else if gescheitert {
             "Diese Version ließ sich hier schon einmal nicht starten."
         } else {
-            "Vellum lädt sie, prüft die Signatur und startet einmal neu."
+            "Vellum lädt die Version, prüft die Signatur und startet einmal neu."
         };
         self.update_melden(Update::Neu(f.version.clone(), satz.into()));
         self.fund.replace(Some(f));
