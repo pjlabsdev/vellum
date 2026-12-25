@@ -177,6 +177,11 @@ fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
     befehle::ausfuehren(gehoert, deutsch && e.sprachbefehle, deutsch && e.ohne_fuellwoerter, offen)
 }
 
+/// Aus dem, was ein Modell hörte, der Text am Ende des Diktats.
+pub fn fertig(e: &Einstellungen, gehoert: &str) -> String {
+    ausfuehren(e, &aufbereiten(e, gehoert), false)
+}
+
 /// Alle Teile des Modells liegen vor.
 pub fn modell_da(ordner: &Path) -> bool {
     ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
