@@ -33,6 +33,8 @@ fn erlaubt(k: Kombination) -> bool {
 
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
+        let (glas, groesse) = (self.e.borrow().glas, self.e.borrow().groesse);
+        self.hud.einrichten(glas, groesse);
         self.hud.zeigen(b);
         self.hud_bis.set((!matches!(b, Bild::Hoert | Bild::Erkennt)).then(|| Instant::now() + Duration::from_millis(1200)));
         self.takten();
@@ -106,6 +108,17 @@ impl Haupt {
                 }
             }
             Aktion::Seite(seite) => self.fenster_zeigen(seite),
+            Aktion::Zurueck | Aktion::Vor => {
+                if let Some(seite) = self.fenster.get().filter(|_| self.fenster_offen.get()).and_then(|f| f.blaettern(a == Aktion::Vor)) {
+                    self.fenster_zeigen(seite);
+                }
+            }
+            Aktion::Suchen => {
+                self.fenster_zeigen(Seite::Verlauf);
+                if let Some(f) = self.fenster.get() {
+                    f.suchen();
+                }
+            }
             Aktion::Suche(t) => {
                 self.suche.replace(t);
                 self.neu_zeichnen();
@@ -139,6 +152,8 @@ impl Haupt {
             Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
             Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),
+            Aktion::Glas(g) => self.aendern(|e| e.glas = g),
+            Aktion::Groesse(g) => self.aendern(|e| e.groesse = g),
             Aktion::Anmeldung(an) => {
                 // SAFETY: betrifft nur diese App.
                 let r = unsafe {

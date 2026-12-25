@@ -1,4 +1,4 @@
-//! Oberfläche nach dem Vorbild von TorBar: Systemschrift, SF Symbols, native Steuerelemente, Violett als einzige eigene Farbe.
+//! Oberfläche nach dem Vorbild des Studio Monitor: Systemschrift, SF Symbols, native Steuerelemente, flache Kacheln, die Akzentfarbe des Systems.
 pub mod app;
 pub mod bausteine;
 pub mod bilder;
@@ -8,11 +8,12 @@ pub mod glasprobe;
 pub mod flaeche;
 pub mod hud;
 pub mod kurve;
+pub mod leiste;
 pub mod platzprobe;
 pub mod popover;
 pub mod seiten;
 
-use crate::einstellungen::Modus;
+use crate::einstellungen::{Glas, Groesse, Modus};
 use crate::sprache::Sprache;
 use std::rc::Rc;
 
@@ -24,6 +25,11 @@ pub enum Aktion {
     Modus(Modus),
     Kopieren(String),
     Seite(Seite),
+    /// Zur vorigen Seite oder wieder vor.
+    Zurueck,
+    Vor,
+    /// Setzt die Schreibmarke in die Suche im Verlauf.
+    Suchen,
     Beenden,
     Mikrofon,
     Bedienungshilfen,
@@ -36,6 +42,8 @@ pub enum Aktion {
     Sprachbefehle(bool),
     OhneFuellwoerter(bool),
     Anzeige(bool),
+    Glas(Glas),
+    Groesse(Groesse),
     Anmeldung(bool),
     VerlaufFuehren(bool),
     Aufbewahrung(u32),

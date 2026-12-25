@@ -14,6 +14,38 @@ pub enum Modus {
     Umschalten,
 }
 
+/// Woraus die kleine Diktatanzeige ist.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Glas {
+    #[default]
+    Milch,
+    /// Durchsichtig: Der Untergrund bleibt zu erkennen.
+    Klar,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Groesse {
+    Klein,
+    #[default]
+    Mittel,
+    Gross,
+}
+
+impl Groesse {
+    pub const ALLE: [Self; 3] = [Self::Klein, Self::Mittel, Self::Gross];
+
+    /// Maßstab der Anzeige; die Höhen bleiben gerade Zahlen, damit die Kanten scharf sind.
+    pub fn mass(self) -> f64 {
+        match self {
+            Self::Klein => 0.8,
+            Self::Mittel => 1.0,
+            Self::Gross => 1.35,
+        }
+    }
+}
+
 /// Tastencode nach Ort auf der Tastatur und die Zusatztasten (Bits von `NSEventModifierFlags`).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Kombination {
@@ -41,6 +73,8 @@ pub struct Einstellungen {
     /// „äh“ und „ähm“ weglassen.
     pub ohne_fuellwoerter: bool,
     pub anzeige: bool,
+    pub glas: Glas,
+    pub groesse: Groesse,
     /// Symbol im Dock auch dann, wenn das Hauptfenster zu ist.
     pub dock: bool,
     pub verlauf: bool,
@@ -59,6 +93,8 @@ impl Default for Einstellungen {
             sprachbefehle: true,
             ohne_fuellwoerter: true,
             anzeige: true,
+            glas: Glas::Milch,
+            groesse: Groesse::Mittel,
             dock: true,
             verlauf: true,
             aufbewahrung: 30,
@@ -96,13 +132,13 @@ mod tests {
     fn hin_und_zurueck_und_beschaedigt() {
         let o = dateien::testordner("einstellungen");
         assert_eq!(Einstellungen::laden(&o).unwrap(), Einstellungen::default());
-        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, aufbewahrung: 0, ..Default::default() };
+        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, glas: Glas::Klar, groesse: Groesse::Gross, aufbewahrung: 0, ..Default::default() };
         e.sichern(&o).unwrap();
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12,"auswahl":true}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
         // Schalter früherer Fassungen, hier der für die Korrektur, stören nicht.
-        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
+        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.glas == Glas::Milch && t.groesse == Groesse::Mittel && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
     }

@@ -1,6 +1,7 @@
 //! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
 use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
+use crate::einstellungen::{Glas, Groesse};
 use crate::mac::aufnahme::Ton;
 use crate::mac::ort::{Beobachter, Fund};
 use crate::platz::{self, Kasten, Platz, Umgebung};
@@ -80,6 +81,7 @@ pub struct Ablauf {
     uhr: f64,
     pegel: Pegel,
     ruhig: bool,
+    glas: Glas,
 }
 
 impl Ablauf {
@@ -127,6 +129,9 @@ define_class!(
             // Mitte und Seiten der Linie: das Violett der App.
             let [mitte, seite] = [0x9a6bea, 0x6a3bb4].map(rgb);
             let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe();
+            if a.glas == Glas::Klar {
+                hof(&c, &b);
+            }
             for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
                 faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
             }
@@ -179,6 +184,20 @@ fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen
     CGContext::restore_g_state(Some(c));
 }
 
+/// Weißer Hof unter Linie und Zeichen. Auf klarem Glas trennt er sie von jedem Untergrund: Auf Hell trägt die Farbe, auf Dunkel der Hof.
+fn hof(c: &CGContext, b: &bewegung::Bild) {
+    let weiss = NSColor::whiteColor();
+    for (breiter, deckt) in [(7.0, 0.16), (4.5, 0.28), (2.2, 0.75)] {
+        for l in b.linien.iter().filter(|l| l.deckkraft > 0.01) {
+            faden(c, &Linie { dicke: l.dicke + breiter, deckkraft: l.deckkraft * deckt, ..l.clone() }, [&weiss; 3], b.zeichen);
+        }
+        if b.tupfer > 0.01 {
+            weiss.colorWithAlphaComponent(deckt).setFill();
+            kreis((0.0, -6.6), 1.7 * b.tupfer + breiter / 2.0).fill();
+        }
+    }
+}
+
 /// Heller Punkt mit weichem Schein.
 fn licht((ort, deckkraft): ((f64, f64), f64), schein: &NSColor, kern: &NSColor) {
     let p = NSPoint::new(ort.0, ort.1);
@@ -215,6 +234,8 @@ impl Buehne {
 
 pub struct Hud {
     fenster: Retained<NSPanel>,
+    /// Größe gegenüber `BREIT` und `HOCH`.
+    mass: Cell<f64>,
     buehne: Retained<Buehne>,
     zeigt: Cell<Option<Bild>>,
     /// Zeitpunkt, zu dem das Fenster erschien oder zu gehen begann.
@@ -249,9 +270,24 @@ impl Hud {
         let buehne = Buehne::neu(mtm);
         buehne.setFrame(r);
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        f.setContentView(Some(&grund(mtm, &buehne, r)));
+        f.setContentView(Some(&grund(mtm, &buehne, r, Glas::Milch)));
         let jetzt = Instant::now();
-        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, mass: Cell::new(1.0), buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+    }
+
+    /// Glas und Größe nach den Einstellungen. Was gerade zu sehen ist, bleibt, wie es ist.
+    pub fn einrichten(&self, g: Glas, groesse: Groesse) {
+        if self.fenster.isVisible() {
+            return;
+        }
+        let m = groesse.mass();
+        let anders = self.mass.replace(m) != m;
+        if std::mem::replace(&mut self.buehne.ivars().borrow_mut().glas, g) != g || anders {
+            let r = NSRect::new(NSPoint::ZERO, NSSize::new(BREIT * m, HOCH * m));
+            self.fenster.setContentSize(r.size);
+            self.buehne.setFrame(r);
+            self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.buehne, r, g)));
+        }
     }
 
     pub fn zeigen(&self, b: Bild) {
@@ -273,7 +309,7 @@ impl Hud {
             let fund = b.fund(GEDULD);
             self.beobachter.replace(Some(b));
             self.fund.set(fund);
-            self.platz.set(platz_fuer(fund));
+            self.platz.set(platz_fuer(fund, self.mass.get()));
             if let Some(p) = self.platz.get() {
                 self.ort.set(unten(&p.kasten));
             }
@@ -317,7 +353,7 @@ impl Hud {
             let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
             let u = umgebung(fund, self.fenster.mtm());
             if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
-                self.platz.set(platz_fuer(fund));
+                self.platz.set(platz_fuer(fund, self.mass.get()));
             }
         }
         let Some(p) = self.platz.get() else { return };
@@ -329,13 +365,14 @@ impl Hud {
 
     fn setzen(&self) {
         let a = self.buehne.ivars().borrow();
-        let breite = a.bild().map_or(BREIT, |b| b.breite);
+        let m = self.mass.get();
+        let breite = a.bild().map_or(BREIT, |b| b.breite) * m;
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
         // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
         let y = if self.platz.get().is_some_and(|p| p.oben) { -y } else { y };
         let o = self.ort.get();
-        let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH));
+        let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH * m));
         // Das Fenster nur anfassen, wenn sich etwas bewegt: Das ist der teure Teil.
         if self.fenster.frame() != soll {
             self.fenster.setFrame_display(soll, false);
@@ -352,14 +389,16 @@ impl Hud {
     }
 
     /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
-    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, mitte: NSPoint) -> Retained<NSPanel> {
+    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, glas: Glas, groesse: Groesse, mitte: NSPoint) -> Retained<NSPanel> {
         let h = Self::neu(mtm);
+        h.einrichten(glas, groesse);
         h.buehne.wechseln(b);
         let mut breite = 0.0;
         for _ in 0..90 {
             breite = h.buehne.weiter(1.0 / 60.0, 0.7);
         }
-        h.fenster.setFrame_display(NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - HOCH / 2.0), NSSize::new(breite, HOCH)), true);
+        let (breite, hoch) = (breite * groesse.mass(), HOCH * groesse.mass());
+        h.fenster.setFrame_display(NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - hoch / 2.0), NSSize::new(breite, hoch)), true);
         h.fenster
     }
 
@@ -413,11 +452,11 @@ fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
 }
 
 /// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
-fn platz_fuer(fund: Option<Fund>) -> Option<Platz> {
+fn platz_fuer(fund: Option<Fund>, mass: f64) -> Option<Platz> {
     let mtm = MainThreadMarker::new()?;
     let u = umgebung(fund, mtm);
     let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
-    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT, HOCH)))
+    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT * mass, HOCH * mass)))
 }
 
 define_class!(
@@ -483,17 +522,25 @@ fn korn() -> Retained<NSColor> {
     KORN.with(Clone::clone)
 }
 
-/// Milchglas: das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
+/// Das Glas unter der Linie. Milchglas ist das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
 /// die Farbe des Untergrunds an, auf Weiß wird es ein trübes Grau.
-fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> {
+fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retained<NSView> {
     // SAFETY: vorgesehener Initialisierer von NSView.
     let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(())), initWithFrame: r] };
     reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-    reif.addSubview(inhalt);
+    let inhalt = if glas == Glas::Milch {
+        reif.addSubview(inhalt);
+        &**reif
+    } else {
+        inhalt
+    };
     if AnyClass::get(c"NSGlassEffectView").is_some() {
         let g = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), r);
-        g.setCornerRadius(HOCH / 2.0);
-        g.setContentView(Some(&reif));
+        g.setCornerRadius(r.size.height / 2.0);
+        if glas == Glas::Klar {
+            g.setStyle(NSGlassEffectViewStyle::Clear);
+        }
+        g.setContentView(Some(inhalt));
         return Retained::into_super(g);
     }
     let g = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), r);
@@ -501,10 +548,10 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> 
     g.setState(NSVisualEffectState::Active);
     g.setWantsLayer(true);
     if let Some(l) = g.layer() {
-        l.setCornerRadius(HOCH / 2.0);
+        l.setCornerRadius(r.size.height / 2.0);
         l.setMasksToBounds(true);
     }
-    g.addSubview(&reif);
+    g.addSubview(inhalt);
     Retained::into_super(g)
 }
 

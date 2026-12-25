@@ -1,7 +1,7 @@
-//! Die Seiten des Hauptfensters. Sie füllen eine Spalte fester Breite; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
+//! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
-use crate::einstellungen::{AUFBEWAHRUNG, Modus};
+use crate::einstellungen::{AUFBEWAHRUNG, Glas, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::sprache::Sprache;
@@ -13,18 +13,30 @@ use objc2_foundation::{NSDate, NSDateFormatter, NSDateFormatterStyle};
 
 /// Mehr Einträge auf einmal machen den Aufbau träge; ältere bleiben gespeichert.
 const HOECHSTENS: usize = 200;
-/// Breite der Spalte.
-pub const SPALTE: f64 = 540.0;
+/// Breite der Spalte im Fenster, wie es zuerst aufgeht.
+pub const SPALTE: f64 = 620.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
-pub const ALLE: [(Seite, &str, &str, Farbe); 6] = [
-    (Seite::Uebersicht, "Übersicht", "house.fill", Farbe::Akzent),
-    (Seite::Diktat, "Diktat", "mic.fill", Farbe::Rot),
-    (Seite::Verlauf, "Verlauf", "clock.fill", Farbe::Orange),
-    (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill", Farbe::Tuerkis),
-    (Seite::Modelle, "Modelle", "cpu", Farbe::Blau),
-    (Seite::Allgemein, "Allgemein", "gearshape.fill", Farbe::Grau),
+pub const ALLE: [(Seite, &str, &str); 6] = [
+    (Seite::Uebersicht, "Übersicht", "square.grid.2x2.fill"),
+    (Seite::Diktat, "Diktat", "mic.fill"),
+    (Seite::Verlauf, "Verlauf", "clock.fill"),
+    (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill"),
+    (Seite::Modelle, "Modelle", "cpu"),
+    (Seite::Allgemein, "Allgemein", "gearshape.fill"),
 ];
+
+/// Überschriften der Seitenleiste und wie viele Seiten darunter stehen.
+pub const GRUPPEN: [(&str, usize); 3] = [("Diktieren", 3), ("Erkennung", 2), ("Vellum", 1)];
+
+/// Wie viele Dinge auf einer Seite noch zu erledigen sind.
+pub fn offen(s: &Stand, seite: Seite) -> usize {
+    match seite {
+        Seite::Allgemein => (s.mikrofon != Freigabe::Erteilt) as usize + !s.bedienungshilfen as usize,
+        Seite::Modelle => (s.lage.zustand == Zustand::OhneModell) as usize,
+        _ => 0,
+    }
+}
 
 pub fn name(seite: Seite) -> &'static str {
     ALLE.iter().find(|a| a.0 == seite).map_or("", |a| a.1)
@@ -65,13 +77,16 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
         Seite::Allgemein => allgemein(mtm, h, s, tun),
     });
     let teile: Vec<&NSView> = teile.iter().map(|t| &**t).collect();
-    let v = volle_spalte(mtm, &teile, 12.0);
-    breite(&v, SPALTE);
-    Retained::into_super(v)
+    Retained::into_super(volle_spalte(mtm, &teile, 12.0))
+}
+
+/// Kopf einer Seite mit farbiger Symbolkachel.
+fn kopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, satz: &str, rechts: Option<&NSView>) -> Retained<NSView> {
+    seitenkopf(mtm, &zeichen(mtm, bild.0, bild.1, 44.0, 12.0, 21.0), titel, satz, rechts, SPALTE)
 }
 
 fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
-    let kopf = popover::kopf(mtm, s);
+    let kopf = popover::kopf(mtm, s, false);
     let laeuft = s.lage.zustand == Zustand::Aufnahme;
     let oben = if laeuft || s.lage.zustand == Zustand::Bereit {
         let t = tun.clone();
@@ -83,17 +98,17 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile 
         kopf
     };
     let mut teile = vec![oben];
-    teile.extend(popover::mitte(mtm, h, s, tun, SPALTE));
+    teile.extend(popover::mitte(mtm, h, s, tun, SPALTE, true));
     teile
 }
 
 fn klein(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
-    Retained::into_super(Retained::into_super(absatz(mtm, t, Schrift::Unterzeile, true, SPALTE)))
+    Retained::into_super(Retained::into_super(absatz(mtm, t, Schrift::Unterzeile, true, SPALTE - 24.0)))
 }
 
 /// Überschrift über einer Fläche.
 fn abschnitt(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
-    Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&text(mtm, t, Schrift::Betont, false), 6.0, 2.0, -4.0))
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&text(mtm, t, Schrift::Betont, false), 8.0, 12.0, -4.0))
 }
 
 /// Zeilen auf einer gemeinsamen Fläche, durch feine Linien getrennt.
@@ -113,18 +128,18 @@ fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
 
 /// Farbige Symbolkachel, Titel, Erklärung und rechts das Steuerelement, das `platz` Punkte braucht.
 fn zeile(mtm: MainThreadMarker, bild: (&str, Farbe), worte: (&str, &str), rechts: Option<(&NSControl, f64)>) -> Retained<NSView> {
-    let k = zeichen(mtm, bild.0, bild.1, 26.0, 7.0, 13.0);
-    let breit = SPALTE - 24.0 - 36.0 - rechts.map_or(0.0, |r| r.1 + 10.0);
-    let worte = spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Unterzeile, true, breit)], 1.0);
-    let links = reihe(mtm, &[&k, &worte], 10.0);
-    let luft = luft(mtm);
-    let mut teile: Vec<&NSView> = vec![&links, &luft];
-    if let Some((r, _)) = rechts {
+    let k = zeichen(mtm, bild.0, bild.1, 22.0, 6.0, 11.0);
+    if let Some((r, _)) = rechts.filter(|r| r.0.downcast_ref::<NSSwitch>().is_some()) {
         r.setControlSize(NSControlSize::Small);
-        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
-        teile.push(r);
     }
-    Retained::into_super(reihe(mtm, &teile, 0.0))
+    // Beschriftungen von Knöpfen sind verschieden lang, `platz` ist nur das Mindeste.
+    let breit = SPALTE - 24.0 - 32.0 - rechts.map_or(0.0, |r| r.1.max(r.0.fittingSize().width) + 12.0);
+    let worte = volle_spalte(mtm, &[&text(mtm, worte.0, Schrift::Koerper, false), &absatz(mtm, worte.1, Schrift::Zeile, true, breit)], 1.0);
+    let r = fuellzeile(mtm, &k, &worte, rechts.map(|r| &**r.0), 10.0);
+    if rechts.is_some() {
+        r.setCustomSpacing_afterView(12.0, &worte);
+    }
+    Retained::into_super(r)
 }
 
 fn schalterzeile(mtm: MainThreadMarker, h: &Halter, tun: &Tun, bild: (&str, Farbe), worte: (&str, &str), an: bool, aktion: fn(bool) -> Aktion) -> Retained<NSView> {
@@ -166,22 +181,34 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let modus = wahl(mtm, h, "Auslösen", &["Halten".into(), "Umschalten".into()], (s.e.modus == Modus::Umschalten) as usize, move |i| t(Aktion::Modus(if i == 0 { Modus::Halten } else { Modus::Umschalten })));
     let satz = if s.e.modus == Modus::Halten { "Vellum hört zu, solange du die Tasten hältst" } else { "Einmal drücken startet, noch einmal beendet" };
     let t = tun.clone();
+    let glas = wahl(mtm, h, "Glas der Anzeige", &["Milchglas".into(), "Durchsichtig".into()], (s.e.glas == Glas::Klar) as usize, move |i| t(Aktion::Glas(if i == 0 { Glas::Milch } else { Glas::Klar })));
+    let t = tun.clone();
+    let jetzt = Groesse::ALLE.iter().position(|g| *g == s.e.groesse).unwrap_or(1);
+    let groesse = wahl(mtm, h, "Größe der Anzeige", &["Klein".into(), "Mittel".into(), "Groß".into()], jetzt, move |i| t(Aktion::Groesse(Groesse::ALLE[i.min(2)])));
+    glas.setEnabled(s.e.anzeige);
+    groesse.setEnabled(s.e.anzeige);
+    let satz_glas = if s.e.glas == Glas::Milch { "Hell und matt, hebt sich überall gleich ab" } else { "Zeigt, was darunter liegt" };
+    let t = tun.clone();
     let sprachen = Sprache::ALLE.map(|s| s.name().to_string());
     let sprache = wahl(mtm, h, "Sprache", &sprachen, Sprache::ALLE.iter().position(|x| *x == s.e.sprache).unwrap_or(0), move |i| t(Aktion::Sprache(Sprache::ALLE[i])));
     let deutsch = s.e.sprache == Sprache::Deutsch;
     let satz_sprache = if s.e.sprache == Sprache::Automatisch { "Verwechselt am Anfang manchmal die Sprache" } else { "Fremdwörter und Namen gehen trotzdem" };
     let nur_deutsch = |satz| if deutsch { satz } else { "Gibt es nur auf Deutsch" };
-    let genau = ("checkmark.seal.fill", Farbe::Akzent);
+    let genau = ("checkmark.seal.fill", Farbe::Violett);
     let genau = match s.laedt_genaues_modell {
         Some(a) => zeile(mtm, genau, ("Genau hören", &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)), None),
         None if s.genaues_modell => schalterzeile(mtm, h, tun, genau, ("Genau hören", "Am Ende hört ein zweites, größeres Modell noch einmal hin"), s.e.genau, Aktion::Genau),
         None => knopfzeile(mtm, h, tun, genau, ("Genau hören", "Braucht das genaue Modell, einmalig 1,7 GB"), "Laden", Aktion::GenauesModellHolen),
     };
+    let t = tun.clone();
+    let hoert = schalter(mtm, h, "Vellum hört auf die Tasten", s.aktiv, move |an| t(Aktion::Aktiv(an)));
+    let titel = if s.aktiv { format!("Vellum hört auf {}", s.kombination) } else { "Ausgeschaltet".into() };
     vec![
+        kopf(mtm, ("mic.fill", if s.aktiv { Farbe::Gruen } else { Farbe::Grau }), &titel, if s.aktiv { "Der Schalter gilt, bis du Vellum beendest." } else { "Die Tastenkombination tut nichts." }, Some(&hoert)),
+        abschnitt(mtm, "Tasten"),
         platte(
             mtm,
             &[
-                &schalterzeile(mtm, h, tun, ("mic.fill", Farbe::Rot), ("Vellum hört auf die Tasten", if s.aktiv { "Gilt bis zum Beenden" } else { "Die Tastenkombination tut nichts" }), s.aktiv, Aktion::Aktiv),
                 &tastenzeile(mtm, h, s, tun),
                 &zeile(mtm, ("hand.tap.fill", Farbe::Violett), ("Auslösen", satz), Some((&modus, 120.0))),
             ],
@@ -198,7 +225,14 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             ],
         ),
         abschnitt(mtm, "Anzeige"),
-        platte(mtm, &[&schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige)]),
+        platte(
+            mtm,
+            &[
+                &schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige),
+                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas der Anzeige", satz_glas), Some((&glas, 120.0))),
+                &zeile(mtm, ("arrow.up.left.and.arrow.down.right", Farbe::Violett), ("Größe der Anzeige", "Gilt ab dem nächsten Diktat"), Some((&groesse, 120.0))),
+            ],
+        ),
     ]
 }
 
@@ -209,7 +243,13 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     };
     let farbe = |da: bool| if da { Farbe::Gruen } else { Farbe::Orange };
     let mikrofon = s.mikrofon == Freigabe::Erteilt;
+    let bild = NSImageView::imageViewWithImage(&NSApplication::sharedApplication(mtm).applicationIconImage().unwrap_or_default(), mtm);
+    bild.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+    bild.setAccessibilityElement(false);
+    breite(&bild, 44.0);
+    hoehe(&bild, 44.0);
     vec![
+        seitenkopf(mtm, &bild, "Vellum", &format!("Version {}, PJ Labs. Alles rechnet auf diesem Mac.", s.fassung), None, SPALTE),
         platte(
             mtm,
             &[
@@ -227,7 +267,6 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         ),
         abschnitt(mtm, "Daten"),
         platte(mtm, &[&knopfzeile(mtm, h, tun, ("folder.fill", Farbe::Blau), ("Ordner von Vellum", "Modelle, Einstellungen und der verschlüsselte Verlauf"), "Im Finder zeigen", Aktion::OrdnerZeigen)]),
-        klein(mtm, &format!("Vellum {} · PJ Labs · Alles rechnet auf diesem Mac.", s.fassung)),
     ]
 }
 
@@ -239,15 +278,21 @@ fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         None => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nBereit, {groesse}")), "Löschen …", Aktion::ModellLoeschen(weg)),
     };
     let schnell = s.lage.zustand != Zustand::OhneModell;
+    let (sym, farbe, titel) = match (schnell, s.genaues_modell) {
+        _ if s.laedt_modell.is_some() || s.laedt_genaues_modell.is_some() => ("arrow.down", Farbe::Blau, "Ein Modell wird geladen"),
+        (true, true) => ("checkmark", Farbe::Gruen, "Beide Modelle sind bereit"),
+        (true, false) => ("checkmark", Farbe::Gruen, "Das schnelle Modell ist bereit"),
+        (false, _) => ("exclamationmark.triangle.fill", Farbe::Orange, "Das Sprachmodell fehlt"),
+    };
     vec![
+        kopf(mtm, (sym, farbe), titel, "Geladen wird einmal, danach arbeiten beide ohne Internet.", None),
         platte(
             mtm,
             &[
                 &modell(("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", "Schreibt mit, während du sprichst. Ohne dieses Modell geht kein Diktat.", "632 MB", schnell, s.laedt_modell, Aktion::ModellHolen, Modell::Sofort),
-                &modell(("checkmark.seal.fill", Farbe::Akzent), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Modell::Genau),
+                &modell(("checkmark.seal.fill", Farbe::Violett), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Modell::Genau),
             ],
         ),
-        klein(mtm, "Geladen wird einmal, danach arbeiten beide Modelle ohne Internet."),
         klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs."),
     ]
 }
@@ -273,16 +318,23 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
     k.setBezelColor(Some(&Farbe::Akzent.ns()));
     k.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
     let felder = gleich_breit(mtm, &[&f.von, &f.nach], 8.0);
-    let mut teile = vec![platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)])];
+    let titel = match s.e.korrekturen.len() {
+        0 => "Noch keine Einträge".into(),
+        1 => "1 Eintrag".into(),
+        n => format!("{n} Einträge"),
+    };
+    let mut teile = vec![
+        kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", None),
+        platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
+    ];
     let zeilen: Teile = s.e.korrekturen.iter().map(|e| {
         let weg = listenknopf(mtm, h, tun, "Entfernen", Aktion::KorrekturWeg(e.id.clone()));
-        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Unterzeile, true)], 1.0);
+        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Zeile, true)], 1.0);
         Retained::into_super(reihe(mtm, &[&worte, &luft(mtm), &weg], 8.0))
     }).collect();
     if !zeilen.is_empty() {
         teile.push(platte(mtm, &zeilen.iter().map(|z| &**z).collect::<Vec<_>>()));
     }
-    teile.push(klein(mtm, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen."));
     teile
 }
 
@@ -296,13 +348,17 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         }
     });
     let mut oben = vec![
-        schalterzeile(mtm, h, tun, ("clock.fill", Farbe::Orange), ("Diktate merken", if s.e.verlauf { "Verschlüsselt auf diesem Mac" } else { "Nach dem Einfügen bleibt nichts zurück" }), s.e.verlauf, Aktion::VerlaufFuehren),
+        schalterzeile(mtm, h, tun, ("lock.fill", Farbe::Gruen), ("Diktate merken", if s.e.verlauf { "Verschlüsselt auf diesem Mac" } else { "Nach dem Einfügen bleibt nichts zurück" }), s.e.verlauf, Aktion::VerlaufFuehren),
         zeile(mtm, ("calendar", Farbe::Blau), ("Aufbewahren", "Ältere Diktate löscht Vellum selbst"), Some((&dauer, 120.0))),
     ];
-    let zeit = NSDateFormatter::new();
-    zeit.setDateStyle(NSDateFormatterStyle::MediumStyle);
-    zeit.setTimeStyle(NSDateFormatterStyle::ShortStyle);
-    zeit.setDoesRelativeDateFormatting(true);
+    let format = |tag, uhr| {
+        let f = NSDateFormatter::new();
+        f.setDateStyle(tag);
+        f.setTimeStyle(uhr);
+        f.setDoesRelativeDateFormatting(true);
+        f
+    };
+    let (tag, uhr) = (format(NSDateFormatterStyle::FullStyle, NSDateFormatterStyle::NoStyle), format(NSDateFormatterStyle::NoStyle, NSDateFormatterStyle::ShortStyle));
     let (alle, fehler) = match &s.eintraege {
         Ok(e) => (e.as_slice(), None),
         Err(f) => (&[][..], Some(format!("{f} Die Datei bleibt unverändert."))),
@@ -311,29 +367,44 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let anzahl = |n: usize| if n == 1 { "1 Diktat".to_string() } else { format!("{n} Diktate") };
     let satz = match fehler {
         Some(f) => f,
-        None if alle.is_empty() => "Noch keine Diktate gemerkt.".into(),
+        None if alle.is_empty() => if s.e.verlauf { "Neue Diktate erscheinen hier." } else { "Nach dem Einfügen bleibt nichts zurück." }.into(),
         None if funde.is_empty() => format!("Kein Diktat enthält „{}“.", s.suche.trim()),
         None if funde.len() > HOECHSTENS => format!("{}, die neuesten {HOECHSTENS} werden gezeigt. Ältere findest du mit der Suche.", anzahl(funde.len())),
-        None if s.suche.trim().is_empty() => anzahl(alle.len()),
+        None if s.suche.trim().is_empty() => "Verschlüsselt auf diesem Mac, die neuesten zuerst.".into(),
         None => format!("{} von {} gefunden", funde.len(), anzahl(alle.len())),
     };
     if !alle.is_empty() {
         oben.push(knopfzeile(mtm, h, tun, ("trash.fill", Farbe::Rot), ("Alle Diktate löschen", "Lässt sich nicht rückgängig machen"), "Alle löschen …", Aktion::VerlaufLoeschen));
     }
-    let mut teile = vec![platte(mtm, &oben.iter().map(|z| &**z).collect::<Vec<_>>()), klein(mtm, &satz)];
-    let zeilen: Teile = funde.iter().take(HOECHSTENS).map(|e| {
-        let wann = zeit.stringFromDate(&NSDate::dateWithTimeIntervalSinceReferenceDate(e.zeit)).to_string();
+    let titel = if alle.is_empty() { "Keine Diktate".into() } else { anzahl(alle.len()) };
+    let mut teile = vec![kopf(mtm, ("clock.fill", Farbe::Orange), &titel, &satz, None), platte(mtm, &oben.iter().map(|z| &**z).collect::<Vec<_>>())];
+    // Nach Tagen gegliedert: „Heute“, „Gestern“, dann das Datum.
+    let mut tage: Vec<(String, Teile)> = Vec::new();
+    for e in funde.iter().take(HOECHSTENS) {
+        let wann = NSDate::dateWithTimeIntervalSinceReferenceDate(e.zeit);
         let kopieren = listenknopf(mtm, h, tun, "Kopieren", Aktion::Kopieren(e.text.clone()));
         let weg = listenknopf(mtm, h, tun, "Löschen", Aktion::EintragLoeschen(e.id.clone()));
-        let oben = reihe(mtm, &[&text(mtm, &wann, Schrift::Unterzeile, true), &luft(mtm), &kopieren, &weg], 6.0);
+        let oben = reihe(mtm, &[&text(mtm, &uhr.stringFromDate(&wann).to_string(), Schrift::Zeile, true), &luft(mtm), &kopieren, &weg], 6.0);
         let worte = absatz(mtm, &e.text, Schrift::Koerper, false, SPALTE - 24.0);
         worte.setSelectable(true);
-        Retained::into_super(volle_spalte(mtm, &[&oben, &worte], 4.0))
-    }).collect();
-    if !zeilen.is_empty() {
+        let zeile = Retained::into_super(volle_spalte(mtm, &[&oben, &worte], 4.0));
+        let name = gross_vorn(&tag.stringFromDate(&wann).to_string());
+        match tage.last_mut().filter(|t| t.0 == name) {
+            Some(t) => t.1.push(zeile),
+            None => tage.push((name, vec![zeile])),
+        }
+    }
+    for (name, zeilen) in &tage {
+        teile.push(abschnitt(mtm, name));
         teile.push(platte(mtm, &zeilen.iter().map(|z| &**z).collect::<Vec<_>>()));
     }
     teile
+}
+
+/// „heute“ steht hier als Überschrift, also groß.
+fn gross_vorn(t: &str) -> String {
+    let mut z = t.chars();
+    z.next().map_or(String::new(), |c| c.to_uppercase().chain(z).collect())
 }
 
 /// Einträge mit dem Suchwort, die neuesten zuerst. Groß und klein ist gleich.

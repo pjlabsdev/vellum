@@ -1,9 +1,9 @@
-//! Wiederkehrende Teile nach TorBar: Kachel, Symbolkreis, Modusknopf, Station, Menüzeile, Hinweis.
+//! Wiederkehrende Teile nach dem Studio Monitor: Kachel, Symbolkreis, Seitenkopf, große Zahl, Menüzeile, Hinweis.
 pub use super::flaeche::{Farbe, Flaeche, Fuellung};
 pub use super::kurve::Kurve;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::{NSArray, NSEdgeInsets, NSObjectProtocol, NSSize, NSString};
 use std::cell::RefCell;
@@ -75,14 +75,17 @@ pub fn hoehe(v: &NSView, h: f64) {
 
 #[derive(Clone, Copy)]
 pub enum Schrift {
+    /// Große Zahl einer Kachel, gerundet.
+    Zahl,
+    Einheit,
     Titel,
     Koerper,
     Betont,
     Zeile,
     ZeileMittel,
     Unterzeile,
+    UnterzeileMittel,
     Klein,
-    KleinBetont,
     Winzig,
 }
 
@@ -91,18 +94,26 @@ impl Schrift {
         // SAFETY: Die Gewichte sind Konstanten von AppKit.
         let (g, w) = unsafe {
             match self {
+                Schrift::Zahl => (22.0, NSFontWeightSemibold),
+                Schrift::Einheit => (12.0, NSFontWeightMedium),
                 Schrift::Titel => (15.0, NSFontWeightSemibold),
                 Schrift::Koerper => (13.0, NSFontWeightRegular),
                 Schrift::Betont => (13.0, NSFontWeightSemibold),
                 Schrift::Zeile => (12.0, NSFontWeightRegular),
                 Schrift::ZeileMittel => (12.0, NSFontWeightMedium),
                 Schrift::Unterzeile => (11.0, NSFontWeightRegular),
+                Schrift::UnterzeileMittel => (11.0, NSFontWeightMedium),
                 Schrift::Klein => (10.0, NSFontWeightRegular),
-                Schrift::KleinBetont => (10.0, NSFontWeightSemibold),
                 Schrift::Winzig => (9.0, NSFontWeightRegular),
             }
         };
-        NSFont::systemFontOfSize_weight(g, w)
+        let f = NSFont::monospacedDigitSystemFontOfSize_weight(g, w);
+        if !matches!(self, Schrift::Zahl | Schrift::Einheit) {
+            return f;
+        }
+        // SAFETY: Konstante von AppKit.
+        let rund = f.fontDescriptor().fontDescriptorWithDesign(unsafe { NSFontDescriptorSystemDesignRounded });
+        rund.and_then(|d| NSFont::fontWithDescriptor_size(&d, g)).unwrap_or(f)
     }
 }
 
@@ -119,13 +130,39 @@ pub fn text(mtm: MainThreadMarker, t: &str, s: Schrift, leise: bool) -> Retained
     f
 }
 
-/// Text, der umbricht, höchstens `breit` Punkte breit.
+define_class!(
+    // SAFETY: Überschrieben wird nur die Größe, der Aufruf geht an die Oberklasse weiter.
+    #[unsafe(super(NSTextField, NSControl, NSView, NSResponder, NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "VellumAbsatz"]
+    struct Absatz;
+
+    impl Absatz {
+        /// Der Umbruch folgt der Breite, die das Fenster gerade lässt.
+        #[unsafe(method(setFrameSize:))]
+        fn neue_groesse(&self, g: NSSize) {
+            // SAFETY: Aufruf der Oberklasse.
+            let _: () = unsafe { msg_send![super(self), setFrameSize: g] };
+            if g.width > 0.0 && (self.preferredMaxLayoutWidth() - g.width).abs() > 0.5 {
+                self.setPreferredMaxLayoutWidth(g.width);
+            }
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Absatz {}
+);
+
+/// Text, der umbricht. `breit` gilt, bis die Anordnung die wirkliche Breite kennt.
 pub fn absatz(mtm: MainThreadMarker, t: &str, s: Schrift, leise: bool, breit: f64) -> Retained<NSTextField> {
-    let f = NSTextField::wrappingLabelWithString(&ns(t), mtm);
+    let _ = mtm;
+    // SAFETY: Die Klassenmethode erzeugt ein Objekt der Klasse, an der sie gerufen wird.
+    let f: Retained<Absatz> = unsafe { msg_send![Absatz::class(), wrappingLabelWithString: &*ns(t)] };
+    let f: Retained<NSTextField> = Retained::into_super(f);
     f.setFont(Some(&s.ns()));
     f.setTextColor(Some(&farbig(leise)));
     f.setPreferredMaxLayoutWidth(breit);
     f.setSelectable(false);
+    f.setContentCompressionResistancePriority_forOrientation(250.0, NSLayoutConstraintOrientation::Horizontal);
     f
 }
 
@@ -192,6 +229,20 @@ pub fn gleich_breit(mtm: MainThreadMarker, teile: &[&NSView], abstand: f64) -> R
     s
 }
 
+/// Zeile, in der `worte` den Platz bekommt, den die anderen Teile lassen.
+pub fn fuellzeile(mtm: MainThreadMarker, links: &NSView, worte: &NSStackView, rechts: Option<&NSView>, abstand: f64) -> Retained<NSStackView> {
+    let mut teile: Vec<&NSView> = vec![links, worte];
+    if let Some(r) = rechts {
+        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
+        r.setContentHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
+        teile.push(r);
+    }
+    worte.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+    let z = reihe(mtm, &teile, abstand);
+    z.setDistribution(NSStackViewDistribution::Fill);
+    z
+}
+
 pub fn luft(mtm: MainThreadMarker) -> Retained<NSView> {
     let v = NSView::new(mtm);
     v.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
@@ -202,7 +253,7 @@ pub fn rand(s: &NSStackView, oben: f64, seite: f64, unten: f64) {
     s.setEdgeInsets(NSEdgeInsets { top: oben, left: seite, bottom: unten, right: seite });
 }
 
-// ---------------------------------------------------------------- Teile nach TorBar
+// ---------------------------------------------------------------- Teile nach dem Studio Monitor
 
 pub fn trennlinie(mtm: MainThreadMarker) -> Retained<Flaeche> {
     let l = NSBox::new(mtm);
@@ -238,41 +289,39 @@ pub fn kachel(mtm: MainThreadMarker, sym: &str, farbe: Farbe, titel: &str, wert:
     f
 }
 
-pub fn modusknopf(mtm: MainThreadMarker, titel: &str, sym: &str, farbe: Farbe, gewaehlt: bool, tat: impl Fn() + 'static) -> Retained<Flaeche> {
-    let kreis = Flaeche::neu(mtm, if gewaehlt { Fuellung::Verlauf(farbe) } else { Fuellung::Zeigen }, 20.0);
-    mitte(&kreis, &symbol(mtm, sym, 16.0, &*if gewaehlt { NSColor::whiteColor() } else { NSColor::labelColor() }), 40.0);
-    let s = spalte(mtm, &[&kreis, &text(mtm, titel, if gewaehlt { Schrift::KleinBetont } else { Schrift::Klein }, !gewaehlt)], 5.0);
+/// Hohe Kachel mit Symbol über der Beschriftung, das Gewählte in Farbe mit Rahmen.
+pub fn wahlkachel(mtm: MainThreadMarker, titel: &str, sym: &str, farbe: Farbe, gewaehlt: bool, hoch: f64, tat: impl Fn() + 'static) -> Retained<Flaeche> {
+    let s = spalte(mtm, &[&kreis(mtm, sym, gewaehlt.then_some(farbe), 28.0, 13.0), &text(mtm, titel, if gewaehlt { Schrift::UnterzeileMittel } else { Schrift::Unterzeile }, !gewaehlt)], 5.0);
     s.setAlignment(NSLayoutAttribute::CenterX);
-    let f = Flaeche::neu(mtm, Fuellung::Leer, 10.0).mit(&s, 4.0, 4.0, 4.0);
-    f.knopf(titel, Some(gewaehlt), tat);
-    f
-}
-
-/// Eine Station auf dem Weg des Textes: Kreis mit Symbol, darunter Rolle und Name.
-pub fn station(mtm: MainThreadMarker, sym: &str, rolle: &str, name: &str, hell: bool) -> Retained<NSStackView> {
-    let f = Flaeche::neu(mtm, if hell { Fuellung::Verlauf(Farbe::Akzent) } else { Fuellung::Station }, 17.0);
-    mitte(&f, &symbol(mtm, sym, 13.0, &*if hell { NSColor::whiteColor() } else { NSColor::labelColor() }), 34.0);
-    let s = spalte(mtm, &[&f, &text(mtm, rolle, Schrift::KleinBetont, false), &text(mtm, name, Schrift::Winzig, true)], 2.0);
-    s.setCustomSpacing_afterView(4.0, &f);
-    s.setAlignment(NSLayoutAttribute::CenterX);
-    s
-}
-
-/// Zeile in der Seitenleiste des Hauptfensters.
-pub fn leistenzeile(mtm: MainThreadMarker, titel: &str, bild: (&str, Farbe), gewaehlt: bool, tat: impl Fn() + 'static) -> Retained<Flaeche> {
-    let t = text(mtm, titel, Schrift::Koerper, false);
+    let f = Flaeche::neu(mtm, Fuellung::Kachel, 14.0);
+    f.addSubview(&s);
+    an(&s.centerXAnchor().constraintEqualToAnchor(&f.centerXAnchor()));
+    an(&s.centerYAnchor().constraintEqualToAnchor(&f.centerYAnchor()));
+    hoehe(&f, hoch);
     if gewaehlt {
-        t.setTextColor(Some(&NSColor::whiteColor()));
+        f.rahmen(farbe);
     }
-    let r = reihe(mtm, &[&zeichen(mtm, bild.0, bild.1, 20.0, 5.5, 10.0), &t, &luft(mtm)], 8.0);
-    let f = Flaeche::neu(mtm, if gewaehlt { Fuellung::Farbe(Farbe::Akzent) } else { Fuellung::Leer }, 8.0).mit(&r, 5.0, 7.0, 5.0);
     f.knopf(titel, Some(gewaehlt), tat);
     f
 }
 
-pub fn mittig(t: Retained<NSTextField>) -> Retained<NSTextField> {
-    t.setAlignment(NSTextAlignment::Center);
-    t
+/// Große Zahl mit kleiner Einheit, zum Beispiel „48 ms“.
+pub fn grosswert(mtm: MainThreadMarker, zahl: &str, einheit: &str) -> Retained<NSStackView> {
+    let r = reihe(mtm, &[&text(mtm, zahl, Schrift::Zahl, false), &text(mtm, einheit, Schrift::Einheit, true)], 3.0);
+    r.setAlignment(NSLayoutAttribute::FirstBaseline);
+    r
+}
+
+/// Symbolkreis mit kleiner Überschrift und Wert, der Anfang jeder größeren Kachel.
+pub fn kachelkopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, wert: &str) -> Retained<NSStackView> {
+    reihe(mtm, &[&kreis(mtm, bild.0, Some(bild.1), 28.0, 13.0), &spalte(mtm, &[&text(mtm, titel, Schrift::Klein, true), &text(mtm, wert, Schrift::ZeileMittel, false)], 0.0)], 10.0)
+}
+
+/// Kopf einer Seite: großes Symbol, der Zustand in Worten und rechts, was man damit tun kann.
+pub fn seitenkopf(mtm: MainThreadMarker, bild: &NSView, titel: &str, satz: &str, rechts: Option<&NSView>, breit: f64) -> Retained<NSView> {
+    let breit = breit - 28.0 - 58.0 - rechts.map_or(0.0, |r| r.fittingSize().width + 14.0);
+    let worte = volle_spalte(mtm, &[&text(mtm, titel, Schrift::Titel, false), &absatz(mtm, satz, Schrift::Zeile, true, breit)], 2.0);
+    Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&fuellzeile(mtm, bild, &worte, rechts, 14.0), 14.0, 14.0, 14.0))
 }
 
 /// Hinweis auf orangem Grund, bei Bedarf mit Erklärung und dem Knopf, der hilft.
@@ -280,22 +329,25 @@ pub fn hinweis(mtm: MainThreadMarker, titel: &str, satz: Option<&str>, knopf: Op
     let s = symbol(mtm, "exclamationmark.triangle.fill", 11.0, &NSColor::systemOrangeColor());
     breite(&s, 15.0);
     let innen = breit - 24.0 - 23.0;
-    let (t, satz) = (absatz(mtm, titel, Schrift::ZeileMittel, false, innen), satz.map(|t| absatz(mtm, t, Schrift::Klein, true, innen)));
+    let (t, satz) = (absatz(mtm, titel, Schrift::ZeileMittel, false, innen), satz.map(|t| absatz(mtm, t, Schrift::Unterzeile, true, innen)));
     let mut teile: Vec<&NSView> = vec![&t];
     if let Some(t) = &satz {
         teile.push(t);
     }
     teile.extend(knopf);
     let worte = spalte(mtm, &teile, 3.0);
+    for v in std::iter::once(&t).chain(&satz) {
+        an(&v.widthAnchor().constraintEqualToAnchor(&worte.widthAnchor()));
+    }
     if knopf.is_some() && let Some(t) = &satz {
         worte.setCustomSpacing_afterView(7.0, t);
     }
-    let r = reihe(mtm, &[&s, &worte], 8.0);
+    let r = fuellzeile(mtm, &s, &worte, None, 8.0);
     r.setAlignment(NSLayoutAttribute::Top);
     Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Orange), 12.0).mit(&r, 10.0, 12.0, 10.0)
 }
 
-/// Kleiner violetter Knopf für das, was als Nächstes zu tun ist.
+/// Kleiner farbiger Knopf für das, was als Nächstes zu tun ist.
 pub fn betont(k: Retained<NSButton>) -> Retained<NSButton> {
     k.setControlSize(NSControlSize::Small);
     k.setBezelColor(Some(&Farbe::Akzent.ns()));
