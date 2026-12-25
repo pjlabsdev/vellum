@@ -304,7 +304,7 @@ impl Quelle {
 
 /// Einzug von Kopf und Hinweisen, und der von Seiten und Funden, um die sich die Auswahl legt.
 const RAND_KOPF: f64 = 0.0;
-const RAND_ZEILE: f64 = 2.0;
+const RAND_ZEILE: f64 = 2.5;
 
 pub struct Leiste {
     pub ansicht: Retained<NSView>,

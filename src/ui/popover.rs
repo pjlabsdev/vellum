@@ -222,9 +222,20 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, gross: bool) -> Vec<Reta
         kachel(mtm, sym, farbe, titel, wert, an, move || t(a.clone()))
     };
     let frei = s.mikrofon == Freigabe::Erteilt;
+    let freigabe = |da: bool| match (da, gross) {
+        (true, true) => "Erlaubt",
+        (false, true) => "Fehlt",
+        (true, false) => "Freigegeben",
+        (false, false) => "Freigeben …",
+    };
+    let live = match (gross, s.e.live) {
+        (true, an) => ("Mitschreiben", if an { "An" } else { "Aus" }),
+        (false, true) => ("Beim Sprechen", "Mitschreiben"),
+        (false, false) => ("Beim Sprechen", "Erst am Ende"),
+    };
     let genau = match s.laedt_genaues_modell {
         Some(a) => (format!("Lädt, {:.0} %", a * 100.0), true, Aktion::GenauesModellHolen),
-        None if !s.genaues_modell => ("Laden, 1,7 GB".into(), false, Aktion::GenauesModellHolen),
+        None if !s.genaues_modell => (if gross { "Laden …" } else { "Laden, 1,7 GB" }.into(), false, Aktion::GenauesModellHolen),
         None => (if s.e.genau { "An" } else { "Aus" }.to_string(), s.e.genau, Aktion::Genau(!s.e.genau)),
     };
     let worte = match s.e.korrekturen.len() {
@@ -234,11 +245,11 @@ fn kacheln(mtm: MainThreadMarker, s: &Stand, tun: &Tun, gross: bool) -> Vec<Reta
     };
     let mut paare = vec![
         [
-            k("mic.fill", if frei { Farbe::Gruen } else { Farbe::Orange }, "Mikrofon", if frei { "Freigegeben" } else { "Freigeben …" }, true, Aktion::Mikrofon),
-            k("text.cursor", if s.bedienungshilfen { Farbe::Gruen } else { Farbe::Orange }, if gross { "Schreiben" } else { "Schreiben in Apps" }, if s.bedienungshilfen { "Freigegeben" } else { "Freigeben …" }, true, Aktion::Bedienungshilfen),
+            k("mic.fill", if frei { Farbe::Gruen } else { Farbe::Orange }, "Mikrofon", freigabe(frei), true, Aktion::Mikrofon),
+            k("text.cursor", if s.bedienungshilfen { Farbe::Gruen } else { Farbe::Orange }, if gross { "Schreiben" } else { "Schreiben in Apps" }, freigabe(s.bedienungshilfen), true, Aktion::Bedienungshilfen),
         ],
         [
-            k("bolt.fill", Farbe::Blau, "Beim Sprechen", if s.e.live { "Mitschreiben" } else { "Erst am Ende" }, s.e.live, Aktion::Live(!s.e.live)),
+            k("bolt.fill", Farbe::Blau, live.0, live.1, s.e.live, Aktion::Live(!s.e.live)),
             k("checkmark.seal.fill", Farbe::Violett, "Genau hören", &genau.0, genau.1, genau.2),
         ],
         [

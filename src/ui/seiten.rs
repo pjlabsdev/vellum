@@ -122,10 +122,10 @@ fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
     for (i, z) in zeilen.iter().enumerate() {
         if i > 0 {
             let l = Flaeche::neu(mtm, Fuellung::Linie, 0.0);
-            hoehe(&l, 0.5);
+            hoehe(&l, 1.0);
             teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&l, 0.0, 10.0, 0.0)));
         }
-        teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(z, 8.0, 10.0, 8.0)));
+        teile.push(Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(z, 9.0, 10.0, 9.0)));
     }
     let teile: Vec<&NSView> = teile.iter().map(|v| &**v).collect();
     Retained::into_super(Flaeche::neu(mtm, Fuellung::Kachel, 12.0).mit(&volle_spalte(mtm, &teile, 0.0), 0.0, 0.0, 0.0))
@@ -415,8 +415,10 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         let kopieren = symbolknopf(mtm, h, "doc.on.doc", "Kopieren", tat(Aktion::Kopieren(e.text.clone())));
         let weg = symbolknopf(mtm, h, "trash", "Löschen", tat(Aktion::EintragLoeschen(e.id.clone())));
         let rechts = reihe(mtm, &[&zeit, &kopieren, &weg], 6.0);
+        rechts.setHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
         let worte = absatz(mtm, &e.text, Schrift::Koerper, false, SPALTE - 20.0 - 32.0 - 10.0 - rechts.fittingSize().width);
         worte.setSelectable(true);
+        worte.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
         let zeile = fuellzeile(mtm, &zeichen(mtm, "text.quote", Farbe::Violett, 22.0, 6.0, 11.0), &volle_spalte(mtm, &[&worte], 0.0), Some(&rechts), 10.0);
         let zeile = Retained::into_super(zeile);
         let name = gross_vorn(&tag.stringFromDate(&wann).to_string());

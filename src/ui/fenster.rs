@@ -153,30 +153,26 @@ impl Fenster {
         let (t, da) = (tun.clone(), feld.clone());
         fest.verbinden(&feld, move |_| t(Aktion::Suche(da.stringValue().to_string())));
 
-        let t = tun.clone();
-        let ziel = fest.ziel(mtm, move |g| {
-            let vor = g.downcast_ref::<NSToolbarItemGroup>().is_some_and(|g| g.selectedIndex() == 1);
-            t(if vor { Aktion::Vor } else { Aktion::Zurueck });
+        // Zwei einzelne Knöpfe in einer Gruppe: So stehen sie auf einem gemeinsamen Glas ohne Strich dazwischen.
+        let pfeile = [("chevron.left", "Zurück", Aktion::Zurueck), ("chevron.right", "Vorwärts", Aktion::Vor)].map(|(bild, name, a)| {
+            let k = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm), &ns(name));
+            k.setImage(NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(bild), Some(&ns(name))).as_deref());
+            k.setLabel(&ns(name));
+            k.setToolTip(Some(&ns(name)));
+            k.setBordered(true);
+            k.setAutovalidates(false);
+            let t = tun.clone();
+            // SAFETY: `los:` nimmt den Absender entgegen, das Ziel hält `fest`.
+            unsafe {
+                k.setTarget(Some(&fest.ziel(mtm, move |_| t(a.clone()))));
+                k.setAction(Some(sel!(los:)));
+            }
+            k
         });
-        let pfeile = ["chevron.left", "chevron.right"].map(|p| NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(p), None).unwrap_or_default());
-        // SAFETY: `los:` nimmt den Absender entgegen, das Ziel hält `fest`.
-        let blaettern = unsafe {
-            NSToolbarItemGroup::groupWithItemIdentifier_images_selectionMode_labels_target_action(
-                &ns("blaettern"),
-                &NSArray::from_retained_slice(&pfeile),
-                NSToolbarItemGroupSelectionMode::Momentary,
-                Some(&NSArray::from_retained_slice(&[ns("Zurück"), ns("Vorwärts")])),
-                Some(&ziel),
-                Some(sel!(los:)),
-                mtm,
-            )
-        };
+        let blaettern = NSToolbarItemGroup::initWithItemIdentifier(NSToolbarItemGroup::alloc(mtm), &ns("blaettern"));
+        blaettern.setSubitems(&NSArray::from_retained_slice(&pfeile));
         blaettern.setNavigational(true);
         blaettern.setAutovalidates(false);
-        for (p, name) in blaettern.subitems().iter().zip(["Zurück", "Vorwärts"]) {
-            p.setAutovalidates(false);
-            p.setToolTip(Some(&ns(name)));
-        }
 
         let w = Waechter::alloc(mtm).set_ivars(WaechterDaten { blaettern: blaettern.clone(), suche: suche.clone(), zu: Box::new(zu) });
         // SAFETY: gewöhnliches `init`.
