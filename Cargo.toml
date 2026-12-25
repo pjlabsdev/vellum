@@ -44,3 +44,7 @@ objc2-service-management = "=0.3.2"
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+[lints.clippy]
+# Der Umbau auf as_chunks träfe die heißen Rechenkerne und müsste neu gemessen werden.
+chunks_exact_to_as_chunks = "allow"
