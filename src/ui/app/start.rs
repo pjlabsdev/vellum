@@ -107,6 +107,10 @@ fn aufbauen(mtm: MainThreadMarker) {
     h.dock_richten();
     h.hauptmenue();
     h.horchen();
+    // Meldet nur Klicks in andere Apps, eigene kommen hier nicht vorbei. Er bleibt bis zum Programmende.
+    let klick = RcBlock::new(|_: NonNull<NSEvent>| einfuegen::fremder_klick());
+    let maus = NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown;
+    std::mem::forget(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(maus, &klick));
     h.neu_zeichnen();
     // Fehlen Modell oder Freigaben, zeigt die Übersicht, was zu tun ist, auch nach der Anmeldung.
     let fehlt = !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false);
