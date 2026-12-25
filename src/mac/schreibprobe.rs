@@ -3,6 +3,8 @@
 use super::einfuegen::{self, vorn};
 use crate::anhang::Anhang;
 use crate::live::{Sitzung, Zielfeld};
+use objc2_application_services::AXUIElement;
+use objc2_core_graphics::CGEventFlags;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
@@ -17,6 +19,11 @@ const SCHRITTE: [&str; 6] = [
 
 /// Was die Probe als zweites Diktat hinter das erste schreibt.
 const ANSCHLUSS: &str = "Und noch ein Satz.";
+
+const TERMINAL: &str = "com.apple.Terminal";
+/// T und W, mit der Befehlstaste.
+const NEUER_TAB: u16 = 17;
+const ZUMACHEN: u16 = 13;
 
 pub fn laufen(kennung: &str, datei: &str) {
     let mut b = String::new();
@@ -86,5 +93,33 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
         let schon = s.verschluckt().filter(|_| z.nur_hinten).ok_or_else(|| format!("Anschluss: {e:?}"))?;
         let _ = writeln!(b, "{kennung}: Anschluss verschluckt, „{schon}“ ist getippt");
     }
+    if kennung == TERMINAL { wechsel(b, z.pid) } else { Ok(()) }
+}
+
+/// Klickt jemand während des Diktats oder wechselt den Tab, darf danach nichts mehr ankommen. Der neue Tab schließt sich am Ende wieder.
+fn wechsel(b: &mut String, pid: i32) -> Result<(), String> {
+    let ziel = || einfuegen::ziel().map_err(|e| format!("Wechsel: kein Ziel: {e:?}")).and_then(|z| Sitzung::beginnen(z.feld).map_err(|e| format!("Wechsel: Beginn {e:?}")));
+    let mut s = ziel()?;
+    einfuegen::fremder_klick();
+    if s.setzen("NACH DEM KLICK").is_ok() {
+        return Err("schreibt nach einem Klick weiter".into());
+    }
+    // SAFETY: Eine beendete App führt nur zu Fehlern bei den Abfragen.
+    let app = unsafe { AXUIElement::new_application(pid) };
+    let fokus = || einfuegen::als::<AXUIElement>(&app, "AXFocusedUIElement");
+    let (mut s, vorher) = (ziel()?, fokus());
+    einfuegen::taste(pid, NEUER_TAB, CGEventFlags::MaskCommand)?;
+    std::thread::sleep(Duration::from_secs(2));
+    if fokus() == vorher || vorn().is_none_or(|v| v.pid != pid) {
+        return Err("Es ging kein neuer Tab auf".into());
+    }
+    let r = s.setzen("NACH DEM WECHSEL");
+    // Ein leerer Tab geht ohne Rückfrage zu. Steht doch etwas darin, bleibt er offen und zeigt den Fehler.
+    if r.is_ok() {
+        return Err("schreibt in den neuen Tab".into());
+    }
+    einfuegen::taste(pid, ZUMACHEN, CGEventFlags::MaskCommand)?;
+    std::thread::sleep(Duration::from_secs(1));
+    let _ = writeln!(b, "{TERMINAL}: hält nach Klick und Tabwechsel an, alter Tab wieder vorn: {}", fokus() == vorher);
     Ok(())
 }
