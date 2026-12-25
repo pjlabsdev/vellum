@@ -9,9 +9,11 @@
 const SPIEL: usize = 320;
 /// Mindestabstand der Stände mitten im Satz.
 pub const MITTEN: usize = 16_000 * 24 / 100 - SPIEL;
+/// Bis die ersten Wörter dastehen, folgen die Stände dichter: Zwei nacheinander müssen sie hören.
+pub const ANFANG: usize = 16_000 * 16 / 100 - SPIEL;
 /// Im größeren Fenster dauert ein Stand zwei- bis viermal so lang. Der nächste folgt frühestens nach diesem Vielfachen davon, so
-/// verbraucht ein langes Diktat nicht mehr als ein kurzes.
-pub const LUFT: f64 = 5.0;
+/// verbraucht ein langes Diktat kaum mehr als ein kurzes.
+pub const LUFT: f64 = 3.0;
 /// Ist der letzte genaue Stand so alt, geht es solange mit dem schnellen Text weiter.
 pub const VERALTET: usize = 16_000 * 46 / 100;
 /// So oft hört dann das schnelle.

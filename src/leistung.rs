@@ -81,6 +81,9 @@ pub struct Modellstand {
     laedt: AtomicBool,
     /// Bits einer Kommazahl, 0 heißt noch nie gehört.
     ms: AtomicU64,
+    /// Alle Durchgänge seit dem Start und ihre Dauer in Mikrosekunden, zum Vergleichen im Prüfprogramm.
+    alle: AtomicU64,
+    us: AtomicU64,
 }
 
 /// Dasselbe zum Anzeigen.
@@ -98,7 +101,7 @@ pub static GENAU: Modellstand = Modellstand::neu();
 
 impl Modellstand {
     const fn neu() -> Self {
-        Self { fenster: AtomicUsize::new(0), laedt: AtomicBool::new(false), ms: AtomicU64::new(0) }
+        Self { fenster: AtomicUsize::new(0), laedt: AtomicBool::new(false), ms: AtomicU64::new(0), alle: AtomicU64::new(0), us: AtomicU64::new(0) }
     }
 
     /// Dieses Fenster ist geladen, `None` heißt keines.
@@ -112,7 +115,14 @@ impl Modellstand {
     }
 
     pub fn gehoert(&self, seit: Instant) {
+        self.alle.fetch_add(1, Relaxed);
+        self.us.fetch_add(seit.elapsed().as_micros() as u64, Relaxed);
         self.ms.store((seit.elapsed().as_secs_f64() * 1000.0).to_bits(), Relaxed);
+    }
+
+    /// Wie oft das Modell seit dem Start gehört hat und wie viele Sekunden das zusammen dauerte.
+    pub fn bisher(&self) -> (u64, f64) {
+        (self.alle.load(Relaxed), self.us.load(Relaxed) as f64 / 1e6)
     }
 
     pub fn lage(&self) -> Modelllage {

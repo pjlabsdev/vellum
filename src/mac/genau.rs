@@ -8,7 +8,7 @@ use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
 use crate::stille;
-use crate::takt::{LUFT, MITTEN};
+use crate::takt::{ANFANG, LUFT, MITTEN};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -202,7 +202,9 @@ impl Zuhoeren {
         };
         let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT) as usize);
         self.mitten = None;
-        self.naechstes = bis + dauer.max(MITTEN);
+        // Zwei Stände braucht `Stabil::genau`, bis die ersten Wörter dastehen.
+        let abstand = if self.eigener.is_empty() { ANFANG } else { MITTEN };
+        self.naechstes = bis + dauer.max(abstand);
         self.eigener = antwort?;
         Some((bis, self.samt_davor(&self.eigener)?))
     }
