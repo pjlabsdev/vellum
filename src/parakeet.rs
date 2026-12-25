@@ -3,7 +3,7 @@ use crate::coreml::{Einheit, Feld, Modell, Typ};
 use crate::mel::{BAENDER, Mel, rahmen};
 use crate::sprache::Sprache;
 use crate::stabil::einig;
-use crate::tdt::{KLANG, Stueck, Tdt, Zustand};
+use crate::tdt::{KLANG, Spur, Stueck, Tdt};
 use crate::wortschatz::Wortschatz;
 use std::path::Path;
 
@@ -22,8 +22,9 @@ pub struct Parakeet {
     tdt: Tdt,
     worte: Wortschatz,
     sprache: Sprache,
-    /// Das Gedächtnis nach einem Satz in der gewählten Sprache.
-    eingestimmt: Option<Zustand>,
+    /// Zum Mitschreiben: das Gelesene, einmal ohne und einmal mit einem Satz in der gewählten Sprache davor.
+    spur: Option<Spur>,
+    eingestimmt: Option<Spur>,
 }
 
 /// Was in einem Stück Aufnahme zu hören war.
@@ -55,6 +56,7 @@ impl Parakeet {
             tdt: tdt.map_err(kaputt)??,
             worte: worte.map_err(kaputt)??,
             sprache: Sprache::Automatisch,
+            spur: None,
             eingestimmt: None,
         })
     }
@@ -77,7 +79,7 @@ impl Parakeet {
         self.eingestimmt = sprache.vorsatz().map(|v| {
             let mut z = self.tdt.anfang();
             self.worte.grob_zerlegen(v).iter().for_each(|&id| self.tdt.merken(&mut z, id as usize));
-            z
+            Spur::neu(z)
         });
     }
 
@@ -159,11 +161,14 @@ impl Parakeet {
     /// Klangteil rechnet nur einmal.
     pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<Gehoert, String> {
         let klang = self.hoeren(samples)?;
-        let stuecke = self.tdt.lesen(&klang, &mut self.tdt.anfang());
+        let stuecke = self.tdt.nachlesen(&klang, self.spur.get_or_insert_with(|| Spur::neu(self.tdt.anfang())));
         let worte = self.zu_worten(&stuecke);
-        let sicher = match &self.eingestimmt {
-            Some(z) if (1..=WENIGE).contains(&worte.len()) => einig(&worte, &self.zu_worten(&self.tdt.lesen(&klang, &mut z.clone()))),
-            _ => worte.len(),
+        let sicher = match self.eingestimmt.as_mut().filter(|_| (1..=WENIGE).contains(&worte.len())) {
+            Some(s) => {
+                let zweite = self.tdt.nachlesen(&klang, s);
+                einig(&worte, &self.zu_worten(&zweite))
+            }
+            None => worte.len(),
         };
         let mut enden = Vec::new();
         for s in &stuecke {

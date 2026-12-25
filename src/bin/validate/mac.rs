@@ -177,7 +177,8 @@ pub fn fenster_tempo(modell: &str, wavs: &Path, kurz: &[String]) -> Result<(), S
             for teil in [0.35, 0.6, 1.0] {
                 let ton = &ton[..ton.len().min((s as f64 * teil * 16_000.0) as usize - 160)];
                 let uhr = Instant::now();
-                let x = voll.mit_zeiten(ton)?.text;
+                // Ohne Vorwissen vom vorigen Stück, als Maßstab.
+                let x = voll.erkennen(ton)?;
                 a.push(uhr.elapsed().as_secs_f64() * 1000.0);
                 let uhr = Instant::now();
                 let y = p.mit_zeiten(ton)?.text;

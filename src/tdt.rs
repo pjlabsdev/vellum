@@ -29,6 +29,19 @@ pub struct Zustand {
     vorhersage: Vec<f32>,
 }
 
+/// Was beim vorigen Lesen herauskam. Beim Mitschreiben hört das Modell dieselbe Aufnahme immer wieder, nur ein Stück länger, und entscheidet
+/// fast überall gleich. Deshalb wird auf Verdacht gleich mehrfach gerechnet und nur übernommen, was wirklich so gekommen wäre.
+pub struct Spur {
+    anfang: Zustand,
+    /// Jedes geschriebene Stück und das Gedächtnis danach. Es hängt nur von den Stücken ab, nicht vom Klang.
+    da: Vec<(u32, Zustand)>,
+    /// Wo entschieden wurde: nach wie vielen Stücken und in welchem Rahmen.
+    stellen: Vec<(usize, usize)>,
+}
+
+/// So viele Stellen werden zugleich gerechnet. Die große Matrix muss dafür nur einmal durch den Speicher.
+const ZUGLEICH: usize = 16;
+
 pub struct Tdt {
     einbettung: Vec<f32>,
     schichten: [Lstm; 2],
@@ -62,6 +75,16 @@ impl Lstm {
             c[k] = sigmoid(f[k]) * c[k] + sigmoid(i[k]) * z[k].tanh();
             h[k] = sigmoid(o[k]) * c[k].tanh();
         }
+    }
+}
+
+impl Spur {
+    pub fn neu(anfang: Zustand) -> Self {
+        Self { anfang, da: Vec::new(), stellen: Vec::new() }
+    }
+
+    fn gedaechtnis(&self, n: usize) -> &Zustand {
+        n.checked_sub(1).map_or(&self.anfang, |i| &self.da[i].1)
     }
 }
 
@@ -117,38 +140,159 @@ impl Tdt {
         &z.h[1]
     }
 
-    /// `klang`: Rahmen für Rahmen je 1024 Werte. Gibt die Stücke mit ihrem Rahmen zurück und führt den Zustand fort.
-    pub fn lesen(&self, klang: &[f32], z: &mut Zustand) -> Vec<Stueck> {
+    /// Der Klang, umgerechnet für die Entscheidung.
+    fn hoeren(&self, klang: &[f32]) -> Vec<f32> {
         let rahmen = klang.len() / KLANG;
         let mut hoeren = vec![0.0; rahmen * H];
         mal_transponiert(&klang[..rahmen * KLANG], &self.klang.0, KLANG, &mut hoeren);
+        hoeren
+    }
+
+    fn innen(&self, hoeren: &[f32], t: usize, z: &Zustand, innen: &mut [f32]) {
+        for (k, x) in innen.iter_mut().enumerate() {
+            *x = (hoeren[t * H + k] + self.klang.1[k] + z.vorhersage[k]).max(0.0);
+        }
+    }
+
+    /// Wortstück und Dauer.
+    fn waehlen(&self, wahl: &mut [f32]) -> (usize, usize) {
+        wahl.iter_mut().zip(&self.sperre).for_each(|(w, s)| *w += s);
+        (groesster(&wahl[..STUECKE]), groesster(&wahl[STUECKE..]))
+    }
+
+    /// `klang`: Rahmen für Rahmen je 1024 Werte. Gibt die Stücke mit ihrem Rahmen zurück und führt den Zustand fort.
+    pub fn lesen(&self, klang: &[f32], z: &mut Zustand) -> Vec<Stueck> {
+        let hoeren = self.hoeren(klang);
         let mut stuecke = Vec::new();
-        let (mut t, mut im_rahmen) = (0, 0);
+        let mut ort = Ort::default();
         let mut innen = vec![0.0f32; H];
         let mut wahl = vec![0.0f32; AUSGANG];
-        while t < rahmen {
-            for (k, x) in innen.iter_mut().enumerate() {
-                *x = (hoeren[t * H + k] + self.klang.1[k] + z.vorhersage[k]).max(0.0);
-            }
+        while ort.t < hoeren.len() / H {
+            self.innen(&hoeren, ort.t, z, &mut innen);
             wahl.copy_from_slice(&self.ausgang.1);
             mal_vektor(&self.ausgang.0, &innen, &mut wahl);
-            wahl.iter_mut().zip(&self.sperre).for_each(|(w, s)| *w += s);
-            let id = groesster(&wahl[..STUECKE]);
-            let dauer = groesster(&wahl[STUECKE..]);
-            if id == LEER {
-                t += dauer.max(1);
-                im_rahmen = 0;
-                continue;
+            let (id, dauer) = self.waehlen(&mut wahl);
+            if id != LEER {
+                stuecke.push(Stueck { id: id as u32, rahmen: ort.t as u32 });
+                self.merken(z, id);
             }
-            stuecke.push(Stueck { id: id as u32, rahmen: t as u32 });
-            self.merken(z, id);
-            t += dauer;
-            im_rahmen = if dauer == 0 { im_rahmen + 1 } else { 0 };
-            if im_rahmen >= HOECHSTENS_JE_RAHMEN {
-                t += 1;
-                im_rahmen = 0;
+            ort.weiter(id == LEER, dauer);
+        }
+        stuecke
+    }
+
+    /// Dasselbe Ergebnis wie `lesen` ab dem Anfang der Spur, aber schneller, wenn es dem vorigen ähnelt.
+    pub fn nachlesen(&self, klang: &[f32], spur: &mut Spur) -> Vec<Stueck> {
+        let hoeren = self.hoeren(klang);
+        let rahmen = hoeren.len() / H;
+        let vorige = std::mem::take(&mut spur.stellen);
+        let mut stuecke: Vec<Stueck> = Vec::new();
+        let mut ort = Ort::default();
+        let mut stellen = Vec::with_capacity(ZUGLEICH);
+        let mut innen = vec![0.0f32; ZUGLEICH * H];
+        let mut wahl = vec![0.0f32; ZUGLEICH * AUSGANG];
+        while ort.t < rahmen {
+            let hier = (stuecke.len(), ort.t);
+            stellen.clear();
+            stellen.push(hier);
+            let ab = vorige.partition_point(|s| *s <= hier);
+            stellen.extend(vorige[ab..].iter().copied().take_while(|s| s.0 <= spur.da.len()).filter(|s| s.1 < rahmen).take(ZUGLEICH - 1));
+            // Hinter dem Bekannten kommt am ehesten eine Weile nichts.
+            let (n, t) = stellen[stellen.len() - 1];
+            stellen.extend((t + 1..rahmen).take((ZUGLEICH - stellen.len()).min(3)).map(|t| (n, t)));
+            let innen = &mut innen[..stellen.len() * H];
+            let wahl = &mut wahl[..stellen.len() * AUSGANG];
+            for (s, innen) in stellen.iter().zip(innen.chunks_exact_mut(H)) {
+                self.innen(&hoeren, s.1, spur.gedaechtnis(s.0), innen);
+            }
+            mal_transponiert(innen, &self.ausgang.0, H, wahl);
+            for (s, wahl) in stellen.iter().zip(wahl.chunks_exact_mut(AUSGANG)) {
+                if *s != (stuecke.len(), ort.t) {
+                    continue;
+                }
+                spur.stellen.push(*s);
+                wahl.iter_mut().zip(&self.ausgang.1).for_each(|(w, b)| *w += b);
+                let (id, dauer) = self.waehlen(wahl);
+                ort.weiter(id == LEER, dauer);
+                if id == LEER {
+                    continue;
+                }
+                stuecke.push(Stueck { id: id as u32, rahmen: s.1 as u32 });
+                if spur.da.get(s.0).is_none_or(|d| d.0 != id as u32) {
+                    // Ab hier ist alles auf Verdacht Gerechnete hinfällig.
+                    let mut z = spur.gedaechtnis(s.0).clone();
+                    self.merken(&mut z, id);
+                    spur.da.truncate(s.0);
+                    spur.da.push((id as u32, z));
+                    break;
+                }
             }
         }
         stuecke
+    }
+}
+
+/// Wo das Lesen steht.
+#[derive(Default)]
+struct Ort {
+    t: usize,
+    im_rahmen: usize,
+}
+
+impl Ort {
+    fn weiter(&mut self, leer: bool, dauer: usize) {
+        if leer {
+            self.t += dauer.max(1);
+            self.im_rahmen = 0;
+            return;
+        }
+        self.t += dauer;
+        self.im_rahmen = if dauer == 0 { self.im_rahmen + 1 } else { 0 };
+        if self.im_rahmen >= HOECHSTENS_JE_RAHMEN {
+            self.t += 1;
+            self.im_rahmen = 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nachlesen_wie_lesen() {
+        let mut saat = 7u32;
+        let mut zufall = |n: usize, s: f32| -> Vec<f32> {
+            (0..n)
+                .map(|_| {
+                    saat = saat.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    ((saat >> 8) as f32 / 8_388_608.0 - 1.0) * s
+                })
+                .collect()
+        };
+        let mut lstm = || Lstm { ein: zufall(4 * H * H, 0.1), rueck: zufall(4 * H * H, 0.1), schwelle: zufall(4 * H, 0.1) };
+        let schichten = [lstm(), lstm()];
+        let mut t = Tdt {
+            einbettung: zufall(STUECKE * H, 1.0),
+            schichten,
+            klang: (zufall(H * KLANG, 0.05), zufall(H, 0.1)),
+            gedaechtnis: (zufall(H * H, 0.3), zufall(H, 0.1)),
+            ausgang: (zufall(AUSGANG * H, 0.1), zufall(AUSGANG, 0.1)),
+            sperre: vec![0.0; LEER],
+        };
+        // Oft genug kommt nichts, damit beide Fälle vorkommen.
+        t.ausgang.1[LEER] = 2.4;
+        let klang = zufall(40 * KLANG, 1.0);
+        let anders = zufall(40 * KLANG, 1.0);
+        let mut spur = Spur::neu(t.anfang());
+        let (mut stuecke, mut leer) = (0, 0);
+        for (k, bis) in [(&klang, 12), (&klang, 14), (&anders, 9), (&klang, 3), (&anders, 0), (&klang, 14)] {
+            let k = &k[..bis * KLANG];
+            let soll = t.lesen(k, &mut t.anfang());
+            assert_eq!(t.nachlesen(k, &mut spur), soll);
+            stuecke += soll.len();
+            leer += spur.stellen.len() - soll.len();
+        }
+        assert!(stuecke > 10 && leer > 10, "{stuecke} {leer}");
     }
 }
