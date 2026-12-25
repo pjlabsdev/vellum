@@ -13,12 +13,27 @@ const BEHALTEN: Duration = Duration::from_secs(30);
 #[derive(Clone)]
 pub struct Nachbessern(Sender<()>);
 
-/// Ein Ordner mit vollständigem Modell: der eigene, sonst der von Vellum 1. Dort wird nur gelesen; das Gigabyte liegt so
-/// nicht doppelt auf der Platte.
-pub fn modellordner(eigener: &Path) -> Option<PathBuf> {
+/// Übernimmt einmalig das Korrekturmodell von Vellum 1 als eigene Kopie. Dort wird nur gelesen; auf demselben Laufwerk teilen sich beide
+/// Kopien den Platz. Danach nie wieder, sonst käme ein gelöschtes Modell beim nächsten Start zurück.
+pub fn uebernehmen(eigener: &Path) -> Result<(), String> {
     let heim = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let alter = heim.join(".local/share/vellum/models/vellum-de-local-correction");
-    [eigener.to_path_buf(), alter].into_iter().find(|o| da(o))
+    uebernehmen_aus(&heim.join(".local/share/vellum/models/vellum-de-local-correction"), eigener, &super::holen::KORREKTUR)
+}
+
+/// Steht noch eine Übernahme aus?
+pub fn uebernahme_offen(eigener: &Path) -> bool {
+    !vermerk(eigener).exists()
+}
+
+fn vermerk(eigener: &Path) -> PathBuf {
+    eigener.with_extension("uebernommen")
+}
+
+fn uebernehmen_aus(alter: &Path, eigener: &Path, paket: &super::holen::Paket) -> Result<(), String> {
+    if !da(eigener) && da(alter) {
+        super::holen::uebernehmen(paket, alter, eigener)?;
+    }
+    crate::dateien::schreiben(&vermerk(eigener), b"")
 }
 
 impl Nachbessern {
@@ -62,14 +77,43 @@ fn einmal(modell: &mut Option<Korrekturmodell>, eigener: &Path, diktat: &Diktat,
     if let Some(a) = vorab(&mut feld) {
         return a;
     }
-    let Some(ordner) = modellordner(eigener) else { return Ausgang::OhneModell(None) };
+    if !da(eigener) {
+        return Ausgang::OhneModell(None);
+    }
     melden(Ausgang::Laeuft);
     let m = match modell {
         Some(m) => m,
-        None => match Korrekturmodell::laden(&ordner) {
+        None => match Korrekturmodell::laden(eigener) {
             Ok(m) => modell.insert(m),
             Err(e) => return Ausgang::OhneModell(Some(e)),
         },
     };
     ausfuehren(&mut feld, m, || matches!(diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::mac::holen::Paket;
+    use std::fs;
+
+    #[test]
+    fn uebernimmt_genau_einmal_und_nur_geprueftes() {
+        // Prüfsumme von „x“.
+        const X: &str = "2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881";
+        let liste: &'static str = Box::leak(super::super::super::verbesserer::TEILE.map(|t| format!("1 {X} {t}")).join("\n").into_boxed_str());
+        let paket = Paket { quelle: "", liste };
+        let o = crate::dateien::testordner("uebernahme");
+        let (alter, eigener) = (o.join("alt"), o.join("Modelle/neu"));
+        fs::create_dir_all(&alter).unwrap();
+        crate::verbesserer::TEILE.iter().for_each(|t| fs::write(alter.join(t), "x").unwrap());
+
+        fs::write(alter.join("config.json"), "y").unwrap();
+        assert!(uebernehmen_aus(&alter, &eigener, &paket).is_err());
+        assert!(!da(&eigener) && uebernahme_offen(&eigener));
+
+        fs::write(alter.join("config.json"), "x").unwrap();
+        uebernehmen_aus(&alter, &eigener, &paket).unwrap();
+        assert!(da(&eigener) && da(&alter) && !uebernahme_offen(&eigener));
+    }
 }

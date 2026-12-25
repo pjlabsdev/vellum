@@ -120,7 +120,6 @@ impl Haupt {
     fn stand(&self) -> Stand {
         let e = self.e.borrow().clone();
         let seite = self.seite.get();
-        let korrekturmodell = nachbessern::modellordner(&korrekturordner());
         Stand {
             seite,
             fassung: fassung(),
@@ -136,8 +135,7 @@ impl Haupt {
             // SAFETY: reine Abfrage.
             anmeldung: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
             laedt_modell: self.laedt_modell.get(),
-            korrekturmodell: korrekturmodell.is_some(),
-            korrekturmodell_eigen: korrekturmodell == Some(korrekturordner()),
+            korrekturmodell: crate::verbesserer::da(&korrekturordner()),
             laedt_korrekturmodell: self.laedt_korrektur.get(),
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
@@ -208,6 +206,12 @@ impl Haupt {
         }
         f.fenster.makeKeyAndOrderFront(None);
         app.activate();
+    }
+
+    /// Ein Diktat war gewünscht, aber das schnelle Modell ist nicht da. Die Übersicht sagt es und bietet das Laden an.
+    fn modell_fehlt(&'static self) {
+        self.sperren().laeuft(false);
+        self.fenster_zeigen(Seite::Uebersicht);
     }
 
     fn fenster_zu(&'static self) {
@@ -339,6 +343,7 @@ impl Haupt {
             // Das Signal geht sofort an das Diktat, der Hauptfaden zieht nur die Anzeige nach.
             let (d, n) = (self.diktat.clone(), self.nachbessern.clone());
             let ok = taste::horchen(self.kuerzel.clone(), move |s| match s {
+                Signal::Start if d.ohne_modell() => haupt(|h| h.modell_fehlt()),
                 Signal::Start => d.start(),
                 Signal::Stopp => d.stopp(),
                 Signal::Abbruch => d.abbruch(),

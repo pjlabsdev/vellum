@@ -105,6 +105,19 @@ fn aufbauen(mtm: MainThreadMarker) {
         h.menue_halter.verbinden(&k, move |_| h.geklickt());
         k.sendActionOn(NSEventMask::LeftMouseUp | NSEventMask::RightMouseUp);
     }
+    let eigener = korrekturordner();
+    if nachbessern::uebernahme_offen(&eigener) {
+        h.laedt_korrektur.set(Some(0.0));
+        std::thread::spawn(move || {
+            if let Err(f) = nachbessern::uebernehmen(&eigener) {
+                eprintln!("Das Korrekturmodell von Vellum 1 ließ sich nicht übernehmen: {f}");
+            }
+            haupt(|h| {
+                h.laedt_korrektur.set(None);
+                h.neu_zeichnen();
+            });
+        });
+    }
     h.dock_richten();
     h.hauptmenue();
     h.horchen();

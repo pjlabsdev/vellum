@@ -99,6 +99,10 @@ impl Diktat {
         sperren(&self.lage).ton.clone()
     }
 
+    pub fn ohne_modell(&self) -> bool {
+        sperren(&self.lage).zustand == Zustand::OhneModell
+    }
+
     /// Der wartende Text ist kopiert und wird hier nicht mehr gebraucht. Ein laufendes Diktat bleibt unberührt.
     pub fn kopiert(&self, text: &str) {
         let mut l = sperren(&self.lage);
@@ -174,15 +178,19 @@ impl Arbeiter {
                     }
                 }
                 Befehl::Laden => self.laden(),
-                Befehl::Start => self.zeigen(|l| l.hinweis = Some("Das Sprachmodell ist noch nicht geladen.".into())),
-                Befehl::Stopp | Befehl::Abbruch => {}
+                // Ohne Modell öffnet die Oberfläche das Hauptfenster, dort steht, was zu tun ist.
+                Befehl::Start | Befehl::Stopp | Befehl::Abbruch => {}
             }
         }
     }
 
     fn laden(&mut self) {
         if !modell_da(&self.modell) {
-            self.zeigen(|l| l.zustand = Zustand::OhneModell);
+            // Eben gelöscht: Auch der Speicher wird frei.
+            if self.erkenner.take().is_some() {
+                crate::speicher::zurueckgeben();
+            }
+            self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, None));
             return;
         }
         self.zeigen(|l| l.zustand = Zustand::Laedt);

@@ -81,6 +81,7 @@ impl Haupt {
 
     pub(super) fn aktion(&'static self, a: Aktion) {
         match a {
+            Aktion::StartStopp if self.diktat.ohne_modell() => self.modell_fehlt(),
             Aktion::StartStopp => {
                 let laeuft = self.diktat.lage().zustand == Zustand::Aufnahme;
                 self.sperren().laeuft(!laeuft);
@@ -202,17 +203,30 @@ impl Haupt {
 
     fn modell_loeschen(&'static self, m: Modell) {
         let (name, folge, wo) = match m {
-            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell.", genauordner()),
-            Modell::Korrektur => ("Das Korrekturmodell löschen?", "Markierter Text lässt sich dann nicht mehr korrigieren.", korrekturordner()),
+            Modell::Sofort => ("Das schnelle Modell löschen?", "Ohne dieses Modell geht kein Diktat mehr, bis du es wieder lädst (632 MB).", modellordner()),
+            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell und macht mehr Fehler. Neu geladen werden müssen 1,7 GB.", genauordner()),
+            Modell::Korrektur => ("Das Korrekturmodell löschen?", "Markierter Text lässt sich dann nicht mehr korrigieren, bis du es wieder lädst (1,1 GB).", korrekturordner()),
         };
+        // Über `VELLUM_MODELL` und `VELLUM_GENAU` benutzt die Entwicklung fremde Ordner, dort hat Vellum nichts zu löschen.
+        if !wo.starts_with(ordner()) {
+            self.meldung.replace(Some(format!("Dieses Modell liegt nicht im Ordner von Vellum und bleibt deshalb stehen: {}", wo.display())));
+            return self.neu_zeichnen();
+        }
         let f = NSAlert::new(self.mtm);
         f.setMessageText(&ns(name));
-        f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb und lässt sich hier jederzeit neu laden.")));
+        f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb. Der Platz wird erst frei, wenn du ihn leerst.")));
         f.addButtonWithTitle(&ns("Abbrechen"));
         f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
         if f.runModal() == NSAlertSecondButtonReturn {
+            if matches!(self.diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt) {
+                self.meldung.replace(Some("Während eines Diktats lässt sich kein Modell löschen.".into()));
+                return self.neu_zeichnen();
+            }
             let u = NSURL::fileURLWithPath(&ns(&wo.to_string_lossy()));
             let r = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&u, None);
+            if m == Modell::Sofort {
+                self.diktat.laden();
+            }
             self.meldung.replace(r.err().map(|f| format!("Das Modell ließ sich nicht löschen: {}", f.localizedDescription())));
             self.neu_zeichnen();
         }
