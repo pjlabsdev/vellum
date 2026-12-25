@@ -34,8 +34,9 @@ impl Arbeiter {
         abschluss::waehlen(&entwurf, &genau).then_some(genau)
     }
 
-    pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut am_ende: Option<Sitzung<Box<dyn Zielfeld>>>, mut zuhoeren: Option<Zuhoeren>) {
+    pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut zuhoeren: Option<Zuhoeren>) {
         self.zeigen(|l| (l.zustand, l.ton) = (Zustand::Erkennt, None));
+        let mut anhang = self.anhang.take();
         let uhr = Instant::now();
         let ms = || uhr.elapsed().as_secs_f64() * 1000.0;
         let kurz = samples.len() < MINDESTENS;
@@ -80,14 +81,14 @@ impl Arbeiter {
         }
         // „Lösch das“ nach dem einzigen Satz, oder nur ein „ähm“: Dann steht alles wieder wie vor dem Diktat.
         if fertig.trim().is_empty() && !fertig.contains('\n') {
-            let zurueck = sitzung.map_or(Ok(()), |mut s| s.zuruecknehmen());
+            let steht = anhang.is_some_and(|a| a.hat_text()) || sitzung.is_some_and(|mut s| s.zuruecknehmen().is_err());
             return self.fertig(|l| {
                 l.text.clear();
-                l.hinweis = Some(if zurueck.is_ok() { "Von diesem Diktat bleibt nichts übrig." } else { "Gelöscht. Der bisherige Text steht noch im Zielfeld." }.into());
+                l.hinweis = Some(if steht { "Gelöscht. Der bisherige Text steht noch im Zielfeld." } else { "Von diesem Diktat bleibt nichts übrig." }.into());
             });
         }
-        if let Some(s) = am_ende.as_mut() {
-            eingefuegt = s.setzen(&fertig).is_ok();
+        if let Some(a) = anhang.as_mut() {
+            eingefuegt = a.fertig(&fertig).is_ok();
         }
         if std::env::var_os("VELLUM_ZEITEN").is_some() {
             let s = samples.len() as f64 / 16_000.0;

@@ -20,8 +20,8 @@ pub(super) const ZEILENSCHALTER: u16 = 36;
 const STUECK: usize = 20;
 
 const ERWEITERT: &str = "AXEnhancedUserInterface";
-const SCHLAEFER: [&str; 8] =
-    ["com.google.Chrome", "org.chromium.Chromium", "com.microsoft.", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.", "com.openai.atlas"];
+const SCHLAEFER: [&str; 10] =
+    ["org.mozilla.", "org.torproject.", "com.google.Chrome", "org.chromium.Chromium", "com.microsoft.", "com.brave.Browser", "com.vivaldi.Vivaldi", "com.operasoftware.Opera", "company.thebrowser.", "com.openai.atlas"];
 const ERWACHEN: Duration = Duration::from_millis(2500);
 
 /// Zählt jeden Tastendruck, der nicht Vellum gehört. Eigene Tasten gehen direkt an die App und kommen hier nicht vorbei.
@@ -201,7 +201,7 @@ pub struct FremdesFeld {
     antwortet: bool,
 }
 
-/// Chrome und Word legen ihre Felder erst offen, wenn sich ein Hilfsprogramm meldet. Bis zum ersten Feld dauert es dann einen Moment,
+/// Chrome, Firefox und Office legen ihre Felder erst offen, wenn sich ein Hilfsprogramm meldet. Bis zum ersten Feld dauert es dann einen Moment,
 /// aber nur beim ersten Diktat nach dem Start der App. `true`, wenn sie gerade erst geweckt wurde.
 fn aufwecken(v: &Vorn) -> bool {
     if !SCHLAEFER.iter().any(|s| v.kennung.starts_with(s)) {

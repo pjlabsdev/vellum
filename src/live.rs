@@ -143,6 +143,10 @@ impl<F: Zielfeld> Sitzung<F> {
         !self.eigenes.is_empty()
     }
 
+    pub fn eigenes(&self) -> &str {
+        &self.eigenes
+    }
+
     pub fn unbestaetigt(&self) -> bool {
         self.unbestaetigt
     }
