@@ -25,7 +25,6 @@ const BEHALTEN: Duration = Duration::from_secs(60);
 /// Fehler, weil der Zusammenhang fehlt: 3,86 statt 3,01 % auf den 363 Aufnahmen des Entwicklungssatzes.
 const VOLL: f64 = 0.9;
 
-
 type Antwort = Result<String, String>;
 
 enum Auftrag {
