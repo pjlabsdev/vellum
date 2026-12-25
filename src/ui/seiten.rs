@@ -1,6 +1,6 @@
 //! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
-use super::{Aktion, Modell, Seite, Stand, Tun, popover};
+use super::{Aktion, Modell, Seite, Stand, Tun, leistung, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
@@ -17,17 +17,23 @@ const HOECHSTENS: usize = 50;
 pub const SPALTE: f64 = 620.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
-pub const ALLE: [(Seite, &str, &str); 6] = [
+pub const ALLE: [(Seite, &str, &str); 7] = [
     (Seite::Uebersicht, "Übersicht", "square.grid.2x2.fill"),
     (Seite::Diktat, "Diktat", "mic.fill"),
     (Seite::Verlauf, "Verlauf", "clock.fill"),
     (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill"),
     (Seite::Modelle, "Modelle", "cpu"),
     (Seite::Allgemein, "Allgemein", "gearshape.fill"),
+    (Seite::Leistung, "Leistung", "speedometer"),
 ];
 
-/// Überschriften der Seitenleiste und wie viele Seiten darunter stehen.
-pub const GRUPPEN: [(&str, usize); 3] = [("Diktieren", 3), ("Erkennung", 2), ("Vellum", 1)];
+/// Überschriften der Seitenleiste und wie viele Seiten darunter stehen. Die letzte gibt es nur im Entwicklermodus.
+pub const GRUPPEN: [(&str, usize); 4] = [("Diktieren", 3), ("Erkennung", 2), ("Vellum", 1), ("Entwicklung", 1)];
+
+/// Die Seiten, die es gerade gibt.
+pub fn sichtbar(entwickler: bool) -> &'static [(Seite, &'static str, &'static str)] {
+    if entwickler { &ALLE } else { &ALLE[..ALLE.len() - 1] }
+}
 
 /// Wie viele Dinge auf einer Seite noch zu erledigen sind.
 pub fn offen(s: &Stand, seite: Seite) -> usize {
@@ -60,7 +66,7 @@ impl Felder {
     }
 }
 
-type Teile = Vec<Retained<NSView>>;
+pub type Teile = Vec<Retained<NSView>>;
 
 pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &Felder) -> Retained<NSView> {
     let mut teile: Teile = Vec::new();
@@ -75,13 +81,14 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
         Seite::Woerterbuch => woerterbuch(mtm, h, s, tun, felder),
         Seite::Modelle => modelle(mtm, h, s, tun),
         Seite::Allgemein => allgemein(mtm, h, s, tun),
+        Seite::Leistung => leistung::bauen(mtm, s),
     });
     let teile: Vec<&NSView> = teile.iter().map(|t| &**t).collect();
     Retained::into_super(volle_spalte(mtm, &teile, 12.0))
 }
 
 /// Kopf einer Seite mit farbiger Symbolkachel.
-fn kopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, satz: &str, rechts: Option<&NSView>) -> Retained<NSView> {
+pub fn kopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, satz: &str, rechts: Option<&NSView>) -> Retained<NSView> {
     seitenkopf(mtm, &zeichen(mtm, bild.0, bild.1, 44.0, 12.0, 21.0), titel, satz, rechts, SPALTE)
 }
 
@@ -102,17 +109,17 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile 
     teile
 }
 
-fn klein(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
+pub fn klein(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
     Retained::into_super(Retained::into_super(absatz(mtm, t, Schrift::Unterzeile, true, SPALTE - 24.0)))
 }
 
 /// Überschrift über einer Fläche.
-fn abschnitt(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
+pub fn abschnitt(mtm: MainThreadMarker, t: &str) -> Retained<NSView> {
     Retained::into_super(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&text(mtm, t, Schrift::Betont, false), 8.0, 12.0, -4.0))
 }
 
 /// Zeilen auf einer gemeinsamen Fläche, durch feine Linien getrennt.
-fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
+pub fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
     let mut teile: Vec<Retained<NSView>> = Vec::new();
     for (i, z) in zeilen.iter().enumerate() {
         if i > 0 {
@@ -127,7 +134,7 @@ fn platte(mtm: MainThreadMarker, zeilen: &[&NSView]) -> Retained<NSView> {
 }
 
 /// Farbige Symbolkachel, Titel, Erklärung und rechts das Steuerelement, das `platz` Punkte braucht.
-fn zeile(mtm: MainThreadMarker, bild: (&str, Farbe), worte: (&str, &str), rechts: Option<(&NSControl, f64)>) -> Retained<NSView> {
+pub fn zeile(mtm: MainThreadMarker, bild: (&str, Farbe), worte: (&str, &str), rechts: Option<(&NSControl, f64)>) -> Retained<NSView> {
     let k = zeichen(mtm, bild.0, bild.1, 22.0, 6.0, 11.0);
     if let Some((r, _)) = rechts.filter(|r| r.0.downcast_ref::<NSSwitch>().is_some()) {
         r.setControlSize(NSControlSize::Small);
@@ -271,6 +278,8 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         ),
         abschnitt(mtm, "Daten"),
         platte(mtm, &[&knopfzeile(mtm, h, tun, ("folder.fill", Farbe::Blau), ("Ordner von Vellum", "Modelle, Einstellungen und der verschlüsselte Verlauf"), "Im Finder zeigen", Aktion::OrdnerZeigen)]),
+        abschnitt(mtm, "Entwicklung"),
+        platte(mtm, &[&schalterzeile(mtm, h, tun, ("hammer.fill", Farbe::Grau), ("Entwicklermodus", "Zeigt links die Seite „Leistung“ mit Arbeitsspeicher, Prozessor und Modellen"), s.e.entwickler, Aktion::Entwickler)]),
     ]
 }
 

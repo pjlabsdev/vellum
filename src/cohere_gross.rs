@@ -77,6 +77,11 @@ impl CohereGross {
         (0..GANZ).find(|&i| laenge <= FENSTER[i] && ordner_fuer(&self.ordner, SEKUNDEN[i]).exists()).unwrap_or(GANZ)
     }
 
+    /// Länge des geladenen Fensters in Sekunden.
+    pub fn geladen(&self) -> Option<usize> {
+        self.hoerer.as_ref().map(|h| SEKUNDEN[h.0])
+    }
+
     /// Lädt das Fenster, das für eine Aufnahme dieser Länge am schnellsten ist.
     pub fn bereithalten(&mut self, laenge: usize) -> Result<(), String> {
         let i = self.fenster(laenge);

@@ -15,16 +15,17 @@ enum Zeile {
     Seite(usize),
 }
 
-fn zeilen() -> Vec<Zeile> {
+fn zeilen(entwickler: bool) -> Vec<Zeile> {
     let mut ab = 0;
     seiten::GRUPPEN.iter().flat_map(|&(name, n)| {
         ab += n;
-        std::iter::once(Zeile::Gruppe(name)).chain((ab - n..ab).map(Zeile::Seite))
+        std::iter::once(Zeile::Gruppe(name)).chain((ab - n..ab).map(Zeile::Seite)).filter(move |_| ab <= seiten::sichtbar(entwickler).len())
     }).collect()
 }
 
 struct Daten {
-    zeilen: Vec<Zeile>,
+    zeilen: RefCell<Vec<Zeile>>,
+    entwickler: Cell<bool>,
     offen: Cell<[usize; seiten::ALLE.len()]>,
     tun: RefCell<Option<Tun>>,
     /// Die Auswahl kommt gerade vom Programm, nicht von Hand.
@@ -45,24 +46,24 @@ define_class!(
     unsafe impl NSTableViewDataSource for Quelle {
         #[unsafe(method(numberOfRowsInTableView:))]
         fn anzahl(&self, _: &NSTableView) -> isize {
-            self.ivars().zeilen.len() as isize
+            self.ivars().zeilen.borrow().len() as isize
         }
     }
 
     unsafe impl NSTableViewDelegate for Quelle {
         #[unsafe(method(tableView:isGroupRow:))]
         fn gruppe(&self, _: &NSTableView, i: isize) -> bool {
-            matches!(self.ivars().zeilen[i as usize], Zeile::Gruppe(_))
+            matches!(self.zeile(i), Zeile::Gruppe(_))
         }
 
         #[unsafe(method(tableView:shouldSelectRow:))]
         fn waehlbar(&self, _: &NSTableView, i: isize) -> bool {
-            matches!(self.ivars().zeilen[i as usize], Zeile::Seite(_))
+            matches!(self.zeile(i), Zeile::Seite(_))
         }
 
         #[unsafe(method_id(tableView:viewForTableColumn:row:))]
         fn ansicht(&self, _: &NSTableView, _: Option<&NSTableColumn>, i: isize) -> Option<Retained<NSView>> {
-            Some(self.zelle(self.ivars().zeilen[i as usize]))
+            Some(self.zelle(self.zeile(i)))
         }
 
         #[unsafe(method(tableViewSelectionDidChange:))]
@@ -73,14 +74,19 @@ define_class!(
             }
             let zeile = n.object().and_then(|o: Retained<AnyObject>| o.downcast::<NSTableView>().ok()).map_or(-1, |t| t.selectedRow());
             let tun = d.tun.borrow().clone();
-            if let (Some(Zeile::Seite(i)), Some(tun)) = (usize::try_from(zeile).ok().and_then(|z| d.zeilen.get(z)), tun) {
-                tun(Aktion::Seite(seiten::ALLE[*i].0));
+            let zeile = usize::try_from(zeile).ok().and_then(|z| d.zeilen.borrow().get(z).copied());
+            if let (Some(Zeile::Seite(i)), Some(tun)) = (zeile, tun) {
+                tun(Aktion::Seite(seiten::ALLE[i].0));
             }
         }
     }
 );
 
 impl Quelle {
+    fn zeile(&self, i: isize) -> Zeile {
+        self.ivars().zeilen.borrow()[i as usize]
+    }
+
     fn zelle(&self, z: Zeile) -> Retained<NSView> {
         let mtm = self.mtm();
         let c = NSTableCellView::new(mtm);
@@ -130,7 +136,7 @@ pub struct Leiste {
 
 impl Leiste {
     pub fn neu(mtm: MainThreadMarker) -> Self {
-        let q = Quelle::alloc(mtm).set_ivars(Daten { zeilen: zeilen(), offen: Cell::default(), tun: RefCell::default(), selbst: Cell::new(false) });
+        let q = Quelle::alloc(mtm).set_ivars(Daten { zeilen: RefCell::new(zeilen(false)), entwickler: Cell::new(false), offen: Cell::default(), tun: RefCell::default(), selbst: Cell::new(false) });
         // SAFETY: gewöhnliches `init`.
         let quelle: Retained<Quelle> = unsafe { msg_send![super(q), init] };
         let tabelle = NSTableView::new(mtm);
@@ -176,10 +182,15 @@ impl Leiste {
         self.fassung.setStringValue(&ns(&format!("Vellum {}", s.fassung)));
         d.selbst.set(true);
         let offen = seiten::ALLE.map(|a| seiten::offen(s, a.0));
-        if d.offen.replace(offen) != offen || self.tabelle.numberOfRows() == 0 {
+        let andere = d.entwickler.replace(s.e.entwickler) != s.e.entwickler;
+        if andere {
+            d.zeilen.replace(zeilen(s.e.entwickler));
+        }
+        if d.offen.replace(offen) != offen || andere || self.tabelle.numberOfRows() == 0 {
             self.tabelle.reloadData();
         }
-        if let Some(i) = d.zeilen.iter().position(|z| matches!(z, Zeile::Seite(i) if seiten::ALLE[*i].0 == s.seite))
+        let ort = d.zeilen.borrow().iter().position(|z| matches!(z, Zeile::Seite(i) if seiten::ALLE[*i].0 == s.seite));
+        if let Some(i) = ort
             && self.tabelle.selectedRow() != i as isize
         {
             self.tabelle.selectRowIndexes_byExtendingSelection(&NSIndexSet::indexSetWithIndex(i), false);
@@ -213,6 +224,23 @@ impl Besucht {
     /// Ob es zurück und ob es vorwärts geht.
     pub fn geht(&self) -> (bool, bool) {
         (self.ort > 0, self.ort + 1 < self.seiten.len())
+    }
+
+    /// Diese Seite gibt es nicht mehr. Lag sie zwischen zwei Besuchen derselben Seite, bleibt davon einer.
+    pub fn streichen(&mut self, weg: Seite) {
+        if !self.seiten.contains(&weg) {
+            return;
+        }
+        let (alt, mut ort) = (std::mem::take(&mut self.seiten), 0);
+        for (i, s) in alt.into_iter().enumerate() {
+            if s != weg && self.seiten.last() != Some(&s) {
+                self.seiten.push(s);
+            }
+            if i == self.ort {
+                ort = self.seiten.len().saturating_sub(1);
+            }
+        }
+        self.ort = ort;
     }
 
     pub fn blaettern(&mut self, vor: bool) -> Option<Seite> {
@@ -249,6 +277,21 @@ mod tests {
 
     #[test]
     fn jede_seite_steht_genau_einmal_in_der_leiste() {
-        assert_eq!(zeilen().iter().filter(|z| matches!(z, Zeile::Seite(_))).count(), seiten::ALLE.len());
+        for entwickler in [false, true] {
+            assert_eq!(zeilen(entwickler).iter().filter(|z| matches!(z, Zeile::Seite(_))).count(), seiten::sichtbar(entwickler).len());
+        }
+        assert_eq!(zeilen(true).len(), zeilen(false).len() + 2);
+    }
+
+    #[test]
+    fn gestrichene_seite_haelt_zurueck_nicht_fest() {
+        let mut b = Besucht::default();
+        for s in [Seite::Uebersicht, Seite::Allgemein, Seite::Leistung, Seite::Allgemein] {
+            b.besuchen(s);
+        }
+        b.streichen(Seite::Leistung);
+        b.besuchen(Seite::Allgemein);
+        assert_eq!(b.geht(), (true, false));
+        assert_eq!((b.blaettern(false), b.blaettern(false)), (Some(Seite::Uebersicht), None));
     }
 }
