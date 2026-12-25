@@ -50,9 +50,9 @@ pub fn frisch(enden: &[f64], ende: f64) -> usize {
 
 impl Stabil {
     /// Für das genaue Modell, das mitten im Satz mithört; `da` steht schon da. Es ändert seltener etwas, rät aber aus den ersten Silben
-    /// gern ein „Tschüss.“: Bei zwei Ständen begannen 18 von 30 Aufnahmen falsch, bei dreien 6.
+    /// gern ein „Tschüss.“, darum müssen auch hier zwei Stände die ersten Wörter hören.
     pub fn genau(da: &str) -> Self {
-        Self { anfang: 3, bestaetigt: 2, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
+        Self { anfang: 2, bestaetigt: 1, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
     }
 
     pub fn leer(&self) -> bool {
@@ -156,8 +156,9 @@ mod tests {
         assert_eq!(s.neu("Wasser über den Damm, und.", 0, true).as_deref(), Some("Wasser über den Damm, und"));
         let mut s = Stabil::genau("");
         assert!(s.leer());
-        assert_eq!([s.neu("Tschüss.", 0, true), s.neu("Das.", 0, true), s.neu("Das ist", 0, true)], [None, None, None]);
-        assert_eq!(s.neu("Das ist", 0, true).as_deref(), Some("Das"));
+        assert_eq!([s.neu("Tschüss.", 0, true), s.neu("Das.", 0, true), s.neu("Dann", 0, true)], [None, None, None]);
+        assert_eq!(s.neu("Das ist", 0, true), None);
+        assert_eq!(s.neu("Das ist", 0, true).as_deref(), Some("Das ist"));
         assert_eq!(s.neu("Das ist so", 0, true).as_deref(), Some("Das ist so"));
     }
 

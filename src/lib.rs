@@ -35,6 +35,7 @@ pub mod sprache;
 pub mod stabil;
 pub mod stille;
 pub mod tafel;
+pub mod takt;
 pub mod tdt;
 #[cfg(target_os = "macos")]
 pub mod ui;

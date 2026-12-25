@@ -59,8 +59,10 @@ impl Ton {
         sperren(&self.0).ton.len()
     }
 
-    pub fn alles(&self) -> Vec<f32> {
-        sperren(&self.0).ton.clone()
+    /// Hängt an `da`, was seit dem letzten Mal dazukam. Eine lange Aufnahme bei jedem Zwischenstand ganz zu kopieren, wären Megabytes.
+    pub fn nachholen(&self, da: &mut Vec<f32>) {
+        let i = sperren(&self.0);
+        da.extend_from_slice(i.ton.get(da.len()..).unwrap_or_default());
     }
 
     /// Die letzten höchstens `n` Werte, für den Pegel.

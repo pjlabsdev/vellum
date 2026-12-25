@@ -8,6 +8,7 @@ use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
 use crate::stille;
+use crate::takt::{LUFT, MITTEN};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,11 +25,6 @@ const BEHALTEN: Duration = Duration::from_secs(60);
 /// Fehler, weil der Zusammenhang fehlt: 3,86 statt 3,01 % auf den 363 Aufnahmen des Entwicklungssatzes.
 const VOLL: f64 = 0.9;
 
-/// Mindestabstand der Stände mitten im Satz, in Werten zu 16 kHz. Einer kostet bis 10 s Ton rund 50 ms. Etwas weniger als der Takt des
-/// Diktats, sonst fiele jeder zweite aus, sobald der Ton ein paar Millisekunden später eintrifft.
-const MITTEN: usize = 960;
-/// Im größeren Fenster dauert ein Stand länger. Das 1,3-Fache davon bis zum nächsten lässt dem schnellen Modell Luft.
-const LUFT: f64 = 1.3;
 
 type Antwort = Result<String, String>;
 

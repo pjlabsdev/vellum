@@ -20,9 +20,8 @@ const WENIGE: usize = 5;
 const KURZ: usize = 9;
 /// Ab so viel offenem Ton wird das volle Fenster geladen, damit es bereit ist, wenn das kurze nicht mehr reicht. Das dauert rund 50 ms.
 const VORLAUF: usize = 16_000 * 7;
-/// Geladen belegt ein Fenster 600 MB. Das volle braucht es selten, das kurze nach langer Ruhe nicht mehr.
+/// Geladen belegt ein Fenster 600 MB. Das volle braucht es selten.
 const VOLL_BEHALTEN: Duration = Duration::from_secs(30);
-const KURZ_BEHALTEN: Duration = Duration::from_secs(600);
 
 /// Ein Klangteil, der bei Bedarf auf einem eigenen Faden lädt.
 struct Klangteil {
@@ -58,10 +57,10 @@ impl Klangteil {
         self.modell.as_ref().ok_or_else(|| "Kein Modell".into())
     }
 
-    /// Gibt den Speicher frei, wenn es so lange niemand gebraucht hat. `false`, solange es noch geladen ist.
-    fn ruhen(&mut self, nach: Duration) -> bool {
+    /// Gibt den Speicher frei, wenn es so lange niemand gebraucht hat.
+    fn ruhen(&mut self, nach: Duration) {
         if self.benutzt.elapsed() < nach {
-            return self.modell.is_none() && self.laedt.is_none();
+            return;
         }
         self.laedt = None;
         if let Some(m) = self.modell.take() {
@@ -71,7 +70,6 @@ impl Klangteil {
                 crate::speicher::zurueckgeben();
             });
         }
-        true
     }
 }
 
@@ -135,17 +133,15 @@ impl Parakeet {
             k.da()?;
             Ok((k, Feld::neu(&[1, BAENDER, KURZ * 100 + 1], Typ::F32)?))
         });
-        // Nach einem Update richtet macOS jedes Fenster einmal ein, das dauert Sekunden. Besser jetzt als mitten im Diktat.
-        voll.bereitstellen();
         if kurz.is_err() {
             voll.da()?;
         }
         Ok((voll, kurz.ok()))
     }
 
-    /// Ein Diktat beginnt: Was dafür nach langer Ruhe fehlt, lädt schon, während noch gesprochen wird.
-    pub fn bereitstellen(&mut self) {
-        self.kurz.as_mut().map_or(&mut self.voll, |k| &mut k.0).bereitstellen();
+    /// Nach einem Update richtet macOS jedes Fenster einmal ein, das dauert Sekunden. Besser gleich nach dem Start als mitten im Diktat.
+    pub fn einrichten(&mut self) {
+        self.voll.bereitstellen();
     }
 
     /// Nach einem Diktat bleibt weder Ton noch Gelesenes im Speicher, auch nicht bis zum nächsten.
@@ -157,11 +153,11 @@ impl Parakeet {
         self.spur.iter_mut().chain(&mut self.eingestimmt).for_each(Spur::vergessen);
     }
 
-    /// Gibt frei, was lange niemand gebraucht hat. `false`, solange noch etwas geladen ist.
-    pub fn ruhen(&mut self) -> bool {
-        let kurz = self.kurz.as_mut().is_none_or(|k| k.0.ruhen(KURZ_BEHALTEN));
-        // Ohne das kurze gilt fürs volle dasselbe wie sonst fürs kurze.
-        self.voll.ruhen(if self.kurz.is_some() { VOLL_BEHALTEN } else { KURZ_BEHALTEN }) && kurz
+    /// Gibt das volle Fenster frei, wenn es eine Weile niemand gebraucht hat. Ohne das kurze bleibt es.
+    pub fn ruhen(&mut self) {
+        if self.kurz.is_some() {
+            self.voll.ruhen(VOLL_BEHALTEN);
+        }
     }
 
     /// Länge des größten geladenen Fensters in Sekunden.
