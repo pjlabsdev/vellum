@@ -5,7 +5,7 @@ use super::fenster::Fenster;
 use super::{Seite, Stand, Tun, popover, seiten};
 use crate::einstellungen::Einstellungen;
 use crate::korrektur::Korrektur;
-use crate::mac::aufnahme::Freigabe;
+use crate::mac::aufnahme::{Freigabe, Ton};
 use crate::mac::diktat::{Lage, Zustand};
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::Retained;
@@ -20,7 +20,7 @@ fn stand(zustand: Zustand) -> Stand {
     let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
     Stand {
         seite: Seite::Uebersicht,
-        fassung: "2.1.1 (20261224.2120)".into(),
+        fassung: concat!(env!("CARGO_PKG_VERSION"), " (Muster)").into(),
         suche: String::new(),
         eintraege: Ok(Vec::new()),
         lage,
@@ -36,6 +36,12 @@ fn stand(zustand: Zustand) -> Stand {
         laedt_genaues_modell: None,
         meldung: None,
     }
+}
+
+/// Sechs Sekunden, die wie gesprochene Silben an- und abschwellen.
+fn stimme() -> Ton {
+    let laut = |t: f32| (t * 7.0).sin().abs() * (0.4 + 0.6 * (t * 1.3).sin().abs());
+    Ton::muster((0..96_000).map(|i| i as f32 / 16_000.0).map(|t| 0.3 * laut(t) * (t * 1_200.0).sin()).collect())
 }
 
 const BEISPIEL: &str = "Das ist ein Beispieltext, der gerade gesprochen wurde und über mehr als eine Zeile läuft, damit man den Umbruch sieht.";
@@ -56,6 +62,7 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     ];
     let wort = |id: &str, von: &str, nach: &str| Korrektur { id: id.into(), von: von.into(), nach: nach.into() };
     dazu("seite-uebersicht", Seite::Uebersicht, &|s| (s.lage.text, s.lage.erkennung_ms) = (BEISPIEL.into(), Some(48.0)));
+    dazu("seite-uebersicht-aufnahme", Seite::Uebersicht, &|s| (s.lage.zustand, s.lage.text, s.lage.ziel, s.lage.ton) = (Zustand::Aufnahme, BEISPIEL.into(), Some("TextEdit".into()), Some(stimme())));
     dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
     dazu("seite-diktat", Seite::Diktat, &|_| {});
     dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (true, false));
@@ -80,7 +87,7 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
     let mut laden = stand(Zustand::OhneModell);
     laden.laedt_modell = Some(0.42);
     let mut nimmt = stand(Zustand::Aufnahme);
-    (nimmt.lage.text, nimmt.lage.ziel) = (beispiel.into(), Some("TextEdit".into()));
+    (nimmt.lage.text, nimmt.lage.ziel, nimmt.lage.ton) = (beispiel.into(), Some("TextEdit".into()), Some(stimme()));
     let mut fertig = stand(Zustand::Bereit);
     (fertig.lage.text, fertig.lage.erkennung_ms) = (beispiel.into(), Some(48.0));
     let mut warnt = fertig.clone();

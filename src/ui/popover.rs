@@ -28,7 +28,15 @@ pub fn titel(s: &Stand) -> &'static str {
     }
 }
 
-pub fn unterzeile(s: &Stand) -> String {
+/// Zustand in einer Zeile, für den Titel des Hauptfensters.
+pub fn kurz(s: &Stand) -> String {
+    match s.lage.zustand {
+        Zustand::Bereit if s.aktiv => format!("Bereit, {}", unterzeile(s)),
+        _ => titel(s).into(),
+    }
+}
+
+fn unterzeile(s: &Stand) -> String {
     match (s.lage.zustand, &s.lage.ziel) {
         (Zustand::Aufnahme | Zustand::Erkennt, Some(app)) => format!("Text geht an {app}"),
         (Zustand::OhneModell, _) => s.laedt_modell.map_or("Einmalig laden, dann offline".into(), |a| format!("{:.0} % von 632 MB", a * 100.0)),
@@ -55,7 +63,8 @@ fn tempo(s: &Stand) -> Option<String> {
     s.lage.erkennung_ms.filter(|_| s.lage.zustand == Zustand::Bereit).map(|ms| format!("{ms:.0}"))
 }
 
-pub fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
+/// `zahl` zeigt rechts, wie schnell der letzte Text da war; die Übersicht im Hauptfenster hat dafür eine eigene Kachel.
+pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
     let fehlt = s.mikrofon != Freigabe::Erteilt || !s.bedienungshilfen;
     let (farbe, sym) = match s.lage.zustand {
         Zustand::Aufnahme => (Some(Farbe::Rot), statussymbol(s)),
@@ -67,7 +76,7 @@ pub fn kopf(mtm: MainThreadMarker, s: &Stand) -> Retained<NSView> {
     };
     let kreis = kreis(mtm, sym, farbe, 36.0, 16.0);
     let worte = spalte(mtm, &[&text(mtm, titel(s), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
-    let zahl = text(mtm, &tempo(s).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
+    let zahl = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
     zahl.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
     let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &zahl], 12.0);
     rand(&r, 14.0, 16.0, 10.0);
@@ -263,7 +272,7 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
     let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 4.0);
     let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Klein, true);
     let fassung = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&fassung, 0.0, 14.0, 10.0);
-    Retained::into_super(volle_spalte(mtm, &[&kopf(mtm, s), &mitte, &trennlinie(mtm), &menue, &fassung], 0.0))
+    Retained::into_super(volle_spalte(mtm, &[&kopf(mtm, s, true), &mitte, &trennlinie(mtm), &menue, &fassung], 0.0))
 }
 
 pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {

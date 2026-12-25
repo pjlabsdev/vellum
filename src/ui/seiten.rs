@@ -87,7 +87,7 @@ fn kopf(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, satz: &str, rec
 }
 
 fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
-    let kopf = popover::kopf(mtm, s);
+    let kopf = popover::kopf(mtm, s, false);
     let laeuft = s.lage.zustand == Zustand::Aufnahme;
     let oben = if laeuft || s.lage.zustand == Zustand::Bereit {
         let t = tun.clone();
@@ -194,8 +194,8 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let hoert = schalter(mtm, h, "Vellum hört auf die Tasten", s.aktiv, move |an| t(Aktion::Aktiv(an)));
     let titel = if s.aktiv { format!("Vellum hört auf {}", s.kombination) } else { "Ausgeschaltet".into() };
     vec![
-        kopf(mtm, ("mic.fill", if s.aktiv { Farbe::Gruen } else { Farbe::Grau }), &titel, if s.aktiv { "Gilt in allen Apps, bis du Vellum beendest." } else { "Die Tastenkombination tut nichts." }, Some(&hoert)),
-        abschnitt(mtm, "Auslösen"),
+        kopf(mtm, ("mic.fill", if s.aktiv { Farbe::Gruen } else { Farbe::Grau }), &titel, if s.aktiv { "Der Schalter gilt, bis du Vellum beendest." } else { "Die Tastenkombination tut nichts." }, Some(&hoert)),
+        abschnitt(mtm, "Tasten"),
         platte(
             mtm,
             &[

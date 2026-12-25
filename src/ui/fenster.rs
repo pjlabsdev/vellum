@@ -189,7 +189,8 @@ impl Fenster {
 
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
     pub fn zeigen(&self, s: &Stand, tun: &Tun) {
-        self.fenster.setSubtitle(&ns(&format!("{}, {}", popover::titel(s), popover::unterzeile(s))));
+        // Die Übersicht sagt es selbst, groß und mit Symbol.
+        self.fenster.setSubtitle(&ns(&if s.seite == Seite::Uebersicht { String::new() } else { popover::kurz(s) }));
         let leiste = (s.seite, seiten::ALLE.map(|a| seiten::offen(s, a.0)));
         if self.leiste_zeigt.replace(Some(leiste)) != Some(leiste) {
             self.leiste_bauen(s, tun);
