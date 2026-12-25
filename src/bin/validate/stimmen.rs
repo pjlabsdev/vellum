@@ -138,7 +138,8 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
 
 /// Ganze Diktate in Echtzeit, wie in der App: mitschreiben, Pausen, das genaue Modell am Ende, alles in ein eigenes Textfeld.
 /// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander,
-/// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste oder `affe=SCHRITTE` für wildes Starten und Abbrechen.
+/// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste, `affe=SCHRITTE` für wildes Starten und Abbrechen oder
+/// `ruhe=SEKUNDEN` für den Speicher nach einer Weile ohne Diktat.
 pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> Result<(), String> {
     let ablage = std::env::temp_dir().join(format!("vellum-diktate-{}", std::process::id()));
     std::fs::create_dir_all(&ablage).map_err(|e| e.to_string())?;
@@ -182,6 +183,12 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
             }
             ms.sort_by(f64::total_cmp);
             println!("{} Diktate: {falsch} von {woerter} Wörtern anders ({:.2} %), fertig nach {:.0} ms im Mittel, höchstens {:.0}", ms.len(), 100.0 * falsch as f64 / woerter as f64, ms[ms.len() / 2], ms[ms.len() - 1]);
+            continue;
+        }
+        if let Some(sekunden) = w.strip_prefix("ruhe=").and_then(|s| s.parse().ok()) {
+            println!("vorher {}", speicher());
+            std::thread::sleep(Duration::from_secs(sekunden));
+            println!("nach {sekunden} s Ruhe {}", speicher());
             continue;
         }
         if let Some(schritte) = w.strip_prefix("affe=").and_then(|s| s.parse::<usize>().ok()) {
