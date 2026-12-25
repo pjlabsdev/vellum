@@ -13,6 +13,7 @@
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate film ORDNER                                           (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
+//!   vellum-validate glas ORDNER                                           (die Diktatanzeige über Weiß, Dunkel und Bunt)
 //!   vellum-validate auswerten SATZ.tsv ERGEBNIS.jsonl...
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -133,7 +134,9 @@ fn main() {
         Some("word") if a.len() == 2 => a[1].parse().map_err(|_| "Prozessnummer fehlt".to_string()).and_then(vellum::mac::word::probe),
         #[cfg(target_os = "macos")]
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|word|zahlen|auswerten …".into()),
+        #[cfg(target_os = "macos")]
+        Some("glas") if a.len() == 2 => vellum::ui::glasprobe::aufnehmen(Path::new(&a[1])),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|word|glas|zahlen|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");
