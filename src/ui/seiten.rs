@@ -1,7 +1,7 @@
 //! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
-use crate::einstellungen::{AUFBEWAHRUNG, Glas, Groesse, Modus};
+use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::sprache::Sprache;
@@ -181,13 +181,16 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let modus = wahl(mtm, h, "Auslösen", &["Halten".into(), "Umschalten".into()], (s.e.modus == Modus::Umschalten) as usize, move |i| t(Aktion::Modus(if i == 0 { Modus::Halten } else { Modus::Umschalten })));
     let satz = if s.e.modus == Modus::Halten { "Vellum hört zu, solange du die Tasten hältst" } else { "Einmal drücken startet, noch einmal beendet" };
     let t = tun.clone();
-    let glas = wahl(mtm, h, "Glas der Anzeige", &["Milchglas".into(), "Durchsichtig".into()], (s.e.glas == Glas::Klar) as usize, move |i| t(Aktion::Glas(if i == 0 { Glas::Milch } else { Glas::Klar })));
+    let jetzt = Form::ALLE.iter().position(|f| *f == s.e.form).unwrap_or(0);
+    let form = wahl(mtm, h, "Animation der Anzeige", &["Fließende Linie".into(), "Feine Balken".into(), "Mikrofon und Zeit".into(), "Leuchtender Kreis".into()], jetzt, move |i| t(Aktion::Form(Form::ALLE[i.min(3)])));
+    let t = tun.clone();
+    let frost = regler(mtm, h, "Glas der Anzeige, von klar bis frostig", s.e.frost, move |w, los| t(Aktion::Frost(w, los)));
+    breite(&frost, 170.0);
     let t = tun.clone();
     let jetzt = Groesse::ALLE.iter().position(|g| *g == s.e.groesse).unwrap_or(1);
     let groesse = wahl(mtm, h, "Größe der Anzeige", &["Klein".into(), "Mittel".into(), "Groß".into()], jetzt, move |i| t(Aktion::Groesse(Groesse::ALLE[i.min(2)])));
-    glas.setEnabled(s.e.anzeige);
-    groesse.setEnabled(s.e.anzeige);
-    let satz_glas = if s.e.glas == Glas::Milch { "Hell und matt, hebt sich überall gleich ab" } else { "Zeigt, was darunter liegt" };
+    let waehler: [&NSControl; 3] = [&form, &frost, &groesse];
+    waehler.iter().for_each(|w| w.setEnabled(s.e.anzeige));
     let t = tun.clone();
     let sprachen = Sprache::ALLE.map(|s| s.name().to_string());
     let sprache = wahl(mtm, h, "Sprache", &sprachen, Sprache::ALLE.iter().position(|x| *x == s.e.sprache).unwrap_or(0), move |i| t(Aktion::Sprache(Sprache::ALLE[i])));
@@ -229,8 +232,9 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             mtm,
             &[
                 &schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige),
-                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas der Anzeige", satz_glas), Some((&glas, 120.0))),
-                &zeile(mtm, ("arrow.up.left.and.arrow.down.right", Farbe::Violett), ("Größe der Anzeige", "Gilt ab dem nächsten Diktat"), Some((&groesse, 120.0))),
+                &zeile(mtm, ("sparkles", Farbe::Orange), ("Animation", "Jede wird am Ende zum grünen Haken"), Some((&form, 150.0))),
+                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas", "Links klar, rechts frostig"), Some((&frost, 170.0))),
+                &zeile(mtm, ("arrow.up.left.and.arrow.down.right", Farbe::Violett), ("Größe", "Beim Ändern erscheint die Anzeige kurz zur Probe"), Some((&groesse, 120.0))),
             ],
         ),
     ]

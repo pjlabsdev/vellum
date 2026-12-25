@@ -84,6 +84,7 @@ fn aufbauen(mtm: MainThreadMarker) {
         gelesen: Default::default(),
         menue_halter: Default::default(),
         hud: Hud::neu(mtm),
+        ungesichert: Cell::new(false),
         diktat,
         kuerzel,
         e: RefCell::new(e),

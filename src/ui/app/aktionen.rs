@@ -40,11 +40,26 @@ const FUER_APPS: &str = "⌘ mit nur einer Taste brauchen die Apps selbst, etwa 
 
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
-        let (glas, groesse) = (self.e.borrow().glas, self.e.borrow().groesse);
-        self.hud.einrichten(glas, groesse);
+        self.hud.probe_beenden();
+        let (form, frost, groesse) = self.aussehen();
+        self.hud.einrichten(form, frost, groesse);
         self.hud.zeigen(b);
         self.hud_bis.set((!matches!(b, Bild::Hoert | Bild::Erkennt)).then(|| Instant::now() + Duration::from_millis(1200)));
         self.takten();
+    }
+
+    fn aussehen(&self) -> (Form, u8, Groesse) {
+        let e = self.e.borrow();
+        (e.form, e.frost, e.groesse)
+    }
+
+    /// Zeigt die Anzeige kurz neben der Maus, so wie sie eingestellt ist. Ein Diktat stört das nicht.
+    fn hud_vorschau(&'static self) {
+        let (form, frost, groesse) = self.aussehen();
+        if self.e.borrow().anzeige && self.hud.vorschau(form, frost, groesse) {
+            self.hud_bis.set(Some(Instant::now() + Duration::from_millis(1600)));
+            self.takten();
+        }
     }
 
     pub(super) fn aendern(&'static self, tat: impl FnOnce(&mut Einstellungen)) {
@@ -160,8 +175,25 @@ impl Haupt {
             Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
             Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),
-            Aktion::Glas(g) => self.aendern(|e| e.glas = g),
-            Aktion::Groesse(g) => self.aendern(|e| e.groesse = g),
+            Aktion::Form(f) => {
+                self.aendern(|e| e.form = f);
+                self.hud_vorschau();
+            }
+            Aktion::Groesse(g) => {
+                self.aendern(|e| e.groesse = g);
+                self.hud_vorschau();
+            }
+            // Beim Ziehen nur die Anzeige nachführen: Neu gezeichnet verlöre der Regler die Maus.
+            Aktion::Frost(w, false) => {
+                self.e.borrow_mut().frost = w;
+                self.ungesichert.set(true);
+                self.hud_vorschau();
+            }
+            Aktion::Frost(w, true) => {
+                self.ungesichert.set(false);
+                self.aendern(|e| e.frost = w);
+                self.hud_vorschau();
+            }
             Aktion::Anmeldung(an) => {
                 // SAFETY: betrifft nur diese App.
                 let r = unsafe {

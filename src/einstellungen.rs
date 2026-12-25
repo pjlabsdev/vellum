@@ -2,7 +2,7 @@
 use crate::dateien;
 use crate::korrektur::Korrektur;
 use crate::sprache::Sprache;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 
 pub const AUFBEWAHRUNG: [u32; 5] = [1, 7, 30, 90, 0];
@@ -14,16 +14,6 @@ pub enum Modus {
     Umschalten,
 }
 
-/// Woraus die kleine Diktatanzeige ist.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Glas {
-    #[default]
-    Milch,
-    /// Durchsichtig: Der Untergrund bleibt zu erkennen.
-    Klar,
-}
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Groesse {
@@ -31,6 +21,25 @@ pub enum Groesse {
     #[default]
     Mittel,
     Gross,
+}
+
+/// Was sich in der Diktatanzeige bewegt.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Form {
+    /// Eine fließende Linie.
+    #[default]
+    Linie,
+    /// Dichte feine Balken.
+    Balken,
+    /// Mikrofonsymbol, laufende Tonspur und Zeit.
+    Mikrofon,
+    /// Ein kleiner leuchtender Kreis.
+    Kreis,
+}
+
+impl Form {
+    pub const ALLE: [Self; 4] = [Self::Linie, Self::Balken, Self::Mikrofon, Self::Kreis];
 }
 
 impl Groesse {
@@ -73,7 +82,10 @@ pub struct Einstellungen {
     /// „äh“ und „ähm“ weglassen.
     pub ohne_fuellwoerter: bool,
     pub anzeige: bool,
-    pub glas: Glas,
+    pub form: Form,
+    /// Wie matt das Glas der Anzeige ist, von 0 (klar) bis 100 (Milchglas). Bis 2.6 gab es nur diese beiden, unter dem Namen `glas`.
+    #[serde(alias = "glas", deserialize_with = "frost")]
+    pub frost: u8,
     pub groesse: Groesse,
     /// Symbol im Dock auch dann, wenn das Hauptfenster zu ist.
     pub dock: bool,
@@ -93,7 +105,8 @@ impl Default for Einstellungen {
             sprachbefehle: true,
             ohne_fuellwoerter: true,
             anzeige: true,
-            glas: Glas::Milch,
+            form: Form::Linie,
+            frost: 100,
             groesse: Groesse::Mittel,
             dock: true,
             verlauf: true,
@@ -101,6 +114,19 @@ impl Default for Einstellungen {
             korrekturen: Vec::new(),
         }
     }
+}
+
+fn frost<'a, D: Deserializer<'a>>(d: D) -> Result<u8, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Wert {
+        Zahl(u8),
+        Wort(String),
+    }
+    Ok(match Wert::deserialize(d)? {
+        Wert::Zahl(z) => z.min(100),
+        Wert::Wort(w) => if w == "klar" { 0 } else { 100 },
+    })
 }
 
 fn datei(ordner: &Path) -> PathBuf {
@@ -136,13 +162,17 @@ mod tests {
     fn hin_und_zurueck_und_beschaedigt() {
         let o = dateien::testordner("einstellungen");
         assert_eq!(Einstellungen::laden(&o).unwrap(), Einstellungen::default());
-        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, glas: Glas::Klar, groesse: Groesse::Gross, aufbewahrung: 0, ..Default::default() };
+        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, form: Form::Kreis, frost: 35, groesse: Groesse::Gross, aufbewahrung: 0, ..Default::default() };
         e.sichern(&o).unwrap();
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12,"auswahl":true}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
         // Schalter früherer Fassungen, hier der für die Korrektur, stören nicht.
-        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.glas == Glas::Milch && t.groesse == Groesse::Mittel && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
+        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.form == Form::Linie && t.frost == 100 && t.groesse == Groesse::Mittel && t.dock && t.sprachbefehle && t.ohne_fuellwoerter);
+        for (alt, frost) in [("\"klar\"", 0), ("\"milch\"", 100)] {
+            std::fs::write(datei(&o), format!(r#"{{"glas":{alt}}}"#)).unwrap();
+            assert_eq!(Einstellungen::laden(&o).unwrap().frost, frost);
+        }
         std::fs::write(datei(&o), "{").unwrap();
         assert!(Einstellungen::laden(&o).is_err());
         assert_eq!(std::fs::read(o.join("einstellungen.beschaedigt.json")).unwrap(), b"{");

@@ -47,7 +47,8 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Modus(m) => s.e.modus = m,
         Aktion::Seite(seite) => s.seite = seite,
         Aktion::Suchen => s.seite = Seite::Verlauf,
-        Aktion::Glas(g) => s.e.glas = g,
+        Aktion::Form(f) => s.e.form = f,
+        Aktion::Frost(w, _) => s.e.frost = w,
         Aktion::Groesse(g) => s.e.groesse = g,
         Aktion::KombinationAufnehmen => s.nimmt_kombination_auf ^= true,
         Aktion::Genau(an) => s.e.genau = an,
@@ -110,6 +111,10 @@ fn betaetigen(z: &mut Zufall, v: &NSView) {
         p.setSelectedSegment(z.zahl(p.segmentCount().max(1) as usize) as isize);
         // SAFETY: wie oben.
         unsafe { p.sendAction_to(p.action(), p.target().as_deref()) };
+    } else if let Some(r) = v.downcast_ref::<NSSlider>() {
+        r.setDoubleValue(z.zahl(101) as f64);
+        // SAFETY: wie oben.
+        unsafe { r.sendAction_to(r.action(), r.target().as_deref()) };
     } else if let Some(f) = v.downcast_ref::<NSTextField>() {
         f.setStringValue(&ns(&z.text()));
     } else if let Some(f) = v.downcast_ref::<Flaeche>() {
@@ -164,7 +169,7 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
                 }
                 5 => s.seite = seiten::ALLE[z.zahl(seiten::ALLE.len())].0,
                 6 => {
-                    hud.einrichten(s.e.glas, s.e.groesse);
+                    hud.einrichten(s.e.form, s.e.frost, s.e.groesse);
                     hud.zum_testen([Bild::Hoert, Bild::Erkennt, Bild::Fertig, Bild::Hinweis][z.zahl(4)]);
                 }
                 7 if z.zahl(10) == 0 => f.leeren(),

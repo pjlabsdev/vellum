@@ -3,7 +3,7 @@ use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
-use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
+use crate::einstellungen::{Einstellungen, Form, Groesse, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
@@ -88,6 +88,8 @@ pub struct Haupt {
     gelesen: RefCell<Option<Gelesen>>,
     menue_halter: Halter,
     hud: Hud,
+    /// Der Regler wurde bewegt, sein Wert steht aber noch nicht in der Datei.
+    ungesichert: Cell<bool>,
     diktat: Diktat,
     kuerzel: Arc<Mutex<Kuerzel>>,
     e: RefCell<Einstellungen>,
@@ -327,7 +329,19 @@ impl Haupt {
         let block = RcBlock::new(move |t: NonNull<NSTimer>| {
             if self.hud_bis.get().is_some_and(|b| Instant::now() >= b) {
                 self.hud_bis.set(None);
-                self.hud.verbergen();
+                if NSEvent::pressedMouseButtons() != 0 && self.hud.probt() {
+                    // Der Regler wird noch gehalten.
+                    self.hud_bis.set(Some(Instant::now() + Duration::from_millis(400)));
+                } else {
+                    if self.ungesichert.take() {
+                        self.aendern(|_| {});
+                    }
+                    if self.hud.probe_fertig() {
+                        self.hud_bis.set(Some(Instant::now() + Duration::from_millis(1200)));
+                    } else {
+                        self.hud.verbergen();
+                    }
+                }
             }
             if !self.hud.takt(self.diktat.ton().as_ref()) {
                 self.takt.take();
@@ -336,7 +350,11 @@ impl Haupt {
             }
         });
         // SAFETY: Zeitgeber und Block laufen auf dem Hauptfaden.
-        *self.takt.borrow_mut() = Some(unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) });
+        let t = unsafe { NSTimer::timerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block) };
+        // In allen Betriebsarten: Sonst stünde die Anzeige still, solange ein Regler gezogen wird oder ein Menü offen ist.
+        // SAFETY: Konstante von Foundation.
+        unsafe { NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes) };
+        *self.takt.borrow_mut() = Some(t);
     }
 
     /// Setzt den Abgriff der Tasten, sobald die Bedienungshilfen freigegeben sind.
