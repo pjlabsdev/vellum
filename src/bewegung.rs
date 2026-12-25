@@ -1,41 +1,56 @@
 //! Bewegung der Diktatanzeige als reine Rechnung: gleiche Zeit, gleiches Bild. So lässt sie sich prüfen und filmen, ohne
-//! dass etwas auf dem Bildschirm steht.
+//! dass etwas auf dem Bildschirm steht. Zu sehen ist eine Linie, die mit der Stimme schwingt und sich am Ende zum Haken biegt.
+use std::f64::consts::{PI, TAU};
 
-pub const BALKEN: usize = 15;
 pub const HOCH: f64 = 40.0;
-const BREIT: f64 = 116.0;
+pub const BREIT: f64 = 144.0;
 /// Breite, wenn nur noch ein Zeichen zu sehen ist.
-const SCHMAL: f64 = 56.0;
-const SCHRITT: f64 = 5.6;
-const STRICH: f64 = 3.0;
-const HUB: f64 = 21.0;
+const SCHMAL: f64 = 52.0;
+/// So weit reicht die Linie von der Mitte nach beiden Seiten.
+pub const HALB: f64 = 56.0;
+const PUNKTE: usize = 72;
+/// Dicke und Deckkraft: vorn die Hauptlinie, dahinter zwei feine Begleiter.
+const FEIN: [(f64, f64); 3] = [(2.0, 1.0), (1.1, 0.5), (1.1, 0.28)];
+const ZEICHENDICK: f64 = 2.8;
+const HAKEN: [(f64, f64); 3] = [(-7.0, -0.3), (-2.2, -5.2), (7.4, 5.6)];
+/// Strich des Ausrufezeichens; der Tupfer darunter wird eigens gezeichnet.
+const AUSRUF: [(f64, f64); 2] = [(0.0, 6.5), (0.0, -1.5)];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Szene {
-    /// Balken folgen der Stimme.
+    /// Die Linie folgt der Stimme.
     Hoeren,
-    /// Dieselben Balken als Welle: Es wird gerechnet.
+    /// Die Linie ruht, ein Licht läuft auf ihr hin und her: Es wird gerechnet.
     Warten,
-    /// Ein Zeichen, etwa der Haken.
-    Zeichen,
+    Haken,
+    Ausruf,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Balken {
-    /// Mitte, von der Mitte der Anzeige aus.
-    pub x: f64,
-    pub hoehe: f64,
+impl Szene {
+    pub fn zeichen(self) -> bool {
+        matches!(self, Szene::Haken | Szene::Ausruf)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Linie {
+    /// Von der Mitte der Anzeige aus, y nach oben.
+    pub punkte: Vec<(f64, f64)>,
+    pub dicke: f64,
     pub deckkraft: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Bild {
     pub breite: f64,
-    pub balken: Vec<Balken>,
-    /// Größe des Zeichens, 1 ist voll. Es federt leicht über.
+    /// Die Hauptlinie zuerst.
+    pub linien: [Linie; 3],
+    /// Wie weit die Linie schon ein Zeichen ist, 1 ist ganz.
     pub zeichen: f64,
-    /// Wie weit der Haken schon gezogen ist.
-    pub strich: f64,
+    /// Größe des Tupfers unter dem Ausrufezeichen, 1 ist voll. Er federt leicht über.
+    pub tupfer: f64,
+    /// Ort und Deckkraft des laufenden Lichts.
+    pub licht: ((f64, f64), f64),
 }
 
 /// Weicher Übergang von 0 nach 1.
@@ -57,54 +72,75 @@ fn mischen(a: f64, b: f64, k: f64) -> f64 {
     a + (b - a) * k
 }
 
-fn balken(s: Szene, i: usize, pegel: &[f64; BALKEN], uhr: f64, ruhig: bool) -> (f64, f64) {
-    use std::f64::consts::TAU;
-    match s {
-        Szene::Hoeren => {
-            // Ein ruhiges Atmen zeigt auch in der Stille, dass Vellum zuhört.
-            let atem = if ruhig { 0.0 } else { 0.8 * (1.0 + (TAU * (uhr / 2.4 - i as f64 / 22.0)).sin()) };
-            // Nachbarn schlagen verschieden weit aus, sonst wirkt die Reihe wie ein Block.
-            let eigen = if ruhig { 1.0 } else { 0.72 + 0.28 * (TAU * uhr * 1.6 + i as f64 * 2.4).sin() };
-            (STRICH + atem + pegel[i] * eigen * HUB, 0.55 + 0.45 * pegel[i].min(1.0).max(atem / 4.0))
+fn dazwischen(a: (f64, f64), b: (f64, f64), k: f64) -> (f64, f64) {
+    (mischen(a.0, b.0, k), mischen(a.1, b.1, k))
+}
+
+/// Punkt auf dem Linienzug nach dem Anteil `v` seiner Länge.
+fn entlang(zug: &[(f64, f64)], v: f64) -> (f64, f64) {
+    let laenge = |e: &[(f64, f64)]| (e[0].0 - e[1].0).hypot(e[0].1 - e[1].1);
+    let mut rest = v * zug.windows(2).map(laenge).sum::<f64>();
+    for e in zug.windows(2) {
+        let l = laenge(e);
+        if rest <= l {
+            return dazwischen(e[0], e[1], rest / l);
         }
-        _ => {
-            let puls = (0.5 + 0.5 * (TAU * (uhr / 1.15 - i as f64 / BALKEN as f64)).cos()).powi(4);
-            (STRICH + if ruhig { 0.0 } else { 7.0 * puls }, 0.3 + 0.7 * puls)
-        }
+        rest -= l;
     }
+    zug[zug.len() - 1]
 }
 
-fn breite(s: Szene) -> f64 {
-    if s == Szene::Zeichen { SCHMAL } else { BREIT }
+/// Punkt der Linie `nr` in der Ruhe von `s`; `v` läuft von 0 bis 1 über ihre Länge.
+fn punkt(s: Szene, nr: usize, v: f64, uhr: f64, pegel: f64) -> (f64, f64) {
+    // In der Stille atmet die Linie leicht: Vellum hört zu.
+    let hub = match s {
+        Szene::Hoeren => 1.6 + 10.5 * pegel,
+        Szene::Warten => 1.5,
+        Szene::Haken => return entlang(&HAKEN, v),
+        Szene::Ausruf => return entlang(&AUSRUF, v),
+    };
+    let (u, n) = (v * 2.0 - 1.0, nr as f64);
+    // Zu den Enden hin läuft sie flach aus. Zwei gegenläufige Wellen, sonst wirkt sie mechanisch.
+    let huelle = (u * PI / 2.0).cos().max(0.0).powf(1.6) * (1.0 - 0.3 * n);
+    let welle = 0.75 * (u * (5.2 + 1.5 * n) + uhr * (6.2 + 1.3 * n) + 1.7 * n).sin() + 0.25 * (u * 9.5 - uhr * 4.4 + n).sin();
+    (u * HALB, -hub * huelle * welle)
 }
 
-/// `seit` Sekunden nach dem Wechsel von `von` nach `zu`; `uhr` läuft durch. `ruhig` heißt: Bewegung reduzieren.
-pub fn bild(von: Option<Szene>, zu: Szene, seit: f64, uhr: f64, pegel: &[f64; BALKEN], ruhig: bool) -> Bild {
-    let von = von.unwrap_or(zu);
-    let seit = if ruhig { f64::INFINITY } else { seit };
-    let fertig = seit > 1.2;
-    let k = if fertig { 1.0 } else { weich(seit / 0.28) };
-    let federnd = |ab: f64| if fertig { 1.0 } else { feder(seit - ab) };
-    let zeichen = zu == Szene::Zeichen;
-    let mitte = (BALKEN / 2) as f64;
-    let alle = (0..BALKEN).filter_map(|i| {
-        let x = (i as f64 - mitte) * SCHRITT;
-        let (h, d) = balken(zu, i, pegel, uhr, ruhig);
-        let (vh, vd) = balken(von, i, pegel, uhr, ruhig);
-        // Zum Zeichen hin laufen die Balken in der Mitte zusammen, von dort kommen sie auch wieder.
-        let (x, hoehe, deckkraft) = match (von == Szene::Zeichen, zeichen) {
-            (true, true) => return None,
-            (_, true) => (x * (1.0 - k), mischen(vh, STRICH, k), vd * (1.0 - k)),
-            (true, _) => (x * k, mischen(STRICH, h, k), d * k),
-            _ => (x, mischen(vh, h, k), mischen(vd, d, k)),
+/// Das Bild `seit` Sekunden nach dem Wechsel zu `zu`. `von` ist das Bild im Augenblick des Wechsels: Von dort geht es weiter,
+/// auch wenn der vorige Übergang noch lief. `uhr` läuft durch. `ruhig` heißt: Bewegung reduzieren.
+pub fn bild(von: Option<&Bild>, zu: Szene, seit: f64, uhr: f64, pegel: f64, ruhig: bool) -> Bild {
+    let von = von.filter(|_| !ruhig && seit <= 1.2);
+    let uhr = if ruhig { 0.0 } else { uhr };
+    let zeichen = zu.zeichen();
+    let k = if von.is_none() { 1.0 } else if zeichen { weich((seit - 0.02) / 0.3) } else { weich(seit / 0.35) };
+    let ziel_zeichen = if zeichen { 1.0 } else { 0.0 };
+    let linien = std::array::from_fn(|nr| {
+        let alt = von.map(|b| &b.linien[nr]);
+        let punkte = (0..=PUNKTE).map(|i| {
+            let p = punkt(zu, nr, i as f64 / PUNKTE as f64, uhr, pegel);
+            alt.map_or(p, |a| dazwischen(a.punkte[i], p, k))
+        });
+        let (dicke, deckkraft) = match (zeichen, nr) {
+            (true, 0) => (ZEICHENDICK, 1.0),
+            (true, _) => (FEIN[nr].0, 0.0),
+            _ => FEIN[nr],
         };
-        (deckkraft > 0.01).then_some(Balken { x, hoehe, deckkraft })
+        Linie { punkte: punkte.collect(), dicke: alt.map_or(dicke, |a| mischen(a.dicke, dicke, k)), deckkraft: alt.map_or(deckkraft, |a| mischen(a.deckkraft, deckkraft, k)) }
     });
+    // Das Licht pendelt und bremst an den Enden.
+    let v = if ruhig { 0.5 } else { 0.5 - 0.36 * (TAU * uhr / 1.7).cos() };
+    let ort = v * PUNKTE as f64;
+    let i = ort as usize;
+    let hell = if zu == Szene::Warten { 1.0 } else { 0.0 };
+    let breite = if zeichen { SCHMAL } else { BREIT };
+    let tupfer = if zu == Szene::Ausruf { 1.0 } else { 0.0 };
     Bild {
-        breite: mischen(breite(von), breite(zu), federnd(0.0)),
-        balken: alle.collect(),
-        zeichen: if zeichen { federnd(0.08) } else { 0.0 },
-        strich: if zeichen && fertig { 1.0 } else if zeichen { weich((seit - 0.17) / 0.24) } else { 0.0 },
+        // Zum Zeichen hin wartet die Hülle einen Moment, bis die Linie schmal genug ist.
+        breite: von.map_or(breite, |b| mischen(b.breite, breite, feder(seit - if zeichen { 0.12 } else { 0.0 }))),
+        zeichen: von.map_or(ziel_zeichen, |b| mischen(b.zeichen, ziel_zeichen, k)),
+        tupfer: von.map_or(tupfer, |b| mischen(b.tupfer, tupfer, if zu == Szene::Ausruf { feder(seit - 0.25) } else { k })),
+        licht: (dazwischen(linien[0].punkte[i], linien[0].punkte[i + 1], ort.fract()), von.map_or(hell, |b| mischen(b.licht.1, hell, if zeichen { weich(seit / 0.12) } else { k }))),
+        linien,
     }
 }
 
@@ -117,65 +153,88 @@ pub fn auftritt(seit: f64, weg: bool, ruhig: bool) -> (f64, f64) {
     (weich(seit / 0.16), if ruhig || seit > 1.2 { 0.0 } else { -14.0 * (1.0 - feder(seit)) })
 }
 
-/// Geglättete Lautstärke je Balken. Der neueste Ton steht in der Mitte und läuft nach außen.
+/// Geglättete Lautstärke von 0 bis 1.
 #[derive(Default)]
-pub struct Pegel(pub [f64; BALKEN]);
-
-/// Abstand des Balkens von der Mitte: So viel älter ist der Ton, den er zeigt.
-pub fn verzug(i: usize) -> usize {
-    i.abs_diff(BALKEN / 2)
-}
+pub struct Pegel(pub f64);
 
 impl Pegel {
-    /// `laut` nennt die Lautstärke von 0 bis 1 für einen Verzug von 0 bis 7. Schnell hinauf, langsam hinunter.
-    pub fn weiter(&mut self, dt: f64, laut: impl Fn(usize) -> f64) {
-        for (i, w) in self.0.iter_mut().enumerate() {
-            let d = verzug(i) as f64 / (BALKEN / 2) as f64;
-            let ziel = laut(verzug(i)) * (1.0 - 0.5 * d * d);
-            let traege = if ziel > *w { 0.035 } else { 0.13 };
-            *w += (ziel - *w) * (1.0 - (-dt / traege).exp());
-        }
+    /// Schnell hinauf, langsam hinunter.
+    pub fn weiter(&mut self, dt: f64, laut: f64) {
+        let traege = if laut > self.0 { 0.05 } else { 0.16 };
+        self.0 += (laut - self.0) * (1.0 - (-dt / traege).exp());
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    const STILL: [f64; BALKEN] = [0.0; BALKEN];
+    const ALLE: [Szene; 4] = [Szene::Hoeren, Szene::Warten, Szene::Haken, Szene::Ausruf];
 
-    #[test]
-    fn uebergaenge_ohne_sprung_und_am_ziel_ruhig() {
-        let paare = [(Szene::Hoeren, Szene::Warten), (Szene::Warten, Szene::Zeichen), (Szene::Zeichen, Szene::Hoeren), (Szene::Hoeren, Szene::Zeichen)];
-        for (von, zu) in paare {
-            let mut vorher = bild(None, von, 9.0, 5.0, &STILL, false);
-            for n in 0..120 {
-                let t = n as f64 / 60.0;
-                let b = bild(Some(von), zu, t, 5.0 + t, &STILL, false);
-                assert!((b.breite - vorher.breite).abs() < 9.0, "{von:?} {zu:?} {t} Breite");
-                assert!((b.zeichen - vorher.zeichen).abs() < 0.2 || n == 0 && von == Szene::Zeichen, "{von:?} {zu:?} {t} Zeichen");
-                if b.balken.len() == vorher.balken.len() {
-                    assert!(b.balken.iter().zip(&vorher.balken).all(|(a, b)| (a.x - b.x).abs() < 5.0 && (a.hoehe - b.hoehe).abs() < 4.0));
-                }
-                assert!(b.balken.iter().all(|x| x.hoehe <= HOCH && x.x.abs() + STRICH < b.breite / 2.0 + 24.0));
-                vorher = b;
-            }
-            assert_eq!(vorher.breite, breite(zu));
+    /// Größter Weg eines Punktes der Hauptlinie zwischen zwei Bildern.
+    fn sprung(a: &Bild, b: &Bild) -> f64 {
+        a.linien[0].punkte.iter().zip(&b.linien[0].punkte).map(|(p, q)| (p.0 - q.0).hypot(p.1 - q.1)).fold(0.0, f64::max)
+    }
+
+    fn pruefen(b: &Bild, wo: &str) {
+        for l in b.linien.iter().filter(|l| l.deckkraft > 0.01) {
+            assert!(l.punkte.iter().all(|p| p.0.abs() + l.dicke / 2.0 < b.breite / 2.0 && p.1.abs() + l.dicke / 2.0 < HOCH / 2.0), "{wo}: Linie ragt aus der Anzeige");
         }
     }
 
     #[test]
+    fn uebergaenge_ohne_sprung_auch_wenn_sie_unterbrochen_werden() {
+        for a in ALLE {
+            for b in ALLE {
+                for c in ALLE {
+                    // Das schnelle Modell braucht oft nur 60 ms: Dann kommt der Haken mitten im Übergang.
+                    for nach in [1usize, 4, 9, 20, 90] {
+                        let start = bild(None, a, 0.0, 5.0, 1.0, false);
+                        let mut vorher = start.clone();
+                        let mut mitte = None;
+                        for n in 0..nach + 90 {
+                            let uhr = 5.0 + n as f64 / 60.0;
+                            let jetzt = if n < nach {
+                                bild(Some(&start), b, n as f64 / 60.0, uhr, 1.0, false)
+                            } else {
+                                bild(Some(mitte.get_or_insert_with(|| vorher.clone())), c, (n - nach) as f64 / 60.0, uhr, 1.0, false)
+                            };
+                            let wo = format!("{a:?} {b:?} {c:?} {nach} {n}");
+                            assert!(sprung(&vorher, &jetzt) < 6.0, "{wo}: Linie {}", sprung(&vorher, &jetzt));
+                            assert!((vorher.breite - jetzt.breite).abs() < 16.0, "{wo}: Breite");
+                            assert!((vorher.zeichen - jetzt.zeichen).abs() < 0.1 && (vorher.tupfer - jetzt.tupfer).abs() < 0.2, "{wo}: Zeichen");
+                            pruefen(&jetzt, &wo);
+                            vorher = jetzt;
+                        }
+                        assert_eq!(vorher.zeichen, if c.zeichen() { 1.0 } else { 0.0 });
+                        assert_eq!(vorher.breite, if c.zeichen() { SCHMAL } else { BREIT });
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stimme_bewegt_die_linie() {
+        let hoch = |p: f64| (0..60).flat_map(|n| bild(None, Szene::Hoeren, 9.0, n as f64 / 20.0, p, false).linien[0].punkte.clone()).fold(0.0f64, |m, p| m.max(p.1.abs()));
+        assert!(hoch(0.0) > 0.8 && hoch(0.0) < 2.0);
+        assert!(hoch(1.0) > 8.0);
+    }
+
+    #[test]
     fn reduzierte_bewegung_steht_sofort() {
-        let b = bild(Some(Szene::Warten), Szene::Zeichen, 0.0, 3.0, &STILL, true);
-        assert_eq!((b.breite, b.zeichen, b.strich, b.balken.len()), (SCHMAL, 1.0, 1.0, 0));
+        let von = bild(None, Szene::Warten, 9.0, 3.0, 0.0, true);
+        assert_eq!(von, bild(None, Szene::Warten, 9.0, 4.0, 0.0, true));
+        let b = bild(Some(&von), Szene::Haken, 0.0, 3.0, 0.0, true);
+        assert_eq!((b.breite, b.zeichen, b.licht.1, b.linien[1].deckkraft), (SCHMAL, 1.0, 0.0, 0.0));
         assert_eq!(auftritt(0.0, false, true).1, 0.0);
     }
 
     #[test]
     fn pegel_schnell_hinauf_langsam_hinunter() {
         let mut p = Pegel::default();
-        (0..6).for_each(|_| p.weiter(1.0 / 60.0, |_| 1.0));
-        assert!(p.0[7] > 0.9 && p.0[0] < p.0[7]);
-        (0..6).for_each(|_| p.weiter(1.0 / 60.0, |_| 0.0));
-        assert!(p.0[7] > 0.3);
+        (0..6).for_each(|_| p.weiter(1.0 / 60.0, 1.0));
+        assert!(p.0 > 0.8);
+        (0..6).for_each(|_| p.weiter(1.0 / 60.0, 0.0));
+        assert!(p.0 > 0.4);
     }
 }

@@ -1,19 +1,18 @@
 //! Kleine Anzeige am unteren Bildschirmrand: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
-use crate::bewegung::{self, BALKEN, HOCH, Pegel, Szene};
+use crate::bewegung::{self, BREIT, HALB, HOCH, Linie, Pegel, Szene};
 use crate::mac::aufnahme::Ton;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, NSObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::*;
-use objc2_foundation::{NSAffineTransform, NSObjectProtocol, NSPoint, NSRect, NSSize};
+use objc2_core_graphics::{CGContext, CGLineCap, CGLineJoin};
+use objc2_foundation::{NSAffineTransform, NSArray, NSObjectProtocol, NSPoint, NSRect, NSSize};
 use std::cell::{Cell, RefCell};
 use std::time::Instant;
 
-/// Ton je Balken: 40 ms.
-const JE_BALKEN: usize = 640;
-/// Um so viel älter ist der Ton im nächsten Balken nach außen: 30 ms.
-const VERZUG: usize = 480;
+/// So viel Ton zählt für die Lautstärke: 60 ms.
+const FENSTER: usize = 960;
 /// Abstand zum unteren Bildschirmrand.
 const UNTEN: f64 = 28.0;
 
@@ -42,18 +41,31 @@ impl Bild {
         match self {
             Bild::Hoert => Szene::Hoeren,
             Bild::Erkennt | Bild::Korrigiert => Szene::Warten,
-            _ => Szene::Zeichen,
+            Bild::Hinweis => Szene::Ausruf,
+            _ => Szene::Haken,
         }
     }
 
-    fn farbe(self) -> Farbe {
-        match self {
-            Bild::Hoert | Bild::Erkennt => Farbe::Akzent,
-            Bild::Korrigiert => Farbe::Indigo,
-            Bild::Fertig | Bild::Verbessert => Farbe::Gruen,
-            Bild::Unveraendert => Farbe::Grau,
-            Bild::Hinweis => Farbe::Orange,
+    /// Farbe des Zeichens. Es ist nur ein dünner Strich, darum auf Hell dunkler als die Systemfarben.
+    fn farbe(self, dunkel: bool) -> Retained<NSColor> {
+        match (self, dunkel) {
+            (Bild::Unveraendert, _) => NSColor::secondaryLabelColor(),
+            (Bild::Hinweis, true) => rgb(0xffa640),
+            (Bild::Hinweis, false) => rgb(0xd9770a),
+            (_, true) => rgb(0x3ddc6a),
+            (_, false) => rgb(0x1fa84a),
         }
+    }
+
+    /// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab. Die Korrektur ist indigo.
+    fn verlauf(self, dunkel: bool) -> [Retained<NSColor>; 2] {
+        match (self == Bild::Korrigiert, dunkel) {
+            (false, true) => [0xcbb5ff, 0x9268f2],
+            (false, false) => [0x9a6bea, 0x6a3bb4],
+            (true, true) => [0xbcc2ff, 0x7b82f5],
+            (true, false) => [0x7a7ff0, 0x4a48b8],
+        }
+        .map(rgb)
     }
 
     fn ansage(self) -> &'static str {
@@ -69,11 +81,20 @@ impl Bild {
     }
 }
 
+fn rgb(w: u32) -> Retained<NSColor> {
+    let k = |s: u32| f64::from(w >> s & 255) / 255.0;
+    NSColor::colorWithSRGBRed_green_blue_alpha(k(16), k(8), k(0), 1.0)
+}
+
 /// Was gerade zu sehen ist und seit wann.
 #[derive(Default)]
 pub struct Ablauf {
-    von: Option<Bild>,
+    /// Das Bild im Augenblick des letzten Wechsels.
+    von: Option<bewegung::Bild>,
     zu: Option<Bild>,
+    /// Zuletzt gezeigte Linie und zuletzt gezeigtes Zeichen; beim Übergang sind beide zu sehen.
+    linie: Option<Bild>,
+    zeichen: Option<Bild>,
     seit: f64,
     uhr: f64,
     pegel: Pegel,
@@ -82,7 +103,9 @@ pub struct Ablauf {
 
 impl Ablauf {
     fn wechseln(&mut self, b: Bild) {
-        (self.von, self.zu, self.seit) = (self.zu, Some(b), 0.0);
+        self.von = self.bild();
+        (self.zu, self.seit) = (Some(b), 0.0);
+        *(if b.szene().zeichen() { &mut self.zeichen } else { &mut self.linie }) = Some(b);
         if b == Bild::Hoert {
             self.pegel = Pegel::default();
         }
@@ -94,7 +117,7 @@ impl Ablauf {
     }
 
     fn bild(&self) -> Option<bewegung::Bild> {
-        Some(bewegung::bild(self.von.map(Bild::szene), self.zu?.szene(), self.seit, self.uhr, &self.pegel.0, self.ruhig))
+        Some(bewegung::bild(self.von.as_ref(), self.zu?.szene(), self.seit, self.uhr, self.pegel.0, self.ruhig))
     }
 }
 
@@ -110,22 +133,35 @@ define_class!(
         #[unsafe(method(drawRect:))]
         fn zeichnen(&self, _: NSRect) {
             let a = self.ivars().borrow();
-            let (Some(b), Some(zu)) = (a.bild(), a.zu) else { return };
+            let Some(b) = a.bild() else { return };
+            let Some(c) = NSGraphicsContext::currentContext().map(|c| c.CGContext()) else { return };
+            // SAFETY: Die Namen sind Konstanten von AppKit.
+            let (hell, dunkel) = unsafe { (NSAppearanceNameAqua, NSAppearanceNameDarkAqua) };
+            let dunkel = self.effectiveAppearance().bestMatchFromAppearancesWithNames(&NSArray::from_slice(&[hell, dunkel])).is_some_and(|n| &*n == dunkel);
             // Gerechnet wird in Punkten um die Mitte. Der Film zeichnet dieselbe Ansicht größer.
             let r = self.bounds().size;
             let t = NSAffineTransform::transform();
             t.translateXBy_yBy(r.width / 2.0, r.height / 2.0);
             t.scaleBy(r.height / HOCH);
             t.concat();
-            // Laufen die Balken zum Zeichen zusammen, behalten sie die Farbe, mit der sie kamen.
-            let farbe = if zu.szene() == Szene::Zeichen { a.von.unwrap_or(zu) } else { zu }.farbe().ns();
-            for s in &b.balken {
-                farbe.colorWithAlphaComponent(s.deckkraft).setFill();
-                let balken = NSRect::new(NSPoint::new(s.x - 1.5, -s.hoehe / 2.0), NSSize::new(3.0, s.hoehe));
-                NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(balken, 1.5, 1.5).fill();
+            if b.zeichen < 1.0 {
+                let [mitte, seite] = a.linie.unwrap_or(Bild::Hoert).verlauf(dunkel);
+                for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
+                    faden(&c, l, &mitte, &seite);
+                }
+                if b.licht.1 > 0.01 {
+                    licht(b.licht, &mitte, &*if dunkel { NSColor::whiteColor() } else { seite });
+                }
             }
             if b.zeichen > 0.0 {
-                marke(zu, b.zeichen, b.strich);
+                let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
+                zug(&c, &b.linien[0]);
+                farbe.colorWithAlphaComponent(farbe.alphaComponent() * b.zeichen).setStroke();
+                CGContext::stroke_path(Some(&c));
+                if b.tupfer > 0.01 {
+                    farbe.setFill();
+                    kreis((0.0, -6.6), 1.7 * b.tupfer).fill();
+                }
             }
         }
     }
@@ -133,46 +169,46 @@ define_class!(
     unsafe impl NSObjectProtocol for Buehne {}
 );
 
-/// Haken im gefüllten Kreis, der sich selbst zieht, oder das Warndreieck.
-fn marke(b: Bild, groesse: f64, strich: f64) {
-    if b == Bild::Hinweis {
-        let art = NSImageSymbolConfiguration::configurationWithHierarchicalColor(&b.farbe().ns());
-        if let Some(i) = bild("exclamationmark.triangle.fill", 18.0).imageWithSymbolConfiguration(&art) {
-            let g = i.size();
-            let (w, h) = (g.width * groesse, g.height * groesse);
-            i.drawInRect(NSRect::new(NSPoint::new(-w / 2.0, -h / 2.0 + 0.5), NSSize::new(w, h)));
-        }
-        return;
+/// Legt die Linie als Pfad an.
+fn zug(c: &CGContext, l: &Linie) {
+    let c = Some(c);
+    CGContext::begin_path(c);
+    for (i, p) in l.punkte.iter().enumerate() {
+        if i == 0 { CGContext::move_to_point(c, p.0, p.1) } else { CGContext::add_line_to_point(c, p.0, p.1) }
     }
-    let r = 10.5 * groesse;
-    b.farbe().ns().setFill();
-    NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(-r, -r), NSSize::new(2.0 * r, 2.0 * r))).fill();
-    // Zwei Striche mit bekannter Länge; gezogen wird, soweit `strich` reicht.
-    let ecken = [(-4.6, -0.2), (-1.4, -3.5), (4.8, 3.7)];
-    let mut rest = strich * ecken.windows(2).map(|e| laenge(e[0], e[1])).sum::<f64>();
-    if rest <= 0.0 {
-        return;
-    }
-    let p = NSBezierPath::bezierPath();
-    p.moveToPoint(NSPoint::new(ecken[0].0, ecken[0].1));
-    for e in ecken.windows(2) {
-        let l = laenge(e[0], e[1]);
-        let k = (rest / l).clamp(0.0, 1.0);
-        p.lineToPoint(NSPoint::new(e[0].0 + (e[1].0 - e[0].0) * k, e[0].1 + (e[1].1 - e[0].1) * k));
-        rest -= l;
-        if rest <= 0.0 {
-            break;
-        }
-    }
-    p.setLineWidth(2.2);
-    p.setLineCapStyle(NSLineCapStyle::Round);
-    p.setLineJoinStyle(NSLineJoinStyle::Round);
-    NSColor::whiteColor().setStroke();
-    p.stroke();
+    CGContext::set_line_width(c, l.dicke);
+    CGContext::set_line_cap(c, CGLineCap::Round);
+    CGContext::set_line_join(c, CGLineJoin::Round);
 }
 
-fn laenge(a: (f64, f64), b: (f64, f64)) -> f64 {
-    (a.0 - b.0).hypot(a.1 - b.1)
+/// Linie im Verlauf von der Mitte zu den Seiten; die Enden verlieren sich.
+fn faden(c: &CGContext, l: &Linie, mitte: &NSColor, seite: &NSColor) {
+    let (m, s, e) = (mitte.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(l.deckkraft), seite.colorWithAlphaComponent(0.0));
+    let farben = NSArray::from_slice(&[&*e, &*s, &*m, &*s, &*e]);
+    let orte = [0.0, 0.2, 0.5, 0.8, 1.0];
+    // SAFETY: Zu jeder der fünf Farben gibt es einen Ort.
+    let g = unsafe { NSGradient::initWithColors_atLocations_colorSpace(NSGradient::alloc(), &farben, orte.as_ptr(), &NSColorSpace::sRGBColorSpace()) };
+    let Some(g) = g else { return };
+    CGContext::save_g_state(Some(c));
+    zug(c, l);
+    CGContext::replace_path_with_stroked_path(Some(c));
+    CGContext::clip(Some(c));
+    g.drawFromPoint_toPoint_options(NSPoint::new(-HALB, 0.0), NSPoint::new(HALB, 0.0), NSGradientDrawingOptions::empty());
+    CGContext::restore_g_state(Some(c));
+}
+
+/// Heller Punkt mit weichem Schein.
+fn licht((ort, deckkraft): ((f64, f64), f64), schein: &NSColor, kern: &NSColor) {
+    let p = NSPoint::new(ort.0, ort.1);
+    if let Some(g) = NSGradient::initWithStartingColor_endingColor(NSGradient::alloc(), &schein.colorWithAlphaComponent(0.65 * deckkraft), &schein.colorWithAlphaComponent(0.0)) {
+        g.drawFromCenter_radius_toCenter_radius_options(p, 0.0, p, 13.0, NSGradientDrawingOptions::empty());
+    }
+    kern.colorWithAlphaComponent(deckkraft).setFill();
+    kreis(ort, 2.3).fill();
+}
+
+fn kreis(m: (f64, f64), r: f64) -> Retained<NSBezierPath> {
+    NSBezierPath::bezierPathWithOvalInRect(NSRect::new(NSPoint::new(m.0 - r, m.1 - r), NSSize::new(2.0 * r, 2.0 * r)))
 }
 
 impl Buehne {
@@ -187,7 +223,7 @@ impl Buehne {
     }
 
     /// Rückt um `dt` Sekunden vor und gibt die Breite der Anzeige zurück.
-    pub fn weiter(&self, dt: f64, laut: impl Fn(usize) -> f64) -> f64 {
+    pub fn weiter(&self, dt: f64, laut: f64) -> f64 {
         let mut a = self.ivars().borrow_mut();
         a.weiter(dt);
         a.pegel.weiter(dt, laut);
@@ -209,7 +245,7 @@ pub struct Hud {
 
 impl Hud {
     pub fn neu(mtm: MainThreadMarker) -> Self {
-        let r = NSRect::new(NSPoint::ZERO, NSSize::new(116.0, HOCH));
+        let r = NSRect::new(NSPoint::ZERO, NSSize::new(BREIT, HOCH));
         let stil = NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel;
         let f = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), r, stil, NSBackingStoreType::Buffered, true);
         f.setLevel(NSFloatingWindowLevel);
@@ -266,12 +302,7 @@ impl Hud {
     /// Ein Bild weiter. `false`, wenn nichts mehr zu sehen ist.
     pub fn takt(&self, ton: Option<&Ton>) -> bool {
         let dt = self.zuletzt.replace(Instant::now()).elapsed().as_secs_f64().min(0.1);
-        let stueck = ton.map(|t| t.ende(JE_BALKEN + VERZUG * (BALKEN / 2)));
-        let laut = |verzug: usize| {
-            let s = stueck.as_deref().unwrap_or_default();
-            let bis = s.len().saturating_sub(verzug * VERZUG);
-            laut(&s[bis.saturating_sub(JE_BALKEN)..bis])
-        };
+        let laut = ton.map_or(0.0, |t| laut(&t.ende(FENSTER)));
         self.buehne.weiter(dt, laut);
         if self.geht.get() && self.auftritt.get().elapsed().as_secs_f64() > 0.2 {
             self.geht.set(false);
@@ -285,7 +316,7 @@ impl Hud {
 
     fn setzen(&self) {
         let a = self.buehne.ivars().borrow();
-        let breite = a.bild().map_or(116.0, |b| b.breite);
+        let breite = a.bild().map_or(BREIT, |b| b.breite);
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
         let o = self.ort.get();
@@ -306,7 +337,7 @@ impl Hud {
         buehne.wechseln(b);
         let mut breite = 0.0;
         for _ in 0..90 {
-            breite = buehne.weiter(1.0 / 60.0, |v| 0.2 + 0.75 * (v as f64 * 1.3).cos().abs());
+            breite = buehne.weiter(1.0 / 60.0, 0.7);
         }
         let g = NSBox::new(mtm);
         g.setBoxType(NSBoxType::Custom);
@@ -315,7 +346,7 @@ impl Hud {
         g.setCornerRadius(HOCH / 2.0);
         g.setFillColor(&NSColor::underPageBackgroundColor());
         let aussen = NSView::new(mtm);
-        an(&aussen.widthAnchor().constraintEqualToConstant(116.0 + 48.0));
+        an(&aussen.widthAnchor().constraintEqualToConstant(BREIT + 48.0));
         an(&aussen.heightAnchor().constraintEqualToConstant(HOCH + 48.0));
         for v in [&**g, &**buehne] {
             v.setTranslatesAutoresizingMaskIntoConstraints(false);
