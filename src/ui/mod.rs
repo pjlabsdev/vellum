@@ -3,6 +3,7 @@ pub mod affe;
 pub mod app;
 pub mod bausteine;
 pub mod bilder;
+pub mod eigenprobe;
 pub mod fenster;
 pub mod film;
 pub mod glasprobe;

@@ -320,6 +320,15 @@ impl Fenster {
         self.felder.schau.frost(frost);
     }
 
+    /// Die Eingabefelder, für die Prüfung in `eigenprobe.rs`.
+    pub fn woerterfelder(&self) -> (&NSTextField, &NSTextField) {
+        (&self.felder.von, &self.felder.nach)
+    }
+
+    pub fn verlaufssuche(&self) -> Retained<NSSearchField> {
+        self.suche.searchField()
+    }
+
     /// Setzt die Schreibmarke in die Suche der Seitenleiste.
     pub fn suchen(&self) {
         self.fenster.makeFirstResponder(Some(self.leiste.suchfeld()));

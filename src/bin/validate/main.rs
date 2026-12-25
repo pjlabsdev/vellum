@@ -16,6 +16,7 @@
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate regler                                              (zieht den Glasregler mit gedachter Maus)
 //!   vellum-validate leiste                                              (bedient Seitenleiste und Suche mit gedachter Maus)
+//!   vellum-validate eigen                                               (diktiert in Vellums eigene Felder, neben dem Bildschirm)
 //!   vellum-validate affe SAAT SCHRITTE                                   (klickt zufällig durch die Oberfläche, neben dem Bildschirm)
 //!   vellum-validate film ORDNER [linie|balken|mikrofon|kreis]              (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
@@ -148,6 +149,8 @@ fn main() {
         Some("regler") => vellum::ui::affe::ziehen(),
         #[cfg(target_os = "macos")]
         Some("leiste") => vellum::ui::affe::leiste(),
+        #[cfg(target_os = "macos")]
+        Some("eigen") => vellum::ui::eigenprobe::diktieren(),
         #[cfg(target_os = "macos")]
         Some("affe") if a.len() == 3 => vellum::ui::affe::klettern(a[1].parse().unwrap_or(1), a[2].parse().unwrap_or(1000)),
         #[cfg(target_os = "macos")]

@@ -5,12 +5,15 @@ pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
 use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
+use block2::RcBlock;
+use objc2::MainThreadMarker;
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFHash, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
 use objc2_core_graphics::{CGEvent, CGEventFlags, CGEventSource, CGEventSourceStateID, CGEventType};
+use objc2_foundation::NSOperationQueue;
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 const LINKS: u16 = 123;
@@ -85,11 +88,27 @@ pub fn freigegeben(fragen: bool) -> bool {
     }
 }
 
+/// So lange darf eine App höchstens auf eine Abfrage warten lassen, Vellum selbst auch.
+const GEDULD: Duration = Duration::from_secs(1);
+
+/// Jeder Zugriff auf ein Element läuft hierdurch. Gehört es Vellum selbst, ruft macOS AppKit nicht über den Hauptfaden auf, sondern gleich
+/// auf dem Faden, der fragt, und bricht das Programm beim Schreiben ab. Solche Zugriffe gehen darum auf den Hauptfaden.
+pub(super) fn zugreifen<R>(e: &AXUIElement, tat: impl FnOnce() -> R) -> Option<R> {
+    let mut pid = 0;
+    // SAFETY: `pid` ist ein gültiges Ziel.
+    let bekannt = unsafe { e.pid(NonNull::from(&mut pid)) } == AXError::Success;
+    if !bekannt || pid != std::process::id() as i32 || MainThreadMarker::new().is_some() {
+        return Some(tat());
+    }
+    // SAFETY: `tat` benutzt nur Core-Foundation-Objekte, die jeder Faden halten darf, und der Block läuft auf dem Hauptfaden.
+    unsafe { crate::faden::ausfuehren(GEDULD, |a| NSOperationQueue::mainQueue().addOperationWithBlock(&RcBlock::new(a)), tat) }
+}
+
 fn wert(e: &AXUIElement, name: &str) -> Option<CFRetained<CFType>> {
     let mut aus: *const CFType = std::ptr::null();
     // SAFETY: `aus` ist ein gültiges Ziel; bei Erfolg gehört uns der Verweis.
     unsafe {
-        let r = e.copy_attribute_value(&CFString::from_str(name), NonNull::from(&mut aus));
+        let r = zugreifen(e, || e.copy_attribute_value(&CFString::from_str(name), NonNull::from(&mut aus)))?;
         (r == AXError::Success).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p)))?
     }
 }
@@ -104,14 +123,14 @@ fn text(e: &AXUIElement, name: &str) -> Option<String> {
 
 fn setzen(e: &AXUIElement, name: &str, w: &CFType) -> bool {
     // SAFETY: `w` hat den Typ, den das Attribut erwartet.
-    unsafe { e.set_attribute_value(&CFString::from_str(name), w) == AXError::Success }
+    zugreifen(e, || unsafe { e.set_attribute_value(&CFString::from_str(name), w) }) == Some(AXError::Success)
 }
 
 fn setzbar(e: &AXUIElement, name: &str) -> bool {
     let mut ja = 0;
     // SAFETY: `ja` ist ein gültiges Ziel.
-    let r = unsafe { e.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut ja)) };
-    r == AXError::Success && ja != 0
+    let r = zugreifen(e, || unsafe { e.is_attribute_settable(&CFString::from_str(name), NonNull::from(&mut ja)) });
+    r == Some(AXError::Success) && ja != 0
 }
 
 fn bereich(ab: usize, laenge: usize) -> Option<CFRetained<AXValue>> {
@@ -139,8 +158,8 @@ fn inhalt(e: &AXUIElement) -> Option<Vec<u16>> {
         let mut aus: *const CFType = std::ptr::null();
         // SAFETY: wie in `wert`.
         let t = unsafe {
-            let e = e.copy_parameterized_attribute_value(&CFString::from_str("AXStringForRange"), &r, NonNull::from(&mut aus));
-            (e == AXError::Success).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p))).flatten()
+            let r = zugreifen(e, || e.copy_parameterized_attribute_value(&CFString::from_str("AXStringForRange"), &r, NonNull::from(&mut aus)));
+            (r == Some(AXError::Success)).then(|| NonNull::new(aus.cast_mut()).map(|p| CFRetained::from_raw(p))).flatten()
         };
         if let Some(Ok(t)) = t.map(|t| t.downcast::<CFString>()) {
             let t: Vec<u16> = t.to_string().encode_utf16().collect();
@@ -170,7 +189,13 @@ pub(super) struct Vorn {
     pub kennung: String,
 }
 
+/// Nur für das Prüfprogramm: Vellum selbst gilt als die App vorn.
+static SELBST: AtomicBool = AtomicBool::new(false);
+
 pub(super) fn vorn() -> Option<Vorn> {
+    if SELBST.load(Ordering::Relaxed) {
+        return Some(Vorn { pid: std::process::id() as i32, name: "Vellum".into(), kennung: String::new() });
+    }
     let app = NSWorkspace::sharedWorkspace().frontmostApplication()?;
     let name = app.localizedName().map(|n| n.to_string()).unwrap_or_default();
     let kennung = app.bundleIdentifier().map(|n| n.to_string()).unwrap_or_default();
@@ -269,12 +294,18 @@ impl FremdesFeld {
         }
     }
 
+    /// Für das Prüfprogramm: das Feld im Fokus dieses Programms, auch wenn eine andere App vorn ist. Dafür braucht es keine Freigabe.
+    pub fn in_vellum() -> Result<Self, KeinFeld> {
+        SELBST.store(true, Ordering::Relaxed);
+        Self::suchen()
+    }
+
     fn suchen() -> Result<Self, KeinFeld> {
         let Vorn { pid, name: app, .. } = vorn().ok_or(KeinFeld::KeinTextfeld)?;
         // SAFETY: Eine beendete App führt nur zu Fehlern bei den Abfragen.
         let anwendung = unsafe { AXUIElement::new_application(pid) };
         // Eine hängende App darf das Diktat nicht sechs Sekunden je Abfrage aufhalten.
-        unsafe { anwendung.set_messaging_timeout(1.0) };
+        unsafe { anwendung.set_messaging_timeout(GEDULD.as_secs_f32()) };
         // Electron legt die Felder erst offen, wenn ein Hilfsprogramm darum bittet.
         let wahr = |b: Option<CFRetained<CFBoolean>>| b.is_some_and(|b| b.as_bool());
         let manuell = als::<CFBoolean>(&anwendung, "AXManualAccessibility");

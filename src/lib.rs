@@ -13,6 +13,7 @@ pub mod dateien;
 pub mod dokument;
 pub mod echtzeit;
 pub mod einstellungen;
+pub mod faden;
 pub mod fortlaufend;
 pub mod gewichte;
 pub mod korrektur;
