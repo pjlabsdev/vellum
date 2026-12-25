@@ -1,12 +1,16 @@
 //! Parakeet Ultra: Klangteil auf der Neural Engine (festes Fenster von 15 s), Wortteil in Rust.
 use crate::coreml::{Einheit, Feld, Modell, Typ};
 use crate::mel::{BAENDER, Mel, rahmen};
-use crate::tdt::{KLANG, Tdt};
+use crate::sprache::Sprache;
+use crate::stabil::einig;
+use crate::tdt::{KLANG, Stueck, Tdt, Zustand};
 use crate::wortschatz::Wortschatz;
 use std::path::Path;
 
 pub const FENSTER: usize = 240_000;
 const RAHMEN: usize = 1501;
+/// Mit so wenigen Wörtern steht die Sprache noch nicht sicher fest. Danach hört das Modell genug, um sie nicht mehr zu verwechseln.
+const WENIGE: usize = 5;
 
 pub struct Parakeet {
     vor: Modell,
@@ -15,6 +19,18 @@ pub struct Parakeet {
     klang: Modell,
     tdt: Tdt,
     worte: Wortschatz,
+    sprache: Sprache,
+    /// Das Gedächtnis nach einem Satz in der gewählten Sprache.
+    eingestimmt: Option<Zustand>,
+}
+
+/// Was in einem Stück Aufnahme zu hören war.
+pub struct Gehoert {
+    pub text: String,
+    /// Das Ende jedes Worts in Sekunden, auf einen Rahmen (80 ms) genau.
+    pub enden: Vec<f64>,
+    /// So viele Wörter vorn stehen fest genug, um sie schon beim Sprechen zu zeigen.
+    pub sicher: usize,
 }
 
 impl Parakeet {
@@ -35,7 +51,23 @@ impl Parakeet {
             klang: klang?,
             tdt: tdt.map_err(kaputt)??,
             worte: worte.map_err(kaputt)??,
+            sprache: Sprache::Automatisch,
+            eingestimmt: None,
         })
+    }
+
+    /// Legt fest, was gesprochen wird. Kostet nur beim Wechsel etwas.
+    pub fn sprache_setzen(&mut self, sprache: Sprache) {
+        if sprache == self.sprache {
+            return;
+        }
+        self.sprache = sprache;
+        self.tdt.einschraenken(|i| sprache.erlaubt(self.worte.stueck(i)));
+        self.eingestimmt = sprache.vorsatz().map(|v| {
+            let mut z = self.tdt.anfang();
+            self.worte.grob_zerlegen(v).iter().for_each(|&id| self.tdt.merken(&mut z, id as usize));
+            z
+        });
     }
 
     /// Mel-Spektrum aus dem Vorprogramm, das dem Modell beiliegt. Es rechnet mit auf 8 Bit gerundeten Tabellen, und der
@@ -98,10 +130,19 @@ impl Parakeet {
         Ok(texte.join(" "))
     }
 
-    /// Text eines Stücks von höchstens 15 s und das Ende jedes Worts in Sekunden, auf einen Rahmen (80 ms) genau.
-    pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<(String, Vec<f64>), String> {
+    /// Hört ein Stück von höchstens 15 s.
+    ///
+    /// Solange es nur wenige Wörter sind, liest das Modell das Gehörte ein zweites Mal, eingestimmt auf die gewählte Sprache. Sicher ist, was
+    /// beide Male gleich lautet: Uneingestimmt rät es fremde Wörter, eingestimmt lässt es gern das erste weg. Das kostet kaum Zeit, denn der
+    /// Klangteil rechnet nur einmal.
+    pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<Gehoert, String> {
         let klang = self.hoeren(samples)?;
         let stuecke = self.tdt.lesen(&klang, &mut self.tdt.anfang());
+        let worte = self.zu_worten(&stuecke);
+        let sicher = match &self.eingestimmt {
+            Some(z) if (1..=WENIGE).contains(&worte.len()) => einig(&worte, &self.zu_worten(&self.tdt.lesen(&klang, &mut z.clone()))),
+            _ => worte.len(),
+        };
         let mut enden = Vec::new();
         for s in &stuecke {
             let bis = (s.rahmen + 1) as f64 * 0.08;
@@ -113,7 +154,11 @@ impl Parakeet {
                 *enden.last_mut().unwrap() = bis;
             }
         }
-        Ok((self.worte.text(stuecke.iter().map(|s| s.id)), enden))
+        Ok(Gehoert { text: self.worte.text(stuecke.iter().map(|s| s.id)), enden, sicher })
+    }
+
+    fn zu_worten(&self, stuecke: &[Stueck]) -> Vec<String> {
+        self.worte.text(stuecke.iter().map(|s| s.id)).split_whitespace().map(String::from).collect()
     }
 
     pub fn wortteil(&self) -> &Tdt {

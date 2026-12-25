@@ -58,12 +58,14 @@ mod tests {
         let mut m = Mitschrift::default();
         let gleich = |t: &str| t.to_string();
         m.hoeren(&[0.0; 9000], 48_000, |s| Ok(format!("Wasser über den Darm {}", s.len())), gleich).unwrap();
+        assert_eq!(m.anzeige(0, true), None);
         assert_eq!(m.anzeige(0, true).as_deref(), Some("Wasser über den Darm 9000"));
         m.festlegen(9000, "Wasser über den Damm.".into());
         // Gleich nach der Pause gibt es noch nichts zu hören.
         m.hoeren(&[0.0; 9100], 48_000, |_| panic!("zu früh"), gleich).unwrap();
         assert_eq!((m.text().as_str(), m.anzeige(0, true)), ("Wasser über den Damm.", None));
         m.hoeren(&[0.0; 15_000], 48_000, |s| Ok(format!(" Und {}", s.len())), gleich).unwrap();
+        assert_eq!(m.anzeige(0, true), None);
         assert_eq!(m.anzeige(0, true).as_deref(), Some("Wasser über den Damm. Und 6000"));
         assert_eq!(m.text(), "Wasser über den Damm. Und 6000");
     }

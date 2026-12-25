@@ -8,9 +8,16 @@ use vellum::coreml::{Einheit, Feld, Modell, Typ};
 use vellum::echtzeit::{Bilanz, Stand};
 use vellum::stabil::{Stabil, frisch};
 use vellum::mel::{BAENDER, Mel, rahmen};
-use vellum::parakeet::Parakeet;
+use vellum::parakeet::{Gehoert, Parakeet};
+use vellum::sprache::Sprache;
 use vellum::stille;
 use vellum::tdt::{LEER, Tdt};
+
+/// Aus `VELLUM_SPRACHE`, sonst Deutsch wie in der App. „automatisch“ misst ohne Festlegung.
+fn sprache() -> Sprache {
+    let n = std::env::var("VELLUM_SPRACHE").unwrap_or_default().to_lowercase();
+    Sprache::ALLE.into_iter().find(|s| s.name().to_lowercase() == n).unwrap_or_default()
+}
 
 type Erkenner = Box<dyn FnMut(&[f32]) -> Result<String, String>>;
 
@@ -19,10 +26,12 @@ fn erkenner(name: &str, daten: &Path) -> Result<Erkenner, String> {
     Ok(match name {
         "parakeet" => {
             let mut p = Parakeet::laden(&daten.join("parakeet-ultra"), ane)?;
+            p.sprache_setzen(sprache());
             Box::new(move |s| p.erkennen(s))
         }
         "parakeet-eigenmel" => {
             let mut p = Parakeet::laden(&daten.join("parakeet-ultra"), ane)?;
+            p.sprache_setzen(sprache());
             let mut mel = Mel::default();
             Box::new(move |s| p.erkennen_mit(s, |p, x| p.hoeren_eigen(&mut mel, x)))
         }
@@ -121,7 +130,7 @@ pub fn gross(a: &[String]) -> Result<(), String> {
         let (mut texte, mut ms) = (Vec::new(), 0.0);
         for stueck in vellum::schnitt::teilen(hoeren, teil) {
             let uhr = Instant::now();
-            texte.push(c.erkennen(&hoeren[stueck], entwurf.get(&datei).map_or("", String::as_str))?);
+            texte.push(c.erkennen(&hoeren[stueck], entwurf.get(&datei).map_or("", String::as_str), sprache())?);
             ms = uhr.elapsed().as_secs_f64() * 1000.0;
         }
         let t = texte.join(" ");
@@ -151,6 +160,7 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
     let z = zahlen.iter().take(3).map(|z| z.parse::<f64>().map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
     let (takt, atem) = (z[0] / 1000.0, z[1] / 1000.0);
     let mut p = Parakeet::laden(Path::new(modell), Einheit::CpuUndNeuralEngine)?;
+    p.sprache_setzen(sprache());
     p.erkennen(&[0.0; 16_000])?;
     let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     dateien.sort();
@@ -162,18 +172,18 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
         }
         n += 1;
         let (mut stabil, mut staende, mut roh) = (Stabil::default(), Vec::new(), Vec::new());
-        let (_, enden) = p.mit_zeiten(&samples)?;
+        let Gehoert { enden, .. } = p.mit_zeiten(&samples)?;
         let ende = samples.len() as f64 / 16_000.0;
         let mut t = takt;
         loop {
             let schluss = t >= ende;
             t = t.min(ende);
             let uhr = Instant::now();
-            let (text, wann) = p.mit_zeiten(&samples[..(t * 16_000.0) as usize])?;
+            let Gehoert { text, enden: wann, sicher } = p.mit_zeiten(&samples[..(t * 16_000.0) as usize])?;
             let s = uhr.elapsed().as_secs_f64();
             rechnen.push(s);
-            roh.push((t, s, text.clone(), wann.clone()));
-            if let Some(text) = stabil.neu(&text, if schluss { 0 } else { frisch(&wann, t) }, true) {
+            roh.push((t, s, text.clone(), wann.clone(), sicher));
+            if let Some(text) = stabil.neu(&text, if schluss { 0 } else { frisch(&wann, t).max(wann.len() - sicher) }, true) {
                 staende.push(Stand { zeit: t + s, text });
             }
             if schluss {
@@ -316,7 +326,7 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
     for runde in 1..=2 {
         let mut c = CohereGross::laden(Path::new(cohere))?;
         for (t, e) in toene.iter().zip(&texte) {
-            c.erkennen(t, e)?;
+            c.erkennen(t, e, sprache())?;
         }
         zeigen(&format!("{runde}: genau benutzt"))?;
         drop(c);

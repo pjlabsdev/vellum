@@ -35,6 +35,8 @@ pub struct Tdt {
     klang: (Vec<f32>, Vec<f32>),
     gedaechtnis: (Vec<f32>, Vec<f32>),
     ausgang: (Vec<f32>, Vec<f32>),
+    /// Je Wortstück 0, oder −∞ für die, die es in der gewählten Sprache nicht gibt.
+    sperre: Vec<f32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -86,7 +88,13 @@ impl Tdt {
             klang: paar("enc", H, KLANG)?,
             gedaechtnis: paar("pred", H, H)?,
             ausgang: paar("joint_net_2", AUSGANG, H)?,
+            sperre: vec![0.0; LEER],
         })
+    }
+
+    /// Schreibt künftig nur noch Stücke, die `erlaubt` durchlässt.
+    pub fn einschraenken(&mut self, erlaubt: impl Fn(usize) -> bool) {
+        self.sperre = (0..LEER).map(|i| if erlaubt(i) { 0.0 } else { f32::NEG_INFINITY }).collect();
     }
 
     pub fn anfang(&self) -> Zustand {
@@ -124,6 +132,7 @@ impl Tdt {
             }
             wahl.copy_from_slice(&self.ausgang.1);
             mal_vektor(&self.ausgang.0, &innen, &mut wahl);
+            wahl.iter_mut().zip(&self.sperre).for_each(|(w, s)| *w += s);
             let id = groesster(&wahl[..STUECKE]);
             let dauer = groesster(&wahl[STUECKE..]);
             if id == LEER {

@@ -30,7 +30,7 @@ impl Arbeiter {
         }
         // Ob gut oder verworfen, mehr kommt nicht.
         *zuhoeren = None;
-        let genau = aufbereiten(&self.e.korrekturen, &genau.ok()?);
+        let genau = aufbereiten(&self.e, &genau.ok()?);
         abschluss::waehlen(&entwurf, &genau).then_some(genau)
     }
 
@@ -70,7 +70,7 @@ impl Arbeiter {
             self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
         }) {
-            let genau = aufbereiten(&self.e.korrekturen, &genau);
+            let genau = aufbereiten(&self.e, &genau);
             if genau != text && abschluss::waehlen(&text, &genau) {
                 fertig = ausfuehren(&self.e, &genau, false);
                 // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
