@@ -19,9 +19,9 @@ pub const SPRACHE: Paket = Paket {
     quelle: "https://huggingface.co/FluidInference/parakeet-ultra-coreml/resolve/95eaa59a39d4394f047a4dc5cce480388a60d1b6/",
     liste: include_str!("../../daten/parakeet-ultra.liste"),
 };
-/// Cohere Transcribe 2 in der großen Fassung, für den genauen Abschluss.
+/// Cohere Transcribe 2 in der großen Fassung, für den genauen Abschluss. Schon mit 6 Bit gepackt, 1,7 statt 2,2 GB; siehe `packen::eng`.
 pub const GENAU: Paket = Paket {
-    quelle: "https://huggingface.co/FluidVoice-Labs/cohere-transcribe-2.0-coreml-8bit/resolve/59bc2dd5f886afe08c6554777625effbc7124f9e/",
+    quelle: "https://huggingface.co/PJlabs/cohere-transcribe-2.0-coreml-6bit/resolve/e6e51df892e1ba45791843d364a0aee79e781150/",
     liste: include_str!("../../daten/cohere-2.liste"),
 };
 /// Das eigene Korrekturmodell von PJ Labs, dieselbe Fassung wie in Vellum 1.

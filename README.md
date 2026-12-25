@@ -7,7 +7,7 @@ Text shows up while you speak and is then replaced by the more accurate version:
 | Step | Model | License |
 | --- | --- | --- |
 | Live | Parakeet Ultra by NVIDIA, converted by FluidInference | CC BY 4.0 |
-| Final | Transcribe 2: Built by Cohere, quantized by FluidVoice | Apache 2.0 |
+| Final | Transcribe 2: Built by Cohere, quantized by FluidVoice, [repacked to 6 bits by PJ Labs](https://huggingface.co/PJlabs/cohere-transcribe-2.0-coreml-6bit) | Apache 2.0 |
 | Correction (on request) | [Vellum Deutsch Lokal](https://huggingface.co/PJlabs/vellum-de-local) by PJ Labs | see model page |
 
 Models and test data are not part of this repository. The app downloads its models and checks them against the SHA-256 lists in `daten/`.
