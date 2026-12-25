@@ -55,6 +55,12 @@ impl Stabil {
         Self { anfang: 2, bestaetigt: 1, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
     }
 
+    /// So viele Stände hintereinander müssen ab jetzt dieselbe Änderung weiter vorn wollen.
+    pub fn bestaetigen(&mut self, n: usize) -> &mut Self {
+        self.bestaetigt = n;
+        self
+    }
+
     pub fn leer(&self) -> bool {
         self.da.is_empty()
     }
