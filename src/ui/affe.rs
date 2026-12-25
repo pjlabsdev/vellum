@@ -13,7 +13,7 @@ use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::MainThreadMarker;
 use objc2_app_kit::*;
-use objc2_foundation::{NSDate, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSTimer};
+use objc2_foundation::{NSDate, NSPoint, NSDefaultRunLoopMode, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -278,27 +278,34 @@ pub fn ziehen() -> Result<(), String> {
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0).ok_or("Kein Mausereignis")
     };
     regler.setDoubleValue(0.0);
-    // Die Züge kommen nach und nach, wie von einer Hand.
-    let zuege: Vec<_> = (0..=40).map(|i| maus(NSEventType::LeftMouseDragged, 0.1 + 0.02 * f64::from(i))).collect::<Result<_, _>>()?;
-    let (los, hoch, n) = (std::cell::Cell::new(0), maus(NSEventType::LeftMouseUp, 0.9)?, zuege.len());
-    let hand = block2::RcBlock::new(move |t: std::ptr::NonNull<NSTimer>| {
-        let i = los.replace(los.get() + 1);
-        NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).postEvent_atStart(zuege.get(i).unwrap_or(&hoch), false);
-        if i >= n {
-            // SAFETY: Der Zeitgeber lebt, solange er seinen Block aufruft.
-            unsafe { t.as_ref() }.invalidate();
-        }
+    // Drücken, ziehen, loslassen, nach und nach wie von einer Hand.
+    let mut hand = vec![maus(NSEventType::LeftMouseDown, 0.1)?];
+    for i in 0..=40 {
+        hand.push(maus(NSEventType::LeftMouseDragged, 0.1 + 0.02 * f64::from(i))?);
+    }
+    hand.push(maus(NSEventType::LeftMouseUp, 0.9)?);
+    let hand = RefCell::new(hand.into_iter());
+    let block = block2::RcBlock::new(move |t: std::ptr::NonNull<NSTimer>| match hand.borrow_mut().next() {
+        Some(e) => NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).postEvent_atStart(&e, false),
+        // SAFETY: Der Zeitgeber lebt, solange er seinen Block aufruft.
+        None => unsafe { t.as_ref() }.invalidate(),
     });
     // SAFETY: wie oben.
     unsafe {
-        let t = NSTimer::timerWithTimeInterval_repeats_block(0.02, true, &hand);
+        let t = NSTimer::timerWithTimeInterval_repeats_block(0.02, true, &block);
         NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes);
     }
     let uhr = Instant::now();
-    regler.mouseDown(&*maus(NSEventType::LeftMouseDown, 0.1)?);
+    while uhr.elapsed().as_secs_f64() < 1.5 {
+        let bis = NSDate::dateWithTimeIntervalSinceNow(0.05);
+        // SAFETY: Konstante von Foundation.
+        if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&bis), unsafe { NSDefaultRunLoopMode }, true) {
+            app.sendEvent(&e);
+        }
+    }
     let (dauer, waehrend) = (uhr.elapsed().as_secs_f64(), takte.get());
     let werte = gemeldet.take();
-    println!("Gezogen {dauer:.2} s, {} Werte von {:?} bis {:?}, Anzeige {waehrend} Bilder, Regler steht auf {:.0}", werte.len(), werte.first(), werte.last(), regler.doubleValue());
+    println!("Regler {:?}, an {}. Gezogen {dauer:.2} s, {} Werte von {:?} bis {:?}, Anzeige {waehrend} Bilder, Regler steht auf {:.0}", regler.convertRect_toView(regler.bounds(), None), regler.isEnabled(), werte.len(), werte.first(), werte.last(), regler.doubleValue());
     let geordnet = werte.windows(2).all(|w| w[0].0 <= w[1].0);
     let gut = werte.len() > 20 && geordnet && werte.iter().filter(|w| w.1).count() == 1 && werte.last().is_some_and(|w| w.1 && f64::from(w.0) == regler.doubleValue().round()) && waehrend as f64 > dauer * 40.0;
     if !gut {
