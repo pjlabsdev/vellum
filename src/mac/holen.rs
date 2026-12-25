@@ -107,6 +107,14 @@ mod tests {
     fn liste_ist_vollstaendig() {
         let namen: Vec<_> = super::GENAU.dateien().collect();
         assert!(super::super::genau::TEILE.iter().all(|t| namen.iter().any(|d| d.2.starts_with(t) && d.0 > 0 && d.1.len() == 64)));
+        // `modell_vollstaendig` verlässt sich darauf, dass in jedem Teil die Gewichte zuletzt kommen.
+        for paket in [super::GENAU, super::SPRACHE] {
+            let namen: Vec<_> = paket.dateien().map(|d| d.2).collect();
+            for (i, n) in namen.iter().enumerate().filter(|n| n.1.ends_with("weights/weight.bin")) {
+                let teil = n.split('/').next().unwrap();
+                assert!(namen[i + 1..].iter().all(|m| !m.starts_with(teil)), "{n}");
+            }
+        }
         let namen: Vec<_> = super::SPRACHE.dateien().collect();
         assert!(namen.iter().all(|d| d.0 > 0 && d.1.len() == 64 && !d.2.contains("..")));
         for teil in ["Preprocessor.mlmodelc/weights/weight.bin", "Encoder.mlmodelc/weights/weight.bin", "Decoder.mlmodelc/", "JointDecisionv3.mlmodelc/", "parakeet_vocab.json"] {

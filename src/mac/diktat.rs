@@ -185,7 +185,7 @@ pub fn fertig(e: &Einstellungen, gehoert: &str) -> String {
 
 /// Alle Teile des Modells liegen vor.
 pub fn modell_da(ordner: &Path) -> bool {
-    ["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"].iter().all(|n| ordner.join(n).exists())
+    crate::dateien::modell_vollstaendig(ordner, &["Preprocessor.mlmodelc", "Encoder.mlmodelc", "Decoder.mlmodelc", "JointDecisionv3.mlmodelc", "parakeet_vocab.json"])
 }
 
 impl Arbeiter {
