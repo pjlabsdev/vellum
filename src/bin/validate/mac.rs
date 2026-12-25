@@ -349,7 +349,8 @@ pub fn gleitend(cohere: &str, tsv: &str, stoss: usize, masse: &[String]) -> Resu
                 }
                 let pause = vellum::stille::pause(&ton[g.ab()..ende], vellum::stille::VERDACHT);
                 if (still.is_none() && pause.is_some()) || (ende == ton.len() && still.is_none()) {
-                    let text = c.erkennen(&vellum::stille::verlaengert(&ton[g.ab()..ende]), g.fenstertext(), sprache())?;
+                    let stueck = &ton[g.ab()..ende];
+                    let text = c.erkennen(&if pause.is_some() { vellum::stille::verlaengert(stueck) } else { stueck.to_vec() }, g.fenstertext(), sprache())?;
                     g.gehoert(&text);
                     if let Some(p) = pause {
                         still = Some((ende, p));
