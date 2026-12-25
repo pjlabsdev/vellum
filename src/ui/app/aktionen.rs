@@ -33,6 +33,7 @@ fn erlaubt(k: Kombination) -> bool {
 
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
+        self.hud.glas(self.e.borrow().glas);
         self.hud.zeigen(b);
         self.hud_bis.set((!matches!(b, Bild::Hoert | Bild::Erkennt)).then(|| Instant::now() + Duration::from_millis(1200)));
         self.takten();
@@ -138,6 +139,7 @@ impl Haupt {
             Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
             Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),
+            Aktion::Glas(g) => self.aendern(|e| e.glas = g),
             Aktion::Anmeldung(an) => {
                 // SAFETY: betrifft nur diese App.
                 let r = unsafe {

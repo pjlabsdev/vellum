@@ -1,7 +1,7 @@
 //! Die Seiten des Hauptfensters. Sie füllen eine Spalte fester Breite; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::{Aktion, Modell, Seite, Stand, Tun, popover};
-use crate::einstellungen::{AUFBEWAHRUNG, Modus};
+use crate::einstellungen::{AUFBEWAHRUNG, Glas, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::verlauf::Eintrag;
@@ -184,6 +184,10 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let t = tun.clone();
     let modus = wahl(mtm, h, "Auslösen", &["Halten".into(), "Umschalten".into()], (s.e.modus == Modus::Umschalten) as usize, move |i| t(Aktion::Modus(if i == 0 { Modus::Halten } else { Modus::Umschalten })));
     let satz = if s.e.modus == Modus::Halten { "Vellum hört zu, solange du die Tasten hältst" } else { "Einmal drücken startet, noch einmal beendet" };
+    let t = tun.clone();
+    let glas = wahl(mtm, h, "Glas der Anzeige", &["Milchglas".into(), "Durchsichtig".into()], (s.e.glas == Glas::Klar) as usize, move |i| t(Aktion::Glas(if i == 0 { Glas::Milch } else { Glas::Klar })));
+    glas.setEnabled(s.e.anzeige);
+    let satz_glas = if s.e.glas == Glas::Milch { "Hell und matt, hebt sich überall gleich ab" } else { "Zeigt, was darunter liegt" };
     let genau = ("checkmark.seal.fill", Farbe::Violett);
     let genau = match s.laedt_genaues_modell {
         Some(a) => zeile(mtm, genau, ("Genau hören", &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)), None),
@@ -214,7 +218,13 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             ],
         ),
         abschnitt(mtm, "Anzeige"),
-        platte(mtm, &[&schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige)]),
+        platte(
+            mtm,
+            &[
+                &schalterzeile(mtm, h, tun, ("waveform", Farbe::Gruen), ("Aufnahme anzeigen", "Kleine Anzeige am Rand des Textfelds"), s.e.anzeige, Aktion::Anzeige),
+                &zeile(mtm, ("drop.fill", Farbe::Blau), ("Glas der Anzeige", satz_glas), Some((&glas, 120.0))),
+            ],
+        ),
     ]
 }
 

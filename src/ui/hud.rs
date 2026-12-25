@@ -1,6 +1,7 @@
 //! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
 use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
+use crate::einstellungen::Glas;
 use crate::mac::aufnahme::Ton;
 use crate::mac::ort::{Beobachter, Fund};
 use crate::platz::{self, Kasten, Platz, Umgebung};
@@ -80,6 +81,7 @@ pub struct Ablauf {
     uhr: f64,
     pegel: Pegel,
     ruhig: bool,
+    glas: Glas,
 }
 
 impl Ablauf {
@@ -127,6 +129,9 @@ define_class!(
             // Mitte und Seiten der Linie: das Violett der App.
             let [mitte, seite] = [0x9a6bea, 0x6a3bb4].map(rgb);
             let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe();
+            if a.glas == Glas::Klar {
+                hof(&c, &b);
+            }
             for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
                 faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);
             }
@@ -177,6 +182,20 @@ fn faden(c: &CGContext, l: &Linie, [mitte, seite, farbe]: [&NSColor; 3], zeichen
     let weiter = NSGradientDrawingOptions::DrawsBeforeStartingLocation | NSGradientDrawingOptions::DrawsAfterEndingLocation;
     g.drawFromPoint_toPoint_options(NSPoint::new(von.0, von.1), NSPoint::new(bis.0, bis.1), weiter);
     CGContext::restore_g_state(Some(c));
+}
+
+/// Weißer Hof unter Linie und Zeichen. Auf klarem Glas trennt er sie von jedem Untergrund: Auf Hell trägt die Farbe, auf Dunkel der Hof.
+fn hof(c: &CGContext, b: &bewegung::Bild) {
+    let weiss = NSColor::whiteColor();
+    for (breiter, deckt) in [(7.0, 0.16), (4.5, 0.28), (2.2, 0.75)] {
+        for l in b.linien.iter().filter(|l| l.deckkraft > 0.01) {
+            faden(c, &Linie { dicke: l.dicke + breiter, deckkraft: l.deckkraft * deckt, ..l.clone() }, [&weiss; 3], b.zeichen);
+        }
+        if b.tupfer > 0.01 {
+            weiss.colorWithAlphaComponent(deckt).setFill();
+            kreis((0.0, -6.6), 1.7 * b.tupfer + breiter / 2.0).fill();
+        }
+    }
 }
 
 /// Heller Punkt mit weichem Schein.
@@ -249,9 +268,18 @@ impl Hud {
         let buehne = Buehne::neu(mtm);
         buehne.setFrame(r);
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        f.setContentView(Some(&grund(mtm, &buehne, r)));
+        f.setContentView(Some(&grund(mtm, &buehne, r, Glas::Milch)));
         let jetzt = Instant::now();
         Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+    }
+
+    /// Wechselt das Glas, falls ein anderes gewählt ist.
+    pub fn glas(&self, g: Glas) {
+        if std::mem::replace(&mut self.buehne.ivars().borrow_mut().glas, g) != g {
+            let r = NSRect::new(NSPoint::ZERO, self.fenster.frame().size);
+            self.buehne.setFrame(r);
+            self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.buehne, r, g)));
+        }
     }
 
     pub fn zeigen(&self, b: Bild) {
@@ -352,8 +380,9 @@ impl Hud {
     }
 
     /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
-    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, mitte: NSPoint) -> Retained<NSPanel> {
+    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, glas: Glas, mitte: NSPoint) -> Retained<NSPanel> {
         let h = Self::neu(mtm);
+        h.glas(glas);
         h.buehne.wechseln(b);
         let mut breite = 0.0;
         for _ in 0..90 {
@@ -483,17 +512,25 @@ fn korn() -> Retained<NSColor> {
     KORN.with(Clone::clone)
 }
 
-/// Milchglas: das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
+/// Das Glas unter der Linie. Milchglas ist das Glas von macOS 26, davor das Material der Systemanzeigen, mit Reif darauf. Ohne ihn ist das Glas zu klar und nimmt
 /// die Farbe des Untergrunds an, auf Weiß wird es ein trübes Grau.
-fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> {
+fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retained<NSView> {
     // SAFETY: vorgesehener Initialisierer von NSView.
     let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(())), initWithFrame: r] };
     reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-    reif.addSubview(inhalt);
+    let inhalt = if glas == Glas::Milch {
+        reif.addSubview(inhalt);
+        &**reif
+    } else {
+        inhalt
+    };
     if AnyClass::get(c"NSGlassEffectView").is_some() {
         let g = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), r);
         g.setCornerRadius(HOCH / 2.0);
-        g.setContentView(Some(&reif));
+        if glas == Glas::Klar && std::env::var("STIL").is_ok() {
+            g.setStyle(NSGlassEffectViewStyle::Clear);
+        }
+        g.setContentView(Some(inhalt));
         return Retained::into_super(g);
     }
     let g = NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), r);
@@ -504,7 +541,7 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect) -> Retained<NSView> 
         l.setCornerRadius(HOCH / 2.0);
         l.setMasksToBounds(true);
     }
-    g.addSubview(&reif);
+    g.addSubview(inhalt);
     Retained::into_super(g)
 }
 
