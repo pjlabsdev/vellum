@@ -332,7 +332,7 @@ pub fn ziehen() -> Result<(), String> {
 pub fn leiste() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
     let s = RefCell::new(bilder::stand(Zustand::OhneModell));
     (s.borrow_mut().seite, s.borrow_mut().bedienungshilfen) = (Seite::Diktat, false);
@@ -342,9 +342,10 @@ pub fn leiste() -> Result<(), String> {
     let f = Fenster::neu(mtm, &tun, || {});
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
-    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     f.zeigen(&s.borrow(), &tun);
     f.fenster.orderFrontRegardless();
+    // Beim Zeigen holt macOS das Fenster auf den Bildschirm, deshalb erst danach.
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     let warten = || {
         let uhr = Instant::now();
         while uhr.elapsed().as_secs_f64() < 0.3 {

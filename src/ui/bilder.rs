@@ -151,8 +151,8 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
     let tun: Tun = Rc::new(|_| {});
     let f = Fenster::neu(mtm, &tun, || {});
     // Weit neben dem Bildschirm und ohne den Fokus, damit nebenher niemand gestört wird.
-    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, 0.0));
     f.fenster.orderFrontRegardless();
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, 0.0));
     for dunkel in [false, true] {
         erscheinung(dunkel);
         for (name, s) in seitenstaende() {
