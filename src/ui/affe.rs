@@ -353,8 +353,7 @@ pub fn leiste() -> Result<(), String> {
     // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
     f.fenster.setContentSize(f.fenster.contentMinSize());
     f.zeigen(&s.borrow(), &tun);
-    // Sonst verschluckt macOS den ersten Klick, weil er das Fenster erst nach vorn holen soll, und wirklich nach vorn darf die Prüfung nicht:
-    // Dort arbeitet jemand.
+    // Sonst nimmt die Liste keinen Klick an, und wirklich nach vorn darf die Prüfung nicht: Dort arbeitet jemand.
     extern "C-unwind" fn vorn(_: &NSWindow, _: Sel) -> Bool {
         Bool::YES
     }
@@ -385,9 +384,17 @@ pub fn leiste() -> Result<(), String> {
         let r = liste.rectOfRow(zeile);
         let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
         let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
-        // Das Loslassen liegt schon bereit, wenn die Liste nach dem Drücken darauf wartet.
-        maus(NSEventType::LeftMouseUp).inspect(|e| app.postEvent_atStart(e, false));
-        maus(NSEventType::LeftMouseDown).inspect(|e| f.fenster.sendEvent(e));
+        // Nicht über das Fenster: Im Hintergrund nimmt macOS den ersten Klick nur, um es nach vorn zu holen.
+        let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(wo));
+        if let (Some(v), Some(ab), Some(auf)) = (getroffen, maus(NSEventType::LeftMouseDown), maus(NSEventType::LeftMouseUp)) {
+            // Die Liste wartet nach dem Drücken selbst auf das Loslassen, die Flächen bekommen es wie gewohnt danach.
+            app.postEvent_atStart(&auf, false);
+            v.mouseDown(&ab);
+            // SAFETY: Konstante von Foundation.
+            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::LeftMouseUp, None, unsafe { NSDefaultRunLoopMode }, true) {
+                v.mouseUp(&e);
+            }
+        }
         warten()
     };
     let tippen = |zeichen: &str, code: u16| {
