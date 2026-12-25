@@ -1,5 +1,6 @@
 //! Live-Text im Zielfeld: hält fest, welches Stück im Zielfeld dieser Aufnahme gehört.
 //! Jede fremde Änderung an Text, Cursor oder Fokus beendet das endgültig.
+use std::borrow::Cow;
 use unicode_normalization::char::is_combining_mark;
 
 /// Inhalt und Auswahl eines Textfelds, gezählt in UTF-16 wie bei den Bedienungshilfen.
@@ -10,7 +11,22 @@ pub struct Stand {
     pub laenge: usize,
 }
 
+/// Was mit einem Zeilenumbruch im Text geschieht.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Umbruch {
+    /// Er ist ein Zeichen wie jedes andere.
+    Frei,
+    /// Er geht nur als Taste. Dafür muss das Feld schon einmal bestätigt haben, dass Text ankommt: Ein Terminal im Browser, das sich als
+    /// Textfeld ausgibt, schickte sonst den Befehl ab. Am Rand des Texts melden ihn Webeditoren verschieden, dort entfällt er.
+    Taste,
+    /// Das Feld kennt keine oder könnte dabei etwas abschicken. Stattdessen steht ein Leerzeichen.
+    Nie,
+}
+
 pub trait Zielfeld {
+    fn umbruch(&self) -> Umbruch {
+        Umbruch::Frei
+    }
     /// `None`, wenn das Feld nicht mehr den Fokus hat.
     fn lesen(&mut self) -> Option<Stand>;
     fn waehlen(&mut self, ab: usize, laenge: usize) -> bool;
@@ -31,6 +47,9 @@ pub trait Zielfeld {
 }
 
 impl<F: Zielfeld + ?Sized> Zielfeld for Box<F> {
+    fn umbruch(&self) -> Umbruch {
+        (**self).umbruch()
+    }
     fn lesen(&mut self) -> Option<Stand> {
         (**self).lesen()
     }
@@ -91,6 +110,16 @@ fn gemeinsam_hinten(a: &str, b: &str) -> usize {
     paare.filter(|((_, c), _)| *c == ' ').last().map_or(0, |((i, _), _)| a.len() - i)
 }
 
+/// Der Text, wie ihn ein Feld mit diesen Umbrüchen bekommt.
+fn passend(text: &str, umbruch: Umbruch) -> Cow<'_, str> {
+    match umbruch {
+        Umbruch::Frei => text.into(),
+        Umbruch::Taste => text.trim_matches('\n').into(),
+        Umbruch::Nie if text.contains('\n') => text.split('\n').filter(|z| !z.is_empty()).collect::<Vec<_>>().join(" ").into(),
+        Umbruch::Nie => text.into(),
+    }
+}
+
 fn einheiten(t: &str) -> usize {
     t.encode_utf16().count()
 }
@@ -132,7 +161,7 @@ impl<F: Zielfeld> Sitzung<F> {
 
     /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
     pub fn aufwand(&self, text: &str) -> usize {
-        einheiten(&self.eigenes[gemeinsam(&self.eigenes, text)..])
+        einheiten(&self.eigenes[gemeinsam(&self.eigenes, &passend(text, self.feld.umbruch()))..])
     }
 
     pub fn abbrechen(&mut self) {
@@ -149,11 +178,19 @@ impl<F: Zielfeld> Sitzung<F> {
         }
         let vorher = &self.anfang.text[self.anfang.ab..][..self.anfang.laenge];
         let vorher = String::from_utf16(vorher).map_err(|_| Ende::AuswahlUnklar)?;
-        self.setzen(&vorher)
+        let e = self.versuchen(&vorher);
+        self.beendet |= e.is_err();
+        e
     }
 
     pub fn setzen(&mut self, text: &str) -> Result<(), Ende> {
-        let e = self.versuchen(text);
+        let umbruch = self.feld.umbruch();
+        let text = passend(text, umbruch);
+        let e = match text.split_once('\n') {
+            // Die erste Zeile allein zeigt, ob das Feld wirklich eines ist.
+            Some((erste, _)) if umbruch == Umbruch::Taste && !self.hat_text() => self.versuchen(erste).and_then(|()| self.versuchen(&text)),
+            _ => self.versuchen(&text),
+        };
         self.beendet |= e.is_err();
         e
     }
@@ -358,6 +395,44 @@ mod tests {
         s.setzen("eins").unwrap();
         s.zuruecknehmen().unwrap();
         assert_eq!((inhalt(&p).as_str(), s.unbestaetigt()), ("", false));
+    }
+
+    struct Web(Probe, Umbruch);
+
+    impl Zielfeld for Web {
+        fn umbruch(&self) -> Umbruch {
+            self.1
+        }
+        fn lesen(&mut self) -> Option<Stand> {
+            self.0.lesen()
+        }
+        fn waehlen(&mut self, ab: usize, laenge: usize) -> bool {
+            self.0.waehlen(ab, laenge)
+        }
+        fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
+            self.0.schreiben(text, soll)
+        }
+    }
+
+    #[test]
+    fn umbruch_nur_wo_er_nichts_abschickt() {
+        let p = feld("", 0, 0);
+        Sitzung::beginnen(p.clone()).unwrap().setzen("a\n\nb\n").unwrap();
+        assert_eq!(inhalt(&p), "a\n\nb\n");
+        let p = feld("", 0, 0);
+        let mut s = Sitzung::beginnen(Web(p.clone(), Umbruch::Nie)).unwrap();
+        s.setzen("a\n\nb\n").unwrap();
+        assert_eq!((inhalt(&p).as_str(), s.aufwand("a\n\nb")), ("a b", 0));
+        let p = feld("", 0, 0);
+        let mut s = Sitzung::beginnen(Web(p.clone(), Umbruch::Taste)).unwrap();
+        s.setzen("\na\nb\n").unwrap();
+        assert_eq!((inhalt(&p).as_str(), p.0.borrow().2.join("|").as_str()), ("a\nb", "a|\nb"));
+        // Antwortet das Feld nicht, geht nie ein Umbruch hin.
+        let p = feld("", 0, 0);
+        p.0.borrow_mut().1 = true;
+        let mut s = Sitzung::beginnen(Web(p.clone(), Umbruch::Taste)).unwrap();
+        assert_eq!(s.setzen("a\nb"), Err(Ende::Unbestaetigt));
+        assert_eq!((p.0.borrow().2.join("|").as_str(), s.verschluckt().as_deref()), ("a", Some("a")));
     }
 
     #[test]

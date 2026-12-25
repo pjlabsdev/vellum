@@ -187,6 +187,8 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             &[
                 &schalterzeile(mtm, h, tun, ("bolt.fill", Farbe::Blau), ("Beim Sprechen mitschreiben", "Sonst erscheint der Text erst am Ende"), s.e.live, Aktion::Live),
                 &genau,
+                &schalterzeile(mtm, h, tun, ("text.bubble.fill", Farbe::Violett), ("Sprachbefehle", "„Neue Zeile“, „neuer Absatz“ und „lösch das“ mit kurzer Pause davor und danach"), s.e.sprachbefehle, Aktion::Sprachbefehle),
+                &schalterzeile(mtm, h, tun, ("scissors", Farbe::Orange), ("Füllwörter weglassen", "„Äh“ und „ähm“ kommen nicht in den Text"), s.e.ohne_fuellwoerter, Aktion::OhneFuellwoerter),
             ],
         ),
         abschnitt(mtm, "Anzeige"),

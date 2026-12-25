@@ -166,12 +166,12 @@ fn gegenprobe(ordner: &Path, antworten: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Schreibt die Zahlen in einem Ergebnis um und zeigt jede geänderte Zeile.
-fn zahlen(von: &Path, nach: &Path) -> Result<(), String> {
+/// Schreibt die Texte in einem Ergebnis um und zeigt jede geänderte Zeile.
+fn umschreiben(von: &Path, nach: &Path, wie: impl Fn(&str) -> String) -> Result<(), String> {
     let mut aus = String::new();
     for z in std::fs::read_to_string(von).map_err(|e| e.to_string())?.lines() {
         let mut z: Zeile = serde_json::from_str(z).map_err(|e| e.to_string())?;
-        let neu = vellum::zahlen::schreiben(&z.text);
+        let neu = wie(&z.text);
         if neu != z.text {
             println!("- {}\n+ {neu}", z.text);
         }
@@ -190,7 +190,8 @@ fn main() {
         Some("nachbessern") if a.len() == 4 => nachbessern(Path::new(&a[1]), &a[2], &a[3]),
         Some("anfragen") if a.len() == 3 => anfragen(Path::new(&a[1]), Path::new(&a[2])),
         Some("gegenprobe") if a.len() == 3 => gegenprobe(Path::new(&a[1]), Path::new(&a[2])),
-        Some("zahlen") if a.len() == 3 => zahlen(Path::new(&a[1]), Path::new(&a[2])),
+        Some("zahlen") if a.len() == 3 => umschreiben(Path::new(&a[1]), Path::new(&a[2]), vellum::zahlen::schreiben),
+        Some("befehle") if a.len() == 3 => umschreiben(Path::new(&a[1]), Path::new(&a[2]), |t| vellum::befehle::ausfuehren(t, true, true, false)),
         Some("packen") if a.len() == 4 => vellum::packen::packen(Path::new(&a[1]), Path::new(&a[2]), a[3].parse().unwrap_or(0)).map(|f| println!("Mittlerer Fehler {:.2} %", 100.0 * f)),
         #[cfg(target_os = "macos")]
         Some("ruhe") if a.len() > 3 => mac::ruhe(&a[1], &a[2], &a[3..]),
