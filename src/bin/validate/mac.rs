@@ -179,7 +179,7 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
             let schluss = t >= ende;
             t = t.min(ende);
             let uhr = Instant::now();
-            let Gehoert { text, enden: wann, sicher } = p.mit_zeiten(&samples[..(t * 16_000.0) as usize])?;
+            let Gehoert { text, enden: wann, sicher, .. } = p.mit_zeiten(&samples[..(t * 16_000.0) as usize])?;
             let s = uhr.elapsed().as_secs_f64();
             rechnen.push(s);
             stufen.iter_mut().zip(p.dauer).for_each(|(a, b)| *a += b);
