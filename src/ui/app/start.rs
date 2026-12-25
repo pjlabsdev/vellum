@@ -86,7 +86,6 @@ fn aufbauen(mtm: MainThreadMarker) {
         hud: Hud::neu(mtm),
         zeichen: Cell::new(None),
         erfragt: Cell::new(None),
-        ungesichert: Cell::new(false),
         diktat,
         kuerzel,
         e: RefCell::new(e),

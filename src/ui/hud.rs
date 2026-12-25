@@ -379,8 +379,6 @@ pub struct Hud {
     mass: Cell<f64>,
     buehne: Retained<Buehne>,
     reif: Retained<Reif>,
-    /// Zu sehen ist nur eine Probe aus den Einstellungen, kein Diktat.
-    probe: Cell<bool>,
     zeigt: Cell<Option<Bild>>,
     /// Zeitpunkt, zu dem das Fenster erschien oder zu gehen begann.
     auftritt: Cell<Instant>,
@@ -412,25 +410,15 @@ impl Hud {
         // SAFETY: Das Fenster gehört uns bis zum Programmende.
         unsafe { f.setReleasedWhenClosed(false) };
         let buehne = Buehne::neu(mtm);
-        buehne.setFrame(r);
-        buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        // SAFETY: vorgesehener Initialisierer von NSView.
-        let reif: Retained<Reif> = unsafe { msg_send![super(Reif::alloc(mtm).set_ivars(Cell::new(1.0))), initWithFrame: r] };
-        reif.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-        reif.addSubview(&buehne);
+        let reif = Reif::neu(mtm, r, &buehne);
         f.setContentView(Some(&grund(mtm, &reif, r)));
         let jetzt = Instant::now();
-        Self { fenster: f, mass: Cell::new(1.0), buehne, reif, probe: Cell::new(false), zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, mass: Cell::new(1.0), buehne, reif, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
     /// Nach den Einstellungen; `frost` geht von 0 (klar) bis 100. Er gilt sofort, Form und Größe erst, wenn nichts zu sehen ist.
     pub fn einrichten(&self, form: Form, frost: u8, groesse: Groesse) {
-        let matt = f64::from(frost.min(100)) / 100.0;
-        self.buehne.ivars().borrow_mut().klar = 1.0 - matt;
-        if self.reif.ivars().replace(matt) != matt {
-            self.reif.setNeedsDisplay(true);
-            self.buehne.setNeedsDisplay(true);
-        }
+        matt(&self.reif, &self.buehne, frost);
         if self.fenster.isVisible() {
             return;
         }
@@ -442,42 +430,6 @@ impl Hud {
             self.reif.setFrame(r);
             self.buehne.setFrame(r);
             self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.reif, r)));
-        }
-    }
-
-    /// Zeigt eine Probe neben der Maus. `false`, wenn gerade ein Diktat zu sehen ist: Das geht vor.
-    pub fn vorschau(&self, form: Form, frost: u8, groesse: Groesse) -> bool {
-        if self.fenster.isVisible() && !self.probe.get() {
-            return false;
-        }
-        if self.buehne.ivars().borrow().form != form || self.mass.get() != groesse.mass() || self.geht.get() {
-            self.probe_beenden();
-        }
-        self.einrichten(form, frost, groesse);
-        self.probe.set(true);
-        self.zeigen(Bild::Hoert);
-        true
-    }
-
-    pub fn probt(&self) -> bool {
-        self.probe.get()
-    }
-
-    /// Nach dem Zuhören zeigt die Probe noch den Haken. `false`, wenn er schon da war.
-    pub fn probe_fertig(&self) -> bool {
-        let weiter = self.probe.get() && self.zeigt.get() == Some(Bild::Hoert);
-        if weiter {
-            self.zeigen(Bild::Fertig);
-        }
-        weiter
-    }
-
-    /// Nimmt eine Probe sofort weg, damit ein Diktat neu und am richtigen Platz erscheint.
-    pub fn probe_beenden(&self) {
-        if self.probe.replace(false) {
-            self.zeigt.set(None);
-            self.geht.set(false);
-            self.fenster.orderOut(None);
         }
     }
 
@@ -496,10 +448,9 @@ impl Hud {
         }
         self.buehne.setAccessibilityLabel(Some(&ns(b.ansage())));
         if !sichtbar {
-            // Eine Probe gehört zur Maus, nicht zu einem Textfeld.
-            let b = (!self.probe.get()).then(Beobachter::starten);
-            let fund = b.as_ref().and_then(|b| b.fund(GEDULD));
-            self.beobachter.replace(b);
+            let b = Beobachter::starten();
+            let fund = b.fund(GEDULD);
+            self.beobachter.replace(Some(b));
             self.fund.set(fund);
             self.platz.set(platz_fuer(fund, self.groesse()));
             if let Some(p) = self.platz.get() {
@@ -532,11 +483,7 @@ impl Hud {
     /// Ein Bild weiter. `false`, wenn nichts mehr zu sehen ist.
     pub fn takt(&self, ton: Option<&Ton>) -> bool {
         let dt = self.zuletzt.replace(Instant::now()).elapsed().as_secs_f64().min(0.1);
-        let laut = match ton {
-            _ if self.probe.get() => stimme(self.auftritt.get().elapsed().as_secs_f64() % 3.1),
-            Some(t) => laut(&t.ende(FENSTER)),
-            None => 0.0,
-        };
+        let laut = ton.map_or(0.0, |t| laut(&t.ende(FENSTER)));
         self.buehne.weiter(dt, laut);
         if self.geht.get() && self.auftritt.get().elapsed().as_secs_f64() > 0.2 {
             self.geht.set(false);
@@ -645,6 +592,92 @@ impl Hud {
     }
 }
 
+/// Die Anzeige als Teil einer Seite statt als eigenes Fenster.
+pub struct Pille {
+    ansicht: Retained<NSView>,
+    reif: Option<Retained<Reif>>,
+    buehne: Retained<Buehne>,
+    mass: f64,
+}
+
+impl Pille {
+    pub fn neu(mtm: MainThreadMarker, form: Form, frost: u8, mass: f64) -> Self {
+        let r = NSRect::new(NSPoint::ZERO, NSSize::new(form.breit() * mass, HOCH * mass));
+        let buehne = Buehne::neu(mtm);
+        buehne.formen(form);
+        let reif = Reif::neu(mtm, r, &buehne);
+        let ansicht = grund(mtm, &reif, r);
+        if let Some(g) = ansicht.downcast_ref::<NSVisualEffectView>() {
+            g.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+        }
+        let p = Self { ansicht, reif: Some(reif), buehne, mass };
+        p.fertig();
+        p.frost(frost);
+        p
+    }
+
+    /// Nur die Bewegung auf hellem Grund, für kleine Muster.
+    pub fn ohne_glas(mtm: MainThreadMarker, form: Form, mass: f64) -> Self {
+        let r = NSRect::new(NSPoint::ZERO, NSSize::new(form.breit() * mass, HOCH * mass));
+        let (ansicht, buehne) = (NSView::initWithFrame(NSView::alloc(mtm), r), Buehne::neu(mtm));
+        buehne.formen(form);
+        buehne.setFrame(r);
+        buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        ansicht.setWantsLayer(true);
+        if let Some(l) = ansicht.layer() {
+            l.setCornerRadius(r.size.height / 2.0);
+            l.setBackgroundColor(Some(&rgb(0xeef1f8).CGColor()));
+        }
+        ansicht.addSubview(&buehne);
+        let p = Self { ansicht, reif: None, buehne, mass };
+        p.fertig();
+        p
+    }
+
+    fn fertig(&self) {
+        // Hell wie das eigene Fenster der Anzeige, auch wenn der Mac dunkel eingestellt ist.
+        // SAFETY: Der Name ist eine Konstante von AppKit.
+        self.ansicht.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameAqua }).as_deref());
+        // Sie bleibt in der Mitte, wenn ihr Platz sich ändert.
+        self.ansicht.setAutoresizingMask(NSAutoresizingMaskOptions::ViewMinXMargin | NSAutoresizingMaskOptions::ViewMaxXMargin | NSAutoresizingMaskOptions::ViewMinYMargin | NSAutoresizingMaskOptions::ViewMaxYMargin);
+        self.buehne.ivars().borrow_mut().ruhig = NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion();
+    }
+
+    pub fn ansicht(&self) -> &NSView {
+        &self.ansicht
+    }
+
+    pub fn frost(&self, frost: u8) {
+        if let Some(r) = &self.reif {
+            matt(r, &self.buehne, frost);
+        }
+    }
+
+    pub fn wechseln(&self, b: Bild) {
+        self.buehne.wechseln(b);
+    }
+
+    /// Ein Bild weiter, um `mitte` herum.
+    pub fn weiter(&self, dt: f64, laut: f64, mitte: NSPoint) {
+        let (breite, hoch) = (self.buehne.weiter(dt, laut) * self.mass, HOCH * self.mass);
+        let soll = NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - hoch / 2.0), NSSize::new(breite, hoch));
+        if self.ansicht.frame() != soll {
+            self.ansicht.setFrame(soll);
+        }
+        self.buehne.setNeedsDisplay(true);
+    }
+}
+
+/// Stellt das Glas ein, von 0 (klar) bis 100 (Milchglas).
+fn matt(reif: &Reif, buehne: &Buehne, frost: u8) {
+    let matt = f64::from(frost.min(100)) / 100.0;
+    buehne.ivars().borrow_mut().klar = 1.0 - matt;
+    if reif.ivars().replace(matt) != matt {
+        reif.setNeedsDisplay(true);
+        buehne.setNeedsDisplay(true);
+    }
+}
+
 fn unten(k: &Kasten) -> NSPoint {
     NSPoint::new(k.mitte().0, k.y)
 }
@@ -687,6 +720,20 @@ define_class!(
 
     unsafe impl NSObjectProtocol for Reif {}
 );
+
+impl Reif {
+    /// Voller Reif mit der Bühne darauf; beide wachsen mit.
+    fn neu(mtm: MainThreadMarker, r: NSRect, buehne: &Buehne) -> Retained<Self> {
+        // SAFETY: vorgesehener Initialisierer von NSView.
+        let reif: Retained<Self> = unsafe { msg_send![super(Self::alloc(mtm).set_ivars(Cell::new(1.0))), initWithFrame: r] };
+        buehne.setFrame(r);
+        for v in [&**reif, &**buehne] {
+            v.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
+        }
+        reif.addSubview(buehne);
+        reif
+    }
+}
 
 /// Der Reif auf dem Glas: ein kühler Schleier, der den Untergrund nur noch als Schimmer durchlässt, feines Korn und oben eine
 /// Lichtkante. Er ist eine Spur dunkler als Weiß, sonst verschwände die Anzeige auf einer weißen Seite.
