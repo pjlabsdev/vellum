@@ -4,6 +4,7 @@ pub mod bausteine;
 pub mod bilder;
 pub mod fenster;
 pub mod film;
+pub mod glasprobe;
 pub mod flaeche;
 pub mod hud;
 pub mod kurve;
