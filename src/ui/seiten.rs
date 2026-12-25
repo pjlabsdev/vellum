@@ -225,33 +225,27 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
 
 fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     // Name, Aufgabe und Herkunft, Größe, liegt vor, wird geholt, holen, löschen.
-    let modell = |bild, name: &str, wozu: &str, groesse: &str, da: bool, laedt: Option<f64>, holen: Aktion, weg: Option<Aktion>| match laedt {
+    let modell = |bild, name: &str, wozu: &str, groesse: &str, da: bool, laedt: Option<f64>, holen: Aktion, weg: Modell| match laedt {
         Some(a) => zeile(mtm, bild, (name, &format!("{wozu}\nWird geladen, {:.0} % von {groesse}", a * 100.0)), None),
         None if !da => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nNicht geladen, {groesse}")), "Laden", holen),
-        None => {
-            let satz = format!("{wozu}\nBereit, {groesse}");
-            match weg {
-                Some(weg) => knopfzeile(mtm, h, tun, bild, (name, &satz), "Löschen …", weg),
-                None => zeile(mtm, bild, (name, &satz), None),
-            }
-        }
+        None => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nBereit, {groesse}")), "Löschen …", Aktion::ModellLoeschen(weg)),
     };
     let schnell = s.lage.zustand != Zustand::OhneModell;
     vec![
         platte(
             mtm,
             &[
-                &modell(("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", "Schreibt mit, während du sprichst. Ohne dieses Modell geht kein Diktat.", "632 MB", schnell, s.laedt_modell, Aktion::ModellHolen, None),
-                &modell(("checkmark.seal.fill", Farbe::Akzent), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Some(Aktion::ModellLoeschen(Modell::Genau))),
+                &modell(("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", "Schreibt mit, während du sprichst. Ohne dieses Modell geht kein Diktat.", "632 MB", schnell, s.laedt_modell, Aktion::ModellHolen, Modell::Sofort),
+                &modell(("checkmark.seal.fill", Farbe::Akzent), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Modell::Genau),
                 &modell(
                     ("wand.and.stars", Farbe::Indigo),
                     "Korrektur: Vellum Deutsch Lokal",
-                    if s.korrekturmodell && !s.korrekturmodell_eigen { "Verbessert markierten Text. Vellum 2 nutzt die Kopie von Vellum 1 mit." } else { "Verbessert markierten Text auf Tastendruck." },
+                    "Verbessert markierten Text auf Tastendruck.",
                     "1,1 GB",
                     s.korrekturmodell,
                     s.laedt_korrekturmodell,
                     Aktion::KorrekturmodellHolen,
-                    s.korrekturmodell_eigen.then_some(Aktion::ModellLoeschen(Modell::Korrektur)),
+                    Modell::Korrektur,
                 ),
             ],
         ),

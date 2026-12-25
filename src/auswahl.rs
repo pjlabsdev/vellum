@@ -40,7 +40,7 @@ impl Ausgang {
             Self::Verworfen => "Die Korrektur hätte den Inhalt verändert und wurde verworfen. Dein Text ist unberührt.".into(),
             Self::NichtsMarkiert => "Markiere zuerst den Text, den Vellum korrigieren soll.".into(),
             Self::ZuLang => format!("Markiere höchstens {HOECHSTENS} Zeichen."),
-            Self::OhneModell(None) => "Das Korrekturmodell fehlt. Laden kannst du es in den Einstellungen.".into(),
+            Self::OhneModell(None) => "Das Korrekturmodell fehlt. Laden kannst du es in Vellum unter „Modelle“.".into(),
             Self::OhneModell(Some(e)) => format!("Das Korrekturmodell lässt sich nicht laden: {e}"),
             Self::OhneFreigabe => "Zum Korrigieren fehlt die Freigabe. Klick im Vellum-Menü auf „Einfügen“.".into(),
             Self::KeinFeld => "Kein Textfeld ausgewählt. Setze den Cursor in ein Textfeld und markiere dort den Text.".into(),

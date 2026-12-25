@@ -34,7 +34,6 @@ fn stand(zustand: Zustand) -> Stand {
         anmeldung: false,
         laedt_modell: None,
         korrekturmodell: true,
-        korrekturmodell_eigen: true,
         laedt_korrekturmodell: None,
         genaues_modell: true,
         laedt_genaues_modell: None,

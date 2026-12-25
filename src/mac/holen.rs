@@ -11,8 +11,8 @@ use std::time::Duration;
 
 /// Ein Modell: Herkunft und Liste, zeilenweise Größe, SHA-256, Name.
 pub struct Paket {
-    quelle: &'static str,
-    liste: &'static str,
+    pub(super) quelle: &'static str,
+    pub(super) liste: &'static str,
 }
 
 pub const SPRACHE: Paket = Paket {
@@ -49,6 +49,21 @@ fn pruefsumme(p: &Path) -> Result<String, String> {
         }
         h.update(&puffer[..n]);
     }
+}
+
+/// Kopiert ein schon vorhandenes Paket nach `ordner`. Jede Datei wird geprüft wie nach dem Laden, `von` bleibt unverändert.
+pub fn uebernehmen(paket: &Paket, von: &Path, ordner: &Path) -> Result<(), String> {
+    for (_, summe, name) in paket.dateien() {
+        let (teil, ziel) = (ordner.join(format!("{name}.teil")), ordner.join(name));
+        crate::dateien::ordner(ziel.parent().ok_or("Pfad ohne Ordner")?)?;
+        fs::copy(von.join(name), &teil).map_err(|e| format!("{name}: {e}"))?;
+        if pruefsumme(&teil)? != summe {
+            let _ = fs::remove_file(&teil);
+            return Err(format!("{name} ist eine andere Fassung."));
+        }
+        fs::rename(&teil, &ziel).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }
 
 /// Lädt alles nach `ordner` und meldet den Anteil von 0 bis 1.
