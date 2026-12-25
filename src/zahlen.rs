@@ -29,6 +29,10 @@ fn bis_999(w: &str) -> Option<u32> {
 
 fn wert(w: &str) -> Option<u32> {
     let w = w.to_lowercase().replace("dreissig", "dreißig");
+    // Das schnelle Modell mischt manchmal beides: „zweihundert.000“.
+    if let Some(n) = w.strip_suffix(".000").and_then(bis_999) {
+        return Some(1000 * n);
+    }
     stufe(&w, "tausend", 1000, bis_999, bis_999).or_else(|| bis_999(&w))
 }
 
@@ -86,6 +90,32 @@ fn millionen(w: &[&str]) -> Option<String> {
     ((1..1000).contains(&menge) && (1000..1_000_000).contains(&rest)).then(|| format!("{menge}.{:03}.{:03}{satz}", rest / 1000, rest % 1000))
 }
 
+/// Beginnt bei `w[0]` ein Datum wie „dritten März“? Dann der Tag als „3.“, der Monat bleibt.
+fn tag(w: &[&str]) -> Option<String> {
+    const MONATE: [&str; 13] = ["januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember"];
+    if !MONATE.contains(&trennen(w.get(1)?).0.to_lowercase().as_str()) {
+        return None;
+    }
+    let k = w[0].to_lowercase();
+    let stamm = ["te", "ten", "ter", "tes"].iter().find_map(|e| k.strip_suffix(e))?;
+    let n = match stamm {
+        "ers" => 1,
+        "drit" => 3,
+        "sieb" => 7,
+        "ach" => 8,
+        // Bis 19 endet das Wort auf „te“, darüber auf „ste“.
+        s => bis_99(s).filter(|n| (2..20).contains(n)).or_else(|| bis_99(&s.strip_suffix('s')?.replace("dreissig", "dreißig")).filter(|n| (20..32).contains(n)))?,
+    };
+    Some(format!("{n}."))
+}
+
+/// „14.30 Uhr“ schreibt das schnelle Modell, „14:30 Uhr“ das genaue. Mit einer Schreibweise springt der Text am Ende nicht um.
+fn uhrzeit(w: &[&str]) -> Option<String> {
+    let (h, m) = w[0].split_once('.')?;
+    let passt = nur_ziffern(h) && h.len() < 3 && nur_ziffern(m) && m.len() == 2 && h.parse::<u32>().ok()? < 25 && m.parse::<u32>().ok()? < 60;
+    (passt && trennen(w.get(1)?).0 == "Uhr").then(|| format!("{h}:{m}"))
+}
+
 /// `VELLUM_ZAHLEN=0` lässt alles, wie das Modell es schreibt.
 pub fn schreiben(text: &str) -> String {
     if std::env::var_os("VELLUM_ZAHLEN").is_some_and(|w| w == "0") {
@@ -103,6 +133,13 @@ pub fn schreiben(text: &str) -> String {
         if let Some(z) = millionen(&w[i..]) {
             aus.push(z);
             i += 3;
+            continue;
+        }
+        // „im ersten Mai nach der Wahl“ meint keinen Tag.
+        let zaehlt = i > 0 && w[i - 1].eq_ignore_ascii_case("im");
+        if let Some(z) = tag(&w[i..]).filter(|_| !zaehlt).or_else(|| uhrzeit(&w[i..])) {
+            aus.push(z);
+            i += 1;
             continue;
         }
         let (k, satz) = trennen(w[i]);
@@ -145,8 +182,24 @@ mod tests {
             ("3 Millionen 500.000.", "3.500.000."),
             ("eine Million zwei Jahre später", "eine Million zwei Jahre später"),
             ("hunderteins, neunzehnhundertneunundachtzig", "101, 1989"),
+            ("eine Million zweihundert.000 Euro, fünfzig.000", "1.200.000 Euro, 50.000"),
         ] {
             assert_eq!(schreiben(von), nach);
+        }
+    }
+
+    #[test]
+    fn datum_und_uhrzeit() {
+        for (von, nach) in [
+            ("am dritten März um 14.30 Uhr.", "am 3. März um 14:30 Uhr."),
+            ("Der erste Mai, der siebte Juli, der achte August", "Der 1. Mai, der 7. Juli, der 8. August"),
+            ("bis zum einunddreißigsten Dezember, ab zwanzigsten Jänner.", "bis zum 31. Dezember, ab 20. Jänner."),
+            ("am zwölften und am neunzehnten April", "am zwölften und am 19. April"),
+        ] {
+            assert_eq!(schreiben(von), nach);
+        }
+        for t in ["im ersten Mai nach der Wahl", "der dritte Mann", "Version 14.30 läuft", "am 3. März um 8:15 Uhr", "guten März", "sein letzter August"] {
+            assert_eq!(schreiben(t), t);
         }
     }
 
