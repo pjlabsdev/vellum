@@ -2,7 +2,7 @@
 //! Gezeichnet wird mit derselben Ansicht wie in der App, nur viermal so groß und ohne das Glas dahinter.
 use super::bausteine::als_png;
 use super::hud::{Bild, Buehne};
-use crate::bewegung::{HOCH, auftritt};
+use crate::bewegung::{BREIT, HOCH, auftritt};
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSApplication;
 use objc2_foundation::NSSize;
@@ -44,9 +44,9 @@ pub fn drehen(ordner: &Path) -> Result<(), String> {
             // Der letzte Zustand bleibt stehen, während die Anzeige geht.
             let bis = ab + lang + if ab + lang >= dauer - 1e-9 { 0.2 } else { 0.0 };
             while t < bis - 1e-9 {
-                let breite = buehne.weiter(1.0 / JE_SEKUNDE, |v| if b == Bild::Hoert { stimme(t - 0.03 * v as f64) } else { 0.0 });
+                let breite = buehne.weiter(1.0 / JE_SEKUNDE, if b == Bild::Hoert { stimme(t) } else { 0.0 });
                 let (deckkraft, y) = if t > dauer { auftritt(t - dauer, true, false) } else { auftritt(t, false, false) };
-                als_png(&buehne, true, NSSize::new(140.0 * MASSSTAB, HOCH * MASSSTAB), &ordner.join(format!("{n:04}.png")))?;
+                als_png(&buehne, true, NSSize::new(BREIT * MASSSTAB, HOCH * MASSSTAB), &ordner.join(format!("{n:04}.png")))?;
                 let _ = writeln!(liste, "{b:?} {breite:.3} {deckkraft:.3} {y:.3}");
                 (n, t) = (n + 1, t + 1.0 / JE_SEKUNDE);
             }
