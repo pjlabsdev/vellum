@@ -153,7 +153,7 @@ fn text_uebersteht_jede_aufbereitung() {
     });
 }
 
-/// Spielt Tasten, Menü und Diktat gegeneinander aus wie ein Affe an der Tastatur.
+/// Export und Import heben sich auf, und keine Datei bringt den Import zum Absturz.
 #[test]
 fn woerterbuch_uebersteht_die_tabelle() {
     viele(|z| {
@@ -173,6 +173,7 @@ fn woerterbuch_uebersteht_die_tabelle() {
     });
 }
 
+/// Spielt Tasten, Menü und Diktat gegeneinander aus wie ein Affe an der Tastatur.
 #[test]
 fn tasten_lassen_das_mikrofon_nie_an() {
     viele(|z| {
