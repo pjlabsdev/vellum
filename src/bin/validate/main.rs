@@ -138,6 +138,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("gross") => mac::gross(&a[1..]),
         #[cfg(target_os = "macos")]
+        Some("staende") if a.len() == 6 => mac::staende(&a[1], &a[2], &a[3], a[4].parse().unwrap_or(30), Path::new(&a[5])),
+        #[cfg(target_os = "macos")]
         Some("holen") if a.len() == 2 => mac::holen(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
         Some("messen") => mac::messen(&a[1..]),

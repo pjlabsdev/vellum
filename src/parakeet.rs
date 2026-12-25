@@ -97,6 +97,8 @@ pub struct Gehoert {
     pub enden: Vec<f64>,
     /// So viele Wörter vorn stehen fest genug, um sie schon beim Sprechen zu zeigen.
     pub sicher: usize,
+    /// Wie gewiss sich das Modell bei jedem Wort war, 0 bis 1.
+    pub gewiss: Vec<f32>,
 }
 
 impl Parakeet {
@@ -276,18 +278,21 @@ impl Parakeet {
         };
         let bis_wort = uhr.elapsed().as_secs_f64();
         self.dauer = [bis_mel, bis_klang - bis_mel, bis_wort - bis_klang].map(|s| s * 1000.0);
-        let mut enden = Vec::new();
+        let (mut enden, mut gewiss) = (Vec::new(), Vec::<f32>::new());
         for s in &stuecke {
             let bis = (s.rahmen + 1) as f64 * 0.08;
             let t = self.worte.text([s.id]);
             // Satzzeichen erscheinen oft erst in der Pause danach und gehören nicht zur Dauer des Worts.
             if enden.is_empty() || self.worte.beginnt_wort(s.id) {
                 enden.push(bis);
+                gewiss.push(s.gewiss);
             } else if t.chars().any(char::is_alphanumeric) {
                 *enden.last_mut().unwrap() = bis;
+                let g = gewiss.last_mut().unwrap();
+                *g = g.min(s.gewiss);
             }
         }
-        Ok(Gehoert { text: self.worte.text(stuecke.iter().map(|s| s.id)), enden, sicher })
+        Ok(Gehoert { text: self.worte.text(stuecke.iter().map(|s| s.id)), enden, sicher, gewiss })
     }
 
     fn zu_worten(&self, stuecke: &[Stueck]) -> Vec<String> {

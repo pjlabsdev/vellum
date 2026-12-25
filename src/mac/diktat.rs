@@ -355,7 +355,7 @@ impl Arbeiter {
         p.sprache_setzen(self.e.sprache);
         let (mut neu, uhr) = (0, Instant::now());
         m.hoeren(samples, FENSTER, |s| {
-            let Gehoert { text, enden, sicher } = p.mit_zeiten(s)?;
+            let Gehoert { text, enden, sicher, .. } = p.mit_zeiten(s)?;
             neu = frisch(&enden, s.len() as f64 / 16_000.0).max(enden.len().saturating_sub(sicher));
             Ok(text)
         }, |t| aufbereiten(&self.e, t))?;

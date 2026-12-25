@@ -255,6 +255,43 @@ pub fn mithoeren(cohere: &str, parakeet: &str, wavs: &str, zahlen: &[String]) ->
     Ok(())
 }
 
+/// Schreibt für jede Aufnahme bis 10 s alle 80 ms, was beide Modelle bis dahin hören, wie gewiss sich das schnelle ist und was es kostet.
+pub fn staende(cohere: &str, parakeet: &str, tsv: &str, wie_viele: usize, ziel: &Path) -> Result<(), String> {
+    let (mut c, mut p) = (CohereGross::laden(Path::new(cohere))?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);
+    p.sprache_setzen(sprache());
+    vellum::vorrang::nehmen();
+    c.bereithalten(160_000)?;
+    let mut n = 0;
+    for (datei, soll) in super::satz(Path::new(tsv))? {
+        let samples = vellum::wav::lesen(&Path::new(tsv).with_extension("").join(&datei))?;
+        if samples.len() > 160_000 || n == wie_viele {
+            continue;
+        }
+        n += 1;
+        p.vergessen();
+        let (mut staende, mut vorher) = (Vec::new(), String::new());
+        let mut bis = 6400;
+        loop {
+            let ende = bis.min(samples.len());
+            let ton = &samples[..ende];
+            let g = p.mit_zeiten(ton)?;
+            let text = c.erkennen(ton, &vorher, sprache())?;
+            let d = c.dauer;
+            staende.push(serde_json::json!({"bis": ende, "s": g.text, "enden": g.enden, "sicher": g.sicher, "gewiss": g.gewiss, "ps": p.dauer, "g": text, "pg": [d.mel, d.klang, d.quer, d.wort]}));
+            vorher = text;
+            if ende == samples.len() {
+                break;
+            }
+            bis += 1280;
+        }
+        let pause: Vec<bool> = (0..=samples.len() / 1280).map(|i| vellum::stille::pause(&samples[..i * 1280], vellum::stille::VERDACHT).is_some()).collect();
+        let aus = serde_json::json!({"datei": datei, "soll": soll, "laenge": samples.len(), "pause": pause, "staende": staende});
+        std::fs::write(ziel.join(&datei).with_extension("json"), aus.to_string()).map_err(|e| e.to_string())?;
+    }
+    println!("{n} Aufnahmen");
+    Ok(())
+}
+
 pub fn messen(a: &[String]) -> Result<(), String> {
     let [modell, tsv, wavs, aus, rest @ ..] = a else { return Err("Angaben fehlen".into()) };
     let daten = Path::new(tsv).parent().and_then(Path::parent).ok_or("Ordner unklar")?;
