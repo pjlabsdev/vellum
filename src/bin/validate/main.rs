@@ -146,6 +146,7 @@ fn main() {
         Some("bilder") if a.len() == 2 => vellum::ui::bilder::alle(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
         Some("regler") => vellum::ui::affe::ziehen(),
+        #[cfg(target_os = "macos")]
         Some("leiste") => vellum::ui::affe::leiste(),
         #[cfg(target_os = "macos")]
         Some("affe") if a.len() == 3 => vellum::ui::affe::klettern(a[1].parse().unwrap_or(1), a[2].parse().unwrap_or(1000)),
