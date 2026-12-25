@@ -5,6 +5,7 @@ use super::{Aktion, Seite, Stand, Tun};
 use crate::einstellungen::Modus;
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
+use crate::update::Update;
 use objc2::{MainThreadMarker, MainThreadOnly};
 use objc2::rc::Retained;
 use objc2_app_kit::{NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSApplication, NSControlSize, NSStackView, NSView};
@@ -103,6 +104,10 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
     }
     if !s.bedienungshilfen {
         dazu("Vellum darf noch nicht schreiben", Some("Schalte „Vellum 2“ in der Liste ein, die sich gleich öffnet. Erst dann kommt der Text in deine Apps."), Some(("Systemeinstellungen öffnen", Aktion::Bedienungshilfen)));
+    }
+    if let Update::Neu(v, _) | Update::Bereit(v) = &s.update {
+        let satz = if let Update::Neu(_, satz) = &s.update { satz } else { "Es ist geladen und geprüft. Vellum startet dafür einmal neu." };
+        dazu(&format!("Vellum {v} ist da"), Some(satz), Some(("Aktualisieren", Aktion::UpdateEinsetzen)));
     }
     for t in [&s.meldung, &s.lage.hinweis].into_iter().flatten() {
         dazu(t, None, None);

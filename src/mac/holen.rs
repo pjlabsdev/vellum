@@ -34,7 +34,7 @@ impl Paket {
     }
 }
 
-fn pruefsumme(p: &Path) -> Result<String, String> {
+pub(super) fn pruefsumme(p: &Path) -> Result<String, String> {
     let mut f = fs::File::open(p).map_err(|e| e.to_string())?;
     let (mut h, mut puffer) = (Sha256::new(), vec![0u8; 1 << 20]);
     loop {
@@ -59,7 +59,10 @@ pub fn holen(paket: &Paket, ordner: &Path, fortschritt: impl Fn(f64)) -> Result<
         }
         crate::dateien::ordner(ziel.parent().ok_or("Pfad ohne Ordner")?)?;
         let teil = ordner.join(format!("{name}.teil"));
-        laden(&format!("{}{name}", paket.quelle), &teil, |n| fortschritt((fertig + n) as f64 / gesamt as f64))?;
+        let status = laden(&format!("{}{name}", paket.quelle), &teil, |n| fortschritt((fertig + n) as f64 / gesamt as f64))?;
+        if status != 200 {
+            return Err(format!("Laden fehlgeschlagen: Der Server antwortet mit {status}."));
+        }
         if fs::metadata(&teil).map_err(|e| e.to_string())?.len() != groesse || pruefsumme(&teil)? != summe {
             let _ = fs::remove_file(&teil);
             return Err(format!("{name} kam beschädigt an. Bitte noch einmal laden."));
@@ -71,7 +74,8 @@ pub fn holen(paket: &Paket, ordner: &Path, fortschritt: impl Fn(f64)) -> Result<
     Ok(())
 }
 
-fn laden(url: &str, ziel: &Path, stand: impl Fn(u64)) -> Result<(), String> {
+/// Lädt eine Datei und gibt die Antwort des Servers zurück. Nur bei 200 liegt sie danach unter `ziel`.
+pub(super) fn laden(url: &str, ziel: &Path, stand: impl Fn(u64)) -> Result<isize, String> {
     let (fertig, warten) = channel();
     let hin = ziel.to_path_buf();
     let block = RcBlock::new(move |ort: *mut NSURL, antwort: *mut NSURLResponse, fehler: *mut NSError| {
@@ -80,8 +84,8 @@ fn laden(url: &str, ziel: &Path, stand: impl Fn(u64)) -> Result<(), String> {
             match (ort.as_ref(), antwort.as_ref(), fehler.as_ref()) {
                 (_, _, Some(f)) => Err(f.localizedDescription().to_string()),
                 (Some(o), Some(a), None) => match a.downcast_ref::<objc2_foundation::NSHTTPURLResponse>().map(|h| h.statusCode()) {
-                    Some(200) => o.path().ok_or("Pfad fehlt".to_string()).and_then(|p| fs::rename(p.to_string(), &hin).or_else(|_| fs::copy(p.to_string(), &hin).map(|_| ())).map_err(|e| e.to_string())),
-                    c => Err(format!("Der Server antwortet mit {}.", c.unwrap_or(0))),
+                    Some(200) => o.path().ok_or("Pfad fehlt".to_string()).and_then(|p| fs::rename(p.to_string(), &hin).or_else(|_| fs::copy(p.to_string(), &hin).map(|_| ())).map_err(|e| e.to_string())).map(|()| 200),
+                    c => Ok(c.unwrap_or(0)),
                 },
                 _ => Err("Keine Antwort".into()),
             }

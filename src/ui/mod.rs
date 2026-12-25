@@ -57,6 +57,10 @@ pub enum Aktion {
     Suche(String),
     Dock(bool),
     Entwickler(bool),
+    Updates(bool),
+    UpdateSuchen,
+    /// Lädt die gefundene Fassung oder setzt die bereitgelegte ein.
+    UpdateEinsetzen,
     ModellLoeschen(Modell),
     /// Zeigt den Ordner mit Modellen, Verlauf und Einstellungen im Finder.
     OrdnerZeigen,
@@ -115,6 +119,7 @@ pub struct Stand {
     pub proben: Vec<Probe>,
     /// Lage des schnellen und des genauen Modells.
     pub modelle: [Modelllage; 2],
+    pub update: crate::update::Update,
     /// Hinweis, der nicht vom Diktat kommt, etwa vom Speichern der Einstellungen.
     pub meldung: Option<String>,
 }

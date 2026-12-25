@@ -95,6 +95,10 @@ fn aufbauen(mtm: MainThreadMarker) {
         laedt_modell: Cell::new(None),
         laedt_genau: Cell::new(None),
         meldung: RefCell::new(meldung),
+        update: Default::default(),
+        fund: Default::default(),
+        bereit: Default::default(),
+        nachgesehen: Cell::new(0.0),
         horcher: Default::default(),
         klicks: Default::default(),
         takt: Default::default(),
@@ -119,7 +123,10 @@ fn aufbauen(mtm: MainThreadMarker) {
     h.neu_zeichnen();
     // Fehlen Modell oder Freigaben, zeigt die Übersicht, was zu tun ist, auch nach der Anmeldung.
     let fehlt = !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false);
-    if fehlt || !bei_der_anmeldung() {
+    let nach_update = h.updates_starten();
+    if nach_update == Some(update::Start::Offen) {
+        h.fenster_zeigen(Seite::Allgemein);
+    } else if fehlt || nach_update.is_none() && !bei_der_anmeldung() {
         h.fenster_zeigen(Seite::Uebersicht);
     }
 }

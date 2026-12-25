@@ -9,7 +9,8 @@ use crate::leistung::{self, Messer};
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
 use crate::mac::diktat::{Diktat, Zustand};
-use crate::mac::{einfuegen, genau, holen, taste};
+use crate::mac::{einfuegen, genau, holen, taste, tausch};
+use crate::update::Update;
 use crate::verlauf::{Eintrag, Verlauf, jetzt};
 use block2::RcBlock;
 use objc2::rc::Retained;
@@ -30,6 +31,7 @@ use std::time::{Duration, Instant};
 mod aktionen;
 mod menue;
 mod start;
+mod update;
 mod woerterbuch;
 
 pub use start::starten;
@@ -104,6 +106,12 @@ pub struct Haupt {
     laedt_modell: Cell<Option<f64>>,
     laedt_genau: Cell<Option<f64>>,
     meldung: RefCell<Option<String>>,
+    update: RefCell<Update>,
+    /// Das gefundene Release und, sobald sie geprüft daneben liegt, die neue App.
+    fund: RefCell<Option<crate::update::Fassung>>,
+    bereit: RefCell<Option<tausch::Bereit>>,
+    /// Wann GitHub zuletzt geantwortet hat.
+    nachgesehen: Cell<f64>,
     horcher: RefCell<Option<Retained<AnyObject>>>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
     takt: RefCell<Option<Retained<NSTimer>>>,
@@ -147,6 +155,7 @@ impl Haupt {
             laedt_genaues_modell: self.laedt_genau.get(),
             proben: self.messer.borrow().proben.clone(),
             modelle: [&leistung::SCHNELL, &leistung::GENAU].map(leistung::Modellstand::lage),
+            update: self.update.borrow().clone(),
             meldung: self.meldung.borrow().clone(),
             e,
         }
