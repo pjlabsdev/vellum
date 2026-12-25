@@ -4,7 +4,9 @@
 cd "${0:A:h}/.."
 app="$PWD/target.nosync/Vellum 2.app"
 o="$PWD/target.nosync/schreibprobe"; mkdir -p "$o"; rm -f "$o"/*(N)
-soll="Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf."
+mit=$'Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz'
+# In Terminals und ohne lesbares Feld darf nie ein Umbruch ankommen, er könnte etwas abschicken.
+ohne="Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf. Zweite Zeile Neuer Absatz"
 probe() { open -n -W -g --stderr "$o/fehler" "$app" --args --schreibprobe "$1" "$o/$2.txt"; cat "$o/$2.txt" "$o/fehler"; rm -f "$o/fehler"; }
 gleich() { [[ "$1" == "$soll" ]] && echo "  angekommen: genau gleich" || echo "  angekommen: ANDERS: $1"; }
 # Die Testseiten melden, was wirklich ankam: ein Textfeld, ein frei gestalteter Editor und ein Feld, das wie ein Browser-Terminal alles weiterreicht.
@@ -13,8 +15,8 @@ import http.server, sys, os
 o = sys.argv[1]
 SEITE = """<meta charset=utf-8><title>Vellum Schreibprobe</title>%s<script>
 const f=document.querySelector('[data-f]');let t='',nr=0;const weiter=%s;
-const melden=()=>fetch('/an',{method:'POST',headers:{nr:++nr},body:weiter?t:(f.value??f.textContent)});
-f.addEventListener('keydown',e=>{if(weiter&&e.key=='Backspace'){t=[...t].slice(0,-1).join('');melden()}});
+const melden=()=>fetch('/an',{method:'POST',headers:{nr:++nr},body:weiter?t:(f.value??f.innerText)});
+f.addEventListener('keydown',e=>{if(weiter&&e.key=='Backspace'){t=[...t].slice(0,-1).join('');melden()}if(weiter&&e.key=='Enter'){t+='ABGESCHICKT';melden()}});
 f.addEventListener('input',e=>{if(weiter){t+=f.value;f.value=''}melden()});
 addEventListener('load',()=>f.focus());addEventListener('focus',()=>f.focus())</script>"""
 ART = {"/feld": ("<textarea data-f autofocus rows=6 cols=60></textarea>", "false"), "/editor": ("<div data-f contenteditable role=textbox style='min-height:5em;border:1px solid'></div>", "false"),
@@ -36,6 +38,7 @@ netz=$!; trap 'kill $netz 2>/dev/null' EXIT
 u=http://127.0.0.1:8931
 ruhe() { for i in {1..30}; do (( $(ioreg -c IOHIDSystem | awk '/HIDIdleTime/{print int($NF/1e9);exit}') >= 8 )) && return; sleep 1; done; echo "  (nicht ruhig)"; }
 for z in $@; do
+  case $z in terminal|*-weiter|firefox-*) soll=$ohne ;; *) soll=$mit ;; esac
   rm -f "$o/web.txt"; ruhe
   case $z in
     terminal)

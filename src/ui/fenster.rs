@@ -105,8 +105,8 @@ fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
 /// Es ist nur ein Prüfwert, damit kein diktierter Text liegen bleibt.
 fn pruefwert(s: &Stand) -> u64 {
     let mut h = DefaultHasher::new();
-    format!("{:?}", (&s.fassung, &s.e, s.aktiv, &s.kombination, &s.auswahl_kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
-    format!("{:?}", (s.laedt_modell, s.korrekturmodell, s.korrekturmodell_eigen, s.laedt_korrekturmodell, s.genaues_modell, s.laedt_genaues_modell, &s.meldung)).hash(&mut h);
+    format!("{:?}", (&s.fassung, &s.e, s.aktiv, &s.kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
+    format!("{:?}", (s.laedt_modell, s.genaues_modell, s.laedt_genaues_modell, &s.meldung)).hash(&mut h);
     match s.seite {
         Seite::Uebersicht => {
             let l = &s.lage;

@@ -50,16 +50,9 @@ fn aufbauen(mtm: MainThreadMarker) {
         Ok(e) => (e, None),
         Err(f) => (Einstellungen::default(), Some(format!("{f}. Es gelten die Vorgaben."))),
     };
-    let kuerzel = Arc::new(Mutex::new(Kuerzel::neu(e.kombination, e.modus, e.korrekturtaste())));
+    let kuerzel = Arc::new(Mutex::new(Kuerzel::neu(e.kombination, e.modus)));
     let diktat = match genau::Genau::starten(genauordner()).and_then(|g| Diktat::starten(ordner(), modellordner(), g, e.clone(), || haupt(|h| h.lage_neu()))) {
         Ok(d) => d,
-        Err(f) => {
-            eprintln!("Vellum startet nicht: {f}");
-            return NSApplication::sharedApplication(mtm).terminate(None);
-        }
-    };
-    let nachbessern = match Nachbessern::starten(korrekturordner(), diktat.clone(), |a| haupt(move |h| h.korrektur_neu(&a))) {
-        Ok(n) => n,
         Err(f) => {
             eprintln!("Vellum startet nicht: {f}");
             return NSApplication::sharedApplication(mtm).terminate(None);
@@ -84,17 +77,14 @@ fn aufbauen(mtm: MainThreadMarker) {
         menue_halter: Default::default(),
         hud: Hud::neu(mtm),
         diktat,
-        nachbessern,
         kuerzel,
         e: RefCell::new(e),
         aktiv: Cell::new(true),
         horcht: Cell::new(false),
         laedt_modell: Cell::new(None),
-        laedt_korrektur: Cell::new(None),
         laedt_genau: Cell::new(None),
         meldung: RefCell::new(meldung),
         horcher: Default::default(),
-        horcher_fuer: Cell::new(Wofuer::Diktat),
         klicks: Default::default(),
         takt: Default::default(),
         hud_bis: Cell::new(None),

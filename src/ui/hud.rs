@@ -34,9 +34,6 @@ pub enum Bild {
     Hoert,
     Erkennt,
     Fertig,
-    Korrigiert,
-    Verbessert,
-    Unveraendert,
     Hinweis,
 }
 
@@ -44,16 +41,15 @@ impl Bild {
     fn szene(self) -> Szene {
         match self {
             Bild::Hoert => Szene::Hoeren,
-            Bild::Erkennt | Bild::Korrigiert => Szene::Warten,
+            Bild::Erkennt => Szene::Warten,
             Bild::Hinweis => Szene::Ausruf,
-            _ => Szene::Haken,
+            Bild::Fertig => Szene::Haken,
         }
     }
 
     /// Farbe des Zeichens. Es ist nur ein dünner Strich, darum auf Hell dunkler als die Systemfarben.
     fn farbe(self, dunkel: bool) -> Retained<NSColor> {
         match (self, dunkel) {
-            (Bild::Unveraendert, _) => NSColor::secondaryLabelColor(),
             (Bild::Hinweis, true) => rgb(0xffa640),
             (Bild::Hinweis, false) => rgb(0xd9770a),
             (_, true) => rgb(0x3ddc6a),
@@ -61,28 +57,19 @@ impl Bild {
         }
     }
 
-    /// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab. Die Korrektur ist indigo.
-    fn verlauf(self, dunkel: bool) -> [Retained<NSColor>; 2] {
-        match (self == Bild::Korrigiert, dunkel) {
-            (false, true) => [0xcbb5ff, 0x9268f2],
-            (false, false) => [0x9a6bea, 0x6a3bb4],
-            (true, true) => [0xbcc2ff, 0x7b82f5],
-            (true, false) => [0x7a7ff0, 0x4a48b8],
-        }
-        .map(rgb)
-    }
-
     fn ansage(self) -> &'static str {
         match self {
             Bild::Hoert => "Aufnahme läuft",
             Bild::Erkennt => "Text wird erkannt",
             Bild::Fertig => "Text eingefügt",
-            Bild::Korrigiert => "Text wird korrigiert",
-            Bild::Verbessert => "Text korrigiert",
-            Bild::Unveraendert => "Keine Änderung nötig",
             Bild::Hinweis => "Hinweis in Vellum",
         }
     }
+}
+
+/// Mitte und Seiten der Linie: das Violett der App, auf Dunkel heller, sonst hebt es sich kaum ab.
+fn linienfarben(dunkel: bool) -> [Retained<NSColor>; 2] {
+    if dunkel { [0xcbb5ff, 0x9268f2] } else { [0x9a6bea, 0x6a3bb4] }.map(rgb)
 }
 
 fn rgb(w: u32) -> Retained<NSColor> {
@@ -96,8 +83,7 @@ pub struct Ablauf {
     /// Das Bild im Augenblick des letzten Wechsels.
     von: Option<bewegung::Bild>,
     zu: Option<Bild>,
-    /// Zuletzt gezeigte Linie und zuletzt gezeigtes Zeichen; beim Übergang sind beide zu sehen.
-    linie: Option<Bild>,
+    /// Zuletzt gezeigtes Zeichen; beim Übergang zur Linie ist es noch zu sehen.
     zeichen: Option<Bild>,
     seit: f64,
     uhr: f64,
@@ -109,7 +95,9 @@ impl Ablauf {
     fn wechseln(&mut self, b: Bild) {
         self.von = self.bild();
         (self.zu, self.seit) = (Some(b), 0.0);
-        *(if b.szene().zeichen() { &mut self.zeichen } else { &mut self.linie }) = Some(b);
+        if b.szene().zeichen() {
+            self.zeichen = Some(b);
+        }
         if b == Bild::Hoert {
             self.pegel = Pegel::default();
         }
@@ -148,7 +136,7 @@ define_class!(
             t.translateXBy_yBy(r.width / 2.0, r.height / 2.0);
             t.scaleBy(r.height / HOCH);
             t.concat();
-            let [mitte, seite] = a.linie.unwrap_or(Bild::Hoert).verlauf(dunkel);
+            let [mitte, seite] = linienfarben(dunkel);
             let farbe = a.zeichen.unwrap_or(Bild::Fertig).farbe(dunkel);
             for l in b.linien.iter().rev().filter(|l| l.deckkraft > 0.01) {
                 faden(&c, l, [&mitte, &seite, &farbe], b.zeichen);

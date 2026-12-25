@@ -4,7 +4,7 @@ mod ziel;
 pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
-use crate::live::{Stand, Zielfeld, nur_text};
+use crate::live::{Stand, Umbruch, Zielfeld, nur_text};
 use objc2_app_kit::NSWorkspace;
 use objc2_application_services::{AXError, AXIsProcessTrustedWithOptions, AXUIElement, AXValue, AXValueType, kAXTrustedCheckOptionPrompt};
 use objc2_core_foundation::{CFBoolean, CFDictionary, CFNumber, CFRange, CFRetained, CFString, CFType, ConcreteType};
@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 
 const LINKS: u16 = 123;
 pub(super) const RUECKSCHRITT: u16 = 51;
+pub(super) const ZEILENSCHALTER: u16 = 36;
 /// Mehr Einheiten nimmt ein einzelnes Tastenereignis nicht zuverlässig mit.
 const STUECK: usize = 20;
 
@@ -194,6 +195,8 @@ pub struct FremdesFeld {
     feld: CFRetained<AXUIElement>,
     fenster: CFRetained<AXUIElement>,
     pub web: bool,
+    /// Suchfelder und Formularzeilen: Dort schickt ein Umbruch ab oder geht verloren.
+    einzeilig: bool,
     /// Ein geschriebener Text war schon einmal zurückzulesen.
     antwortet: bool,
 }
@@ -256,7 +259,7 @@ impl FremdesFeld {
         if !web && !setzbar(&feld, "AXSelectedText") {
             return Err(KeinFeld::KeinTextfeld);
         }
-        Ok(Self { pid, app, anwendung, feld, fenster, web, antwortet: false })
+        Ok(Self { pid, app, anwendung, feld, fenster, web, einzeilig: rolle != "AXTextArea", antwortet: false })
     }
 
     fn noch_da(&self) -> bool {
@@ -338,12 +341,26 @@ impl Zielfeld for FremdesFeld {
         !self.web
     }
 
+    fn umbruch(&self) -> Umbruch {
+        match (self.einzeilig, self.web) {
+            (true, _) => Umbruch::Nie,
+            (_, true) => Umbruch::Taste,
+            _ => Umbruch::Frei,
+        }
+    }
+
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
         if self.web {
             if text.is_empty() {
                 taste(self.pid, RUECKSCHRITT, CGEventFlags(0))?;
             }
-            tippen_in_stuecken(self.pid, text, || self.noch_da())?;
+            for (i, zeile) in text.split('\n').enumerate() {
+                // Mit Umschalt beginnt auch in Chats nur eine neue Zeile.
+                if i > 0 && self.noch_da() {
+                    taste(self.pid, ZEILENSCHALTER, CGEventFlags::MaskShift)?;
+                }
+                tippen_in_stuecken(self.pid, zeile, || self.noch_da())?;
+            }
         } else {
             setzen(&self.feld, "AXSelectedText", &CFString::from_str(text));
         }

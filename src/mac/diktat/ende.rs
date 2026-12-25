@@ -1,6 +1,6 @@
 //! Das Ende eines Diktats: den genauen Text holen, einsetzen und merken.
 use super::super::genau::Zuhoeren;
-use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten};
+use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren};
 use crate::abschluss;
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
@@ -47,7 +47,7 @@ impl Arbeiter {
             None => self.erkennen(&mut m, &samples).map(|_| m.text()),
         };
         let erkannt = ms();
-        let mut text = match text {
+        let text = match text {
             Ok(t) if !t.trim().is_empty() => t.trim().to_string(),
             r => {
                 if let Some(s) = sitzung.as_mut() {
@@ -59,25 +59,35 @@ impl Arbeiter {
                 });
             }
         };
-        let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&text));
-        let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&text).is_ok()) || self.weitertippen(&mut sitzung, web);
+        // Verglichen wird das Gehörte, geschrieben das Ausgeführte.
+        let mut fertig = ausfuehren(&self.e, &text, false);
+        let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&fertig));
+        let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&fertig).is_ok()) || self.weitertippen(&mut sitzung, web, &fertig);
         let drin = ms();
         if let Some(genau) = zuhoeren.and_then(|mut z| {
             z.rest(&samples, &text);
-            self.zeigen(|l| l.text = text.clone());
+            self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
         }) {
             let genau = aufbereiten(&self.e.korrekturen, &genau);
             if genau != text && abschluss::waehlen(&text, &genau) {
+                fertig = ausfuehren(&self.e, &genau, false);
                 // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
-                if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&genau) > ZURUECK_IM_WEB)) {
-                    let _ = s.setzen(&genau);
+                if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
+                    let _ = s.setzen(&fertig);
                 }
-                text = genau;
             }
         }
+        // „Lösch das“ nach dem einzigen Satz, oder nur ein „ähm“: Dann steht alles wieder wie vor dem Diktat.
+        if fertig.trim().is_empty() && !fertig.contains('\n') {
+            let zurueck = sitzung.map_or(Ok(()), |mut s| s.zuruecknehmen());
+            return self.fertig(|l| {
+                l.text.clear();
+                l.hinweis = Some(if zurueck.is_ok() { "Von diesem Diktat bleibt nichts übrig." } else { "Gelöscht. Der bisherige Text steht noch im Zielfeld." }.into());
+            });
+        }
         if let Some(s) = am_ende.as_mut() {
-            eingefuegt = s.setzen(&text).is_ok();
+            eingefuegt = s.setzen(&fertig).is_ok();
         }
         if std::env::var_os("VELLUM_ZEITEN").is_some() {
             let s = samples.len() as f64 / 16_000.0;
@@ -85,10 +95,10 @@ impl Arbeiter {
             eprintln!("{s:.1} s Ton, davon am Ende {still:.0} ms still: erkannt {erkannt:.0} ms (gleich genau: {gleich}), im Feld {drin:.0} ms ({aufwand} Zeichen zurück, Web {web}), fertig {:.0} ms", ms());
         }
         let unklar = sitzung.as_ref().is_some_and(|s| s.unbestaetigt());
-        let gemerkt = if self.e.verlauf { Verlauf::neu(&self.ordner, self.e.aufbewahrung).anfuegen(&text, jetzt()) } else { Ok(()) };
+        let gemerkt = if self.e.verlauf && !fertig.trim().is_empty() { Verlauf::neu(&self.ordner, self.e.aufbewahrung).anfuegen(fertig.trim(), jetzt()) } else { Ok(()) };
         let merken = self.e.verlauf;
         self.fertig(|l| {
-            l.text = text;
+            l.text = fertig;
             l.erledigt = eingefuegt && !unklar;
             l.erkennung_ms = Some(erkannt);
             l.nicht_eingefuegt = !eingefuegt;

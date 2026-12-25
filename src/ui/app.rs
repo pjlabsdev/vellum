@@ -2,14 +2,12 @@
 use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
-use super::{Aktion, Modell, Seite, Stand, Tun, Wofuer, popover};
+use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
 use crate::mac::diktat::{Diktat, Zustand};
-use crate::auswahl::Ausgang;
-use crate::mac::nachbessern::{self, Nachbessern};
 use crate::mac::{einfuegen, genau, holen, taste};
 use crate::verlauf::{Eintrag, Verlauf, jetzt};
 use block2::RcBlock;
@@ -66,10 +64,6 @@ fn modellordner() -> PathBuf {
     std::env::var_os("VELLUM_MODELL").map_or_else(|| ordner().join("Modelle/parakeet-ultra"), PathBuf::from)
 }
 
-fn korrekturordner() -> PathBuf {
-    std::env::var_os("VELLUM_KORREKTUR").map_or_else(|| ordner().join("Modelle/korrektur-deutsch"), PathBuf::from)
-}
-
 fn genauordner() -> PathBuf {
     std::env::var_os("VELLUM_GENAU").map_or_else(|| ordner().join("Modelle/cohere-2"), PathBuf::from)
 }
@@ -95,17 +89,14 @@ pub struct Haupt {
     menue_halter: Halter,
     hud: Hud,
     diktat: Diktat,
-    nachbessern: Nachbessern,
     kuerzel: Arc<Mutex<Kuerzel>>,
     e: RefCell<Einstellungen>,
     aktiv: Cell<bool>,
     horcht: Cell<bool>,
     laedt_modell: Cell<Option<f64>>,
-    laedt_korrektur: Cell<Option<f64>>,
     laedt_genau: Cell<Option<f64>>,
     meldung: RefCell<Option<String>>,
     horcher: RefCell<Option<Retained<AnyObject>>>,
-    horcher_fuer: Cell<Wofuer>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
     takt: RefCell<Option<Retained<NSTimer>>>,
     hud_bis: Cell<Option<Instant>>,
@@ -120,7 +111,6 @@ impl Haupt {
     fn stand(&self) -> Stand {
         let e = self.e.borrow().clone();
         let seite = self.seite.get();
-        let korrekturmodell = nachbessern::modellordner(&korrekturordner());
         Stand {
             seite,
             fassung: fassung(),
@@ -129,16 +119,12 @@ impl Haupt {
             lage: self.diktat.lage(),
             aktiv: self.aktiv.get(),
             kombination: anzeige(e.kombination, &aktionen::tastenname(e.kombination.taste)),
-            auswahl_kombination: anzeige(e.auswahl_kombination, &aktionen::tastenname(e.auswahl_kombination.taste)),
-            nimmt_kombination_auf: self.horcher.borrow().as_ref().map(|_| self.horcher_fuer.get()),
+            nimmt_kombination_auf: self.horcher.borrow().is_some(),
             mikrofon: aufnahme::freigabe(),
             bedienungshilfen: einfuegen::freigegeben(false),
             // SAFETY: reine Abfrage.
             anmeldung: unsafe { SMAppService::mainAppService().status() } == SMAppServiceStatus::Enabled,
             laedt_modell: self.laedt_modell.get(),
-            korrekturmodell: korrekturmodell.is_some(),
-            korrekturmodell_eigen: korrekturmodell == Some(korrekturordner()),
-            laedt_korrekturmodell: self.laedt_korrektur.get(),
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
             meldung: self.meldung.borrow().clone(),
@@ -208,6 +194,12 @@ impl Haupt {
         }
         f.fenster.makeKeyAndOrderFront(None);
         app.activate();
+    }
+
+    /// Ein Diktat war gewünscht, aber das schnelle Modell ist nicht da. Die Übersicht sagt es und bietet das Laden an.
+    fn modell_fehlt(&'static self) {
+        self.sperren().laeuft(false);
+        self.fenster_zeigen(Seite::Uebersicht);
     }
 
     fn fenster_zu(&'static self) {
@@ -337,12 +329,12 @@ impl Haupt {
     fn horchen(&'static self) {
         if !self.horcht.get() && einfuegen::freigegeben(false) {
             // Das Signal geht sofort an das Diktat, der Hauptfaden zieht nur die Anzeige nach.
-            let (d, n) = (self.diktat.clone(), self.nachbessern.clone());
+            let d = self.diktat.clone();
             let ok = taste::horchen(self.kuerzel.clone(), move |s| match s {
+                Signal::Start if d.ohne_modell() => haupt(|h| h.modell_fehlt()),
                 Signal::Start => d.start(),
                 Signal::Stopp => d.stopp(),
                 Signal::Abbruch => d.abbruch(),
-                Signal::Korrektur => n.los(),
             });
             self.horcht.set(ok.is_ok());
             self.neu_zeichnen();

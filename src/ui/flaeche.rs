@@ -33,7 +33,6 @@ pub enum Farbe {
     Orange,
     Rot,
     Violett,
-    Indigo,
     Tuerkis,
     Grau,
 }
@@ -48,7 +47,6 @@ impl Farbe {
             Farbe::Orange => NSColor::systemOrangeColor(),
             Farbe::Rot => NSColor::systemRedColor(),
             Farbe::Violett => NSColor::systemPurpleColor(),
-            Farbe::Indigo => NSColor::systemIndigoColor(),
             Farbe::Tuerkis => NSColor::systemTealColor(),
             Farbe::Grau => NSColor::systemGrayColor(),
         }

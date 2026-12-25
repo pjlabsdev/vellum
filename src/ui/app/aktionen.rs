@@ -34,24 +34,8 @@ fn erlaubt(k: Kombination) -> bool {
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
         self.hud.zeigen(b);
-        self.hud_bis.set((!matches!(b, Bild::Hoert | Bild::Erkennt | Bild::Korrigiert)).then(|| Instant::now() + Duration::from_millis(1200)));
+        self.hud_bis.set((!matches!(b, Bild::Hoert | Bild::Erkennt)).then(|| Instant::now() + Duration::from_millis(1200)));
         self.takten();
-    }
-
-    /// Die Korrektur der Auswahl meldet, wie weit sie ist.
-    pub(super) fn korrektur_neu(&'static self, a: &Ausgang) {
-        self.meldung.replace(a.hinweis());
-        // Ein Diktat hat die Anzeige für sich.
-        let frei = !matches!(self.diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt);
-        if frei && self.e.borrow().anzeige {
-            self.hud_zeigen(match a {
-                Ausgang::Laeuft => Bild::Korrigiert,
-                Ausgang::Ersetzt => Bild::Verbessert,
-                Ausgang::Unveraendert => Bild::Unveraendert,
-                _ => Bild::Hinweis,
-            });
-        }
-        self.neu_zeichnen();
     }
 
     pub(super) fn aendern(&'static self, tat: impl FnOnce(&mut Einstellungen)) {
@@ -63,7 +47,7 @@ impl Haupt {
         self.meldung.replace(e.sichern(&ordner()).err().map(|f| format!("Die Einstellung gilt, ließ sich aber nicht speichern: {f}")));
         {
             let mut k = self.sperren();
-            (k.kombination, k.modus, k.korrektur) = (e.kombination, e.modus, e.korrekturtaste());
+            (k.kombination, k.modus) = (e.kombination, e.modus);
         }
         self.diktat.einstellen(e);
         self.neu_zeichnen();
@@ -81,6 +65,7 @@ impl Haupt {
 
     pub(super) fn aktion(&'static self, a: Aktion) {
         match a {
+            Aktion::StartStopp if self.diktat.ohne_modell() => self.modell_fehlt(),
             Aktion::StartStopp => {
                 let laeuft = self.diktat.lage().zustand == Zustand::Aufnahme;
                 self.sperren().laeuft(!laeuft);
@@ -146,13 +131,12 @@ impl Haupt {
                 self.systemeinstellungen("Privacy_Accessibility");
             }
             Aktion::ModellHolen => self.holen(&holen::SPRACHE, modellordner(), |h| &h.laedt_modell, |h| h.diktat.laden()),
-            Aktion::KorrekturmodellHolen => self.holen(&holen::KORREKTUR, korrekturordner(), |h| &h.laedt_korrektur, |_| {}),
             Aktion::GenauesModellHolen => self.holen(&holen::GENAU, genauordner(), |h| &h.laedt_genau, |h| h.diktat.laden()),
             Aktion::Genau(an) => self.aendern(|e| e.genau = an),
-            Aktion::KombinationAufnehmen(f) => self.kombination_aufnehmen(f),
-            Aktion::Auswahl(an) if an && self.e.borrow().auswahl_kombination == self.e.borrow().kombination => self.doppelt(),
-            Aktion::Auswahl(an) => self.aendern(|e| e.auswahl = an),
+            Aktion::KombinationAufnehmen => self.kombination_aufnehmen(),
             Aktion::Live(an) => self.aendern(|e| e.live = an),
+            Aktion::Sprachbefehle(an) => self.aendern(|e| e.sprachbefehle = an),
+            Aktion::OhneFuellwoerter(an) => self.aendern(|e| e.ohne_fuellwoerter = an),
             Aktion::Anzeige(an) => self.aendern(|e| e.anzeige = an),
             Aktion::Anmeldung(an) => {
                 // SAFETY: betrifft nur diese App.
@@ -202,17 +186,29 @@ impl Haupt {
 
     fn modell_loeschen(&'static self, m: Modell) {
         let (name, folge, wo) = match m {
-            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell.", genauordner()),
-            Modell::Korrektur => ("Das Korrekturmodell löschen?", "Markierter Text lässt sich dann nicht mehr korrigieren.", korrekturordner()),
+            Modell::Sofort => ("Das schnelle Modell löschen?", "Ohne dieses Modell geht kein Diktat mehr, bis du es wieder lädst (632 MB).", modellordner()),
+            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell und macht mehr Fehler. Neu geladen werden müssen 1,7 GB.", genauordner()),
         };
+        // Über `VELLUM_MODELL` und `VELLUM_GENAU` benutzt die Entwicklung fremde Ordner, dort hat Vellum nichts zu löschen.
+        if !wo.starts_with(ordner()) {
+            self.meldung.replace(Some(format!("Dieses Modell liegt nicht im Ordner von Vellum und bleibt deshalb stehen: {}", wo.display())));
+            return self.neu_zeichnen();
+        }
         let f = NSAlert::new(self.mtm);
         f.setMessageText(&ns(name));
-        f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb und lässt sich hier jederzeit neu laden.")));
+        f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb. Der Platz wird erst frei, wenn du ihn leerst.")));
         f.addButtonWithTitle(&ns("Abbrechen"));
         f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
         if f.runModal() == NSAlertSecondButtonReturn {
+            if matches!(self.diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt) {
+                self.meldung.replace(Some("Während eines Diktats lässt sich kein Modell löschen.".into()));
+                return self.neu_zeichnen();
+            }
             let u = NSURL::fileURLWithPath(&ns(&wo.to_string_lossy()));
             let r = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&u, None);
+            if m == Modell::Sofort {
+                self.diktat.laden();
+            }
             self.meldung.replace(r.err().map(|f| format!("Das Modell ließ sich nicht löschen: {}", f.localizedDescription())));
             self.neu_zeichnen();
         }
@@ -246,17 +242,10 @@ impl Haupt {
         }
     }
 
-    /// Beide Kombinationen gleich: Dann bliebe unklar, was der Druck auslöst.
-    fn doppelt(&'static self) {
-        self.meldung.replace(Some("Diktat und Korrektur brauchen verschiedene Tastenkombinationen.".into()));
-        self.neu_zeichnen();
-    }
-
-    pub(super) fn kombination_aufnehmen(&'static self, fuer: Wofuer) {
+    pub(super) fn kombination_aufnehmen(&'static self) {
         if self.horcher.borrow().is_some() {
             return self.kombination_fertig(None);
         }
-        self.horcher_fuer.set(fuer);
         self.sperren().aktiv = false;
         let block = RcBlock::new(move |e: NonNull<NSEvent>| -> *mut NSEvent {
             // SAFETY: AppKit übergibt ein gültiges Ereignis.
@@ -281,17 +270,7 @@ impl Haupt {
         }
         self.sperren().aktiv = self.aktiv.get();
         match k {
-            Some(k) => {
-                let fuer = self.horcher_fuer.get();
-                let e = self.e.borrow().clone();
-                if e.auswahl && k == (if fuer == Wofuer::Diktat { e.auswahl_kombination } else { e.kombination }) {
-                    return self.doppelt();
-                }
-                self.aendern(|e| match fuer {
-                    Wofuer::Diktat => e.kombination = k,
-                    Wofuer::Auswahl => e.auswahl_kombination = k,
-                });
-            }
+            Some(k) => self.aendern(|e| e.kombination = k),
             None => self.neu_zeichnen(),
         }
     }
