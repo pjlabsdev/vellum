@@ -160,15 +160,14 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
             aufnehmen(&f.fenster, &datei(&format!("haupt-{name}"), dunkel))?;
         }
     }
-    // Schmal, breit und wieder zurück: Der Umbruch muss jedes Mal folgen.
-    let zuerst = f.fenster.contentLayoutRect().size;
+    // Niedrig, hoch und wieder zurück: Die Breite bleibt, der Inhalt rollt.
     let klein = f.fenster.contentMinSize();
-    for (name, g) in [("schmal", klein), ("breit", NSSize::new(1300.0, 760.0)), ("zurueck", NSSize::new(zuerst.width, 680.0))] {
+    for (name, g) in [("niedrig", klein), ("hoch", NSSize::new(klein.width, 860.0)), ("zurueck", NSSize::new(klein.width, 680.0))] {
         f.fenster.setContentSize(g);
         for (seite, s) in seitenstaende().iter().filter(|s| ["seite-uebersicht", "seite-diktat", "seite-verlauf", "seite-modelle"].contains(&s.0)) {
             f.zeigen(s, &tun);
             warten(0.35);
-            aufnehmen(&f.fenster, &datei(&format!("breite-{name}-{seite}"), true))?;
+            aufnehmen(&f.fenster, &datei(&format!("hoehe-{name}-{seite}"), true))?;
         }
     }
     f.fenster.close();
