@@ -213,10 +213,14 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
     let (takt, atem) = (z[0] / 1000.0, z[1] / 1000.0);
     let mut p = Parakeet::laden(Path::new(modell), Einheit::CpuUndNeuralEngine)?;
     p.sprache_setzen(sprache());
+    for k in std::env::var("KURZ").unwrap_or_default().split(',').filter(|k| !k.is_empty()) {
+        let (ordner, s) = k.split_once('=').ok_or("ORDNER=SEKUNDEN")?;
+        p.kurz_laden(Path::new(ordner), s.parse().map_err(|_| "SEKUNDEN")?, Einheit::CpuUndNeuralEngine)?;
+    }
     p.erkennen(&[0.0; 16_000])?;
     let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     dateien.sort();
-    let (mut b, mut rechnen, mut n) = (Bilanz::default(), Vec::new(), 0);
+    let (mut b, mut rechnen, mut stufen, mut n) = (Bilanz::default(), Vec::new(), [0.0; 3], 0);
     for datei in dateien {
         let samples = vellum::wav::lesen(&datei)?;
         if samples.len() > vellum::parakeet::FENSTER || n == z[2] as usize {
@@ -234,6 +238,7 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
             let Gehoert { text, enden: wann, sicher } = p.mit_zeiten(&samples[..(t * 16_000.0) as usize])?;
             let s = uhr.elapsed().as_secs_f64();
             rechnen.push(s);
+            stufen.iter_mut().zip(p.dauer).for_each(|(a, b)| *a += b);
             roh.push((t, s, text.clone(), wann.clone(), sicher));
             if let Some(text) = stabil.neu(&text, if schluss { 0 } else { frisch(&wann, t).max(wann.len() - sicher) }, true) {
                 staende.push(Stand { zeit: t + s, text });
@@ -254,7 +259,7 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
         1000.0 * v.get((v.len() as f64 * q) as usize).copied().unwrap_or(f64::NAN)
     };
     println!(
-        "Takt {:.0} ms: {n} Diktate, {} ohne Zuordnung, {} Wörter. Zum ersten Mal da nach {:.0} ms (90 %: {:.0}), endgültig nach {:.0} ms (90 %: {:.0}). Wieder gelöscht {:.0} % der Zeichen. Rechnen {:.0} ms",
+        "Takt {:.0} ms: {n} Diktate, {} ohne Zuordnung, {} Wörter. Zum ersten Mal da nach {:.0} ms (90 %: {:.0}), endgültig nach {:.0} ms (90 %: {:.0}). Wieder gelöscht {:.0} % der Zeichen. Rechnen {:.1} ms, je Stufe im Mittel {:.1?}",
         takt * 1000.0,
         b.ohne,
         b.fest.len(),
@@ -263,7 +268,8 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
         teil(&mut b.fest, 0.5),
         teil(&mut b.fest, 0.9),
         100.0 * b.geloescht as f64 / b.zeichen.max(1) as f64,
-        teil(&mut rechnen, 0.5)
+        teil(&mut rechnen, 0.5),
+        stufen.map(|s| s / rechnen.len().max(1) as f64)
     );
     Ok(())
 }

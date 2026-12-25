@@ -281,7 +281,7 @@ mod tests {
             sperre: vec![0.0; LEER],
         };
         // Oft genug kommt nichts, damit beide Fälle vorkommen.
-        t.ausgang.1[LEER] = 2.4;
+        t.ausgang.1[LEER] = 2.7;
         let klang = zufall(40 * KLANG, 1.0);
         let anders = zufall(40 * KLANG, 1.0);
         let mut spur = Spur::neu(t.anfang());

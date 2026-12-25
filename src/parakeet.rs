@@ -6,6 +6,7 @@ use crate::stabil::einig;
 use crate::tdt::{KLANG, Spur, Stueck, Tdt};
 use crate::wortschatz::Wortschatz;
 use std::path::Path;
+use std::time::Instant;
 
 pub const FENSTER: usize = 240_000;
 const RAHMEN: usize = 1501;
@@ -22,6 +23,8 @@ pub struct Parakeet {
     tdt: Tdt,
     worte: Wortschatz,
     sprache: Sprache,
+    /// Millisekunden im letzten `mit_zeiten` für Spektrum, Klangteil und Wortteil.
+    pub dauer: [f64; 3],
     /// Zum Mitschreiben: das Gelesene, einmal ohne und einmal mit einem Satz in der gewählten Sprache davor.
     spur: Option<Spur>,
     eingestimmt: Option<Spur>,
@@ -56,6 +59,7 @@ impl Parakeet {
             tdt: tdt.map_err(kaputt)??,
             worte: worte.map_err(kaputt)??,
             sprache: Sprache::Automatisch,
+            dauer: [0.0; 3],
             spur: None,
             eingestimmt: None,
         })
@@ -160,7 +164,11 @@ impl Parakeet {
     /// beide Male gleich lautet: Uneingestimmt rät es fremde Wörter, eingestimmt lässt es gern das erste weg. Das kostet kaum Zeit, denn der
     /// Klangteil rechnet nur einmal.
     pub fn mit_zeiten(&mut self, samples: &[f32]) -> Result<Gehoert, String> {
-        let klang = self.hoeren(samples)?;
+        let uhr = Instant::now();
+        let [mel, n] = self.spektrum(samples)?;
+        let bis_mel = uhr.elapsed().as_secs_f64();
+        let klang = self.klangbild(&mel, &n)?;
+        let bis_klang = uhr.elapsed().as_secs_f64();
         let stuecke = self.tdt.nachlesen(&klang, self.spur.get_or_insert_with(|| Spur::neu(self.tdt.anfang())));
         let worte = self.zu_worten(&stuecke);
         let sicher = match self.eingestimmt.as_mut().filter(|_| (1..=WENIGE).contains(&worte.len())) {
@@ -170,6 +178,8 @@ impl Parakeet {
             }
             None => worte.len(),
         };
+        let bis_wort = uhr.elapsed().as_secs_f64();
+        self.dauer = [bis_mel, bis_klang - bis_mel, bis_wort - bis_klang].map(|s| s * 1000.0);
         let mut enden = Vec::new();
         for s in &stuecke {
             let bis = (s.rahmen + 1) as f64 * 0.08;
