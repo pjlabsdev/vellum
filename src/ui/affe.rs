@@ -4,7 +4,7 @@ use super::bausteine::{Halter, ns};
 use super::fenster::Fenster;
 use super::flaeche::Flaeche;
 use super::hud::{Bild, Hud};
-use super::{Aktion, Stand, Tun, bilder, popover, seiten};
+use super::{Aktion, Seite, Stand, Tun, bilder, popover, seiten};
 use crate::einstellungen::{AUFBEWAHRUNG, Kombination};
 use crate::korrektur;
 use crate::mac::aufnahme::Freigabe;
@@ -46,6 +46,9 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Aktiv(an) => s.aktiv = an,
         Aktion::Modus(m) => s.e.modus = m,
         Aktion::Seite(seite) => s.seite = seite,
+        Aktion::Suchen => s.seite = Seite::Verlauf,
+        Aktion::Glas(g) => s.e.glas = g,
+        Aktion::Groesse(g) => s.e.groesse = g,
         Aktion::KombinationAufnehmen => s.nimmt_kombination_auf ^= true,
         Aktion::Genau(an) => s.e.genau = an,
         Aktion::Live(an) => s.e.live = an,
@@ -64,7 +67,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
         Aktion::ModellHolen => s.laedt_modell = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
-        Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
+        Aktion::Zurueck | Aktion::Vor | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen => {}
     }
 }
 
@@ -161,6 +164,7 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
                 }
                 5 => s.seite = seiten::ALLE[z.zahl(seiten::ALLE.len())].0,
                 6 => {
+                    hud.einrichten(s.e.glas, s.e.groesse);
                     hud.zum_testen([Bild::Hoert, Bild::Erkennt, Bild::Fertig, Bild::Hinweis][z.zahl(4)]);
                 }
                 7 if z.zahl(10) == 0 => f.leeren(),
@@ -168,6 +172,11 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
             }
             for a in geklickt.take() {
                 zahl += 1;
+                if matches!(a, Aktion::Zurueck | Aktion::Vor)
+                    && let Some(seite) = f.blaettern(a == Aktion::Vor)
+                {
+                    s.seite = seite;
+                }
                 folgen(&mut s, a);
             }
             let uhr = Instant::now();
