@@ -1,6 +1,6 @@
 //! Die Seiten des Hauptfensters. Sie füllen eine Spalte fester Breite; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
-use super::{Aktion, Modell, Seite, Stand, Tun, Wofuer, popover};
+use super::{Aktion, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
@@ -16,12 +16,11 @@ const HOECHSTENS: usize = 200;
 pub const SPALTE: f64 = 540.0;
 
 /// Reihenfolge, Name und Symbol in der Seitenleiste.
-pub const ALLE: [(Seite, &str, &str, Farbe); 7] = [
+pub const ALLE: [(Seite, &str, &str, Farbe); 6] = [
     (Seite::Uebersicht, "Übersicht", "house.fill", Farbe::Akzent),
     (Seite::Diktat, "Diktat", "mic.fill", Farbe::Rot),
     (Seite::Verlauf, "Verlauf", "clock.fill", Farbe::Orange),
     (Seite::Woerterbuch, "Wörterbuch", "character.book.closed.fill", Farbe::Tuerkis),
-    (Seite::Korrektur, "Korrektur", "wand.and.stars", Farbe::Indigo),
     (Seite::Modelle, "Modelle", "cpu", Farbe::Blau),
     (Seite::Allgemein, "Allgemein", "gearshape.fill", Farbe::Grau),
 ];
@@ -61,7 +60,6 @@ pub fn bauen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, felder: &F
         Seite::Diktat => diktat(mtm, h, s, tun),
         Seite::Verlauf => verlauf(mtm, h, s, tun),
         Seite::Woerterbuch => woerterbuch(mtm, h, s, tun, felder),
-        Seite::Korrektur => korrektur(mtm, h, s, tun),
         Seite::Modelle => modelle(mtm, h, s, tun),
         Seite::Allgemein => allgemein(mtm, h, s, tun),
     });
@@ -138,9 +136,9 @@ fn knopfzeile(mtm: MainThreadMarker, h: &Halter, tun: &Tun, bild: (&str, Farbe),
     zeile(mtm, bild, worte, Some((&knopf(mtm, h, knopftext, move || t(a.clone())), 76.0)))
 }
 
-fn tastenzeile(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, fuer: Wofuer, satz: &str, anzeige: &str) -> Retained<NSView> {
-    let (satz, anzeige) = if s.nimmt_kombination_auf == Some(fuer) { ("Drücke jetzt die neue Kombination. Escape bricht ab.", "Warte …") } else { (satz, anzeige) };
-    knopfzeile(mtm, h, tun, ("keyboard.fill", Farbe::Grau), ("Tastenkombination", satz), anzeige, Aktion::KombinationAufnehmen(fuer))
+fn tastenzeile(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
+    let (satz, anzeige) = if s.nimmt_kombination_auf { ("Drücke jetzt die neue Kombination. Escape bricht ab.", "Warte …") } else { ("Gilt in allen Apps", &*s.kombination) };
+    knopfzeile(mtm, h, tun, ("keyboard.fill", Farbe::Grau), ("Tastenkombination", satz), anzeige, Aktion::KombinationAufnehmen)
 }
 
 fn tage(t: u32) -> String {
@@ -177,7 +175,7 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             mtm,
             &[
                 &schalterzeile(mtm, h, tun, ("mic.fill", Farbe::Rot), ("Vellum hört auf die Tasten", if s.aktiv { "Gilt bis zum Beenden" } else { "Die Tastenkombination tut nichts" }), s.aktiv, Aktion::Aktiv),
-                &tastenzeile(mtm, h, s, tun, Wofuer::Diktat, "Gilt in allen Apps", &s.kombination),
+                &tastenzeile(mtm, h, s, tun),
                 &zeile(mtm, ("hand.tap.fill", Farbe::Violett), ("Auslösen", satz), Some((&modus, 120.0))),
             ],
         ),
@@ -237,39 +235,11 @@ fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             &[
                 &modell(("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", "Schreibt mit, während du sprichst. Ohne dieses Modell geht kein Diktat.", "632 MB", schnell, s.laedt_modell, Aktion::ModellHolen, Modell::Sofort),
                 &modell(("checkmark.seal.fill", Farbe::Akzent), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Modell::Genau),
-                &modell(
-                    ("wand.and.stars", Farbe::Indigo),
-                    "Korrektur: Vellum Deutsch Lokal",
-                    "Verbessert markierten Text auf Tastendruck.",
-                    "1,1 GB",
-                    s.korrekturmodell,
-                    s.laedt_korrekturmodell,
-                    Aktion::KorrekturmodellHolen,
-                    Modell::Korrektur,
-                ),
             ],
         ),
-        klein(mtm, "Geladen wird einmal, danach arbeiten alle Modelle ohne Internet."),
-        klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs. Vellum Deutsch Lokal von PJ Labs."),
+        klein(mtm, "Geladen wird einmal, danach arbeiten beide Modelle ohne Internet."),
+        klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs."),
     ]
-}
-
-fn korrektur(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
-    let bild = ("cpu", Farbe::Blau);
-    let modell = match s.laedt_korrekturmodell {
-        Some(a) => zeile(mtm, bild, ("Korrekturmodell", &format!("Wird geladen, {:.0} % von 1,1 GB", a * 100.0)), None),
-        None if s.korrekturmodell => zeile(mtm, bild, ("Korrekturmodell", "Bereit, rechnet nur auf diesem Mac"), None),
-        None => knopfzeile(mtm, h, tun, bild, ("Korrekturmodell", "Einmalig 1,1 GB laden, danach ohne Internet"), "Laden", Aktion::KorrekturmodellHolen),
-    };
-    let p = platte(
-        mtm,
-        &[
-            &schalterzeile(mtm, h, tun, ("wand.and.stars", Farbe::Indigo), ("Markierten Text korrigieren", "Rechtschreibung, Grammatik und Zeichensetzung"), s.e.auswahl, Aktion::Auswahl),
-            &tastenzeile(mtm, h, s, tun, Wofuer::Auswahl, "Text markieren, dann drücken", &s.auswahl_kombination),
-            &modell,
-        ],
-    );
-    vec![p, klein(mtm, "Im Zweifel bleibt dein Text, wie er ist. Diktate ändert die Korrektur nie von selbst.")]
 }
 
 /// Knopf am Ende einer Listenzeile.

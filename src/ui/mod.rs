@@ -25,9 +25,7 @@ pub enum Aktion {
     Mikrofon,
     Bedienungshilfen,
     ModellHolen,
-    KombinationAufnehmen(Wofuer),
-    Auswahl(bool),
-    KorrekturmodellHolen,
+    KombinationAufnehmen,
     Genau(bool),
     GenauesModellHolen,
     Live(bool),
@@ -55,7 +53,6 @@ pub enum Seite {
     Diktat,
     Verlauf,
     Woerterbuch,
-    Korrektur,
     Modelle,
     Allgemein,
 }
@@ -64,13 +61,6 @@ pub enum Seite {
 pub enum Modell {
     Sofort,
     Genau,
-    Korrektur,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Wofuer {
-    Diktat,
-    Auswahl,
 }
 
 pub type Tun = Rc<dyn Fn(Aktion)>;
@@ -89,14 +79,11 @@ pub struct Stand {
     pub e: crate::einstellungen::Einstellungen,
     pub aktiv: bool,
     pub kombination: String,
-    pub auswahl_kombination: String,
-    pub nimmt_kombination_auf: Option<Wofuer>,
+    pub nimmt_kombination_auf: bool,
     pub mikrofon: crate::mac::aufnahme::Freigabe,
     pub bedienungshilfen: bool,
     pub anmeldung: bool,
     pub laedt_modell: Option<f64>,
-    pub korrekturmodell: bool,
-    pub laedt_korrekturmodell: Option<f64>,
     pub genaues_modell: bool,
     pub laedt_genaues_modell: Option<f64>,
     /// Hinweis, der nicht vom Diktat kommt, etwa vom Speichern der Einstellungen.

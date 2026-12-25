@@ -10,7 +10,6 @@ Text shows up while you speak and is then replaced by the more accurate version:
 | --- | --- | --- |
 | Live | Parakeet Ultra by NVIDIA, converted by FluidInference | CC BY 4.0 |
 | Final | Transcribe 2: Built by Cohere, quantized by FluidVoice, [repacked to 6 bits by PJ Labs](https://huggingface.co/PJlabs/cohere-transcribe-2.0-coreml-6bit) | Apache 2.0 |
-| Correction (on request) | [Vellum Deutsch Lokal](https://huggingface.co/PJlabs/vellum-de-local) by PJ Labs | see model page |
 
 Models and test data are not part of this repository. The app downloads its models and checks them against the SHA-256 lists in `daten/`.
 
@@ -20,7 +19,7 @@ Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Inte
 
 1. Download [Vellum.dmg](https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg) and drag Vellum 2 to Applications.
 2. The app is not notarized by Apple, so macOS blocks the first start. Open it once, then go to System Settings, Privacy & Security, scroll down and click **Open Anyway**.
-3. Vellum opens its window: allow the microphone and typing into other apps, and load the models: 632 MB for live text, 1.7 GB for the accurate text, 1.1 GB for correction.
+3. Vellum opens its window: allow the microphone and typing into other apps, and load the models: 632 MB for live text and 1.7 GB for the accurate text.
 
 After the accurate model is loaded, macOS prepares it once for the Mac it runs on. That took about four minutes on the M5. Live text works in the meantime.
 
@@ -38,9 +37,8 @@ GitHub Actions tests every change and builds the app (`.github/workflows/paket.y
 
 ## Layout
 
-- `src/`: recognition, streaming, correction and matrix kernels; `src/mac/` microphone, keyboard and text insertion; `src/ui/` interface.
+- `src/`: recognition, streaming and matrix kernels; `src/mac/` microphone, keyboard and text insertion; `src/ui/` interface.
 - `src/bin/validate/`: `vellum-validate`, which measures word error rate, speed and memory.
-- `validation/vergleich/`: reference programs used only for comparison.
 - `scripts/`: bundling, data, timing (`tempo.sh`) and typing tests (`schreibprobe.sh`).
 
 Vellum needs microphone access and permission to type into other apps. macOS asks for both on first use.
