@@ -330,6 +330,8 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
     let ausgeben = listenknopf(mtm, h, tun, "Exportieren …", Aktion::WoerterbuchAusgeben);
     ausgeben.setEnabled(!s.e.korrekturen.is_empty());
     let tabelle = reihe(mtm, &[&listenknopf(mtm, h, tun, "Importieren …", Aktion::WoerterbuchEinlesen), &ausgeben], 6.0);
+    // Sonst dehnte sich die Reihe und drückte den Text daneben zusammen.
+    tabelle.setHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
     let mut teile = vec![
         kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", Some(&tabelle)),
         platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
