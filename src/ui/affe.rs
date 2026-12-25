@@ -13,7 +13,7 @@ use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::{Retained, autoreleasepool};
 use objc2::MainThreadMarker;
 use objc2_app_kit::*;
-use objc2_foundation::{NSDate, NSPoint, NSRunLoop};
+use objc2_foundation::{NSDate, NSPoint, NSRunLoop, NSRunLoopCommonModes, NSTimer};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Instant;
@@ -219,5 +219,83 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
         }
     }
     println!("Saat {saat}: {schritte} Schritte, {zahl} Aktionen, langsamster Schritt {langsam:.0} ms, Speicher nach einem Viertel {anfangs:.0} MB, am Ende {:.0} MB, {} Stellen ragen heraus", speicher(), ragt.len());
+    Ok(())
+}
+
+/// Zieht den Glasregler mit gedachten Mausereignissen, in einem Fenster neben dem Bildschirm. Während AppKit die Maus verfolgt, müssen
+/// Zeitgeber der Anzeige weiterlaufen, der Regler muss jeden Wert melden und das Loslassen genau einmal; danach gelten auch die Pfeiltasten.
+pub fn ziehen() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.finishLaunching();
+    let mut s = bilder::stand(Zustand::Bereit);
+    s.seite = Seite::Diktat;
+    let gemeldet = Rc::new(RefCell::new(Vec::new()));
+    let (sammeln, hud) = (gemeldet.clone(), Rc::new(Hud::neu(mtm)));
+    let (pille, form, groesse) = (hud.clone(), s.e.form, s.e.groesse);
+    let tun: Tun = Rc::new(move |a| {
+        if let Aktion::Frost(w, los) = a {
+            sammeln.borrow_mut().push((w, los));
+            pille.vorschau(form, w, groesse);
+        }
+    });
+    let f = Fenster::neu(mtm, &tun, || {});
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
+    f.zeigen(&s, &tun);
+    let mut teile = Vec::new();
+    let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
+    alle(&inhalt, &mut teile);
+    let regler = teile.iter().find_map(|t| t.downcast_ref::<NSSlider>()).ok_or("Kein Regler auf der Seite")?;
+    let takte = Rc::new(std::cell::Cell::new(0));
+    let (zaehler, laeuft) = (takte.clone(), hud.clone());
+    let block = block2::RcBlock::new(move |_| {
+        zaehler.set(zaehler.get() + 1);
+        laeuft.takt(None);
+    });
+    // SAFETY: Zeitgeber und Block bleiben auf dem Hauptfaden; die Betriebsart ist eine Konstante von Foundation.
+    unsafe {
+        let t = NSTimer::timerWithTimeInterval_repeats_block(1.0 / 60.0, true, &block);
+        NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes);
+    }
+    let r = regler.bounds().size;
+    let maus = |art: NSEventType, anteil: f64| {
+        let wo = regler.convertPoint_toView(NSPoint::new(r.width * anteil, r.height / 2.0), None);
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0).ok_or("Kein Mausereignis")
+    };
+    regler.setDoubleValue(0.0);
+    // Die Züge kommen nach und nach, wie von einer Hand.
+    let zuege: Vec<_> = (0..=40).map(|i| maus(NSEventType::LeftMouseDragged, 0.1 + 0.02 * f64::from(i))).collect::<Result<_, _>>()?;
+    let (los, hoch, n) = (std::cell::Cell::new(0), maus(NSEventType::LeftMouseUp, 0.9)?, zuege.len());
+    let hand = block2::RcBlock::new(move |t: std::ptr::NonNull<NSTimer>| {
+        let i = los.replace(los.get() + 1);
+        NSApplication::sharedApplication(MainThreadMarker::new().unwrap()).postEvent_atStart(zuege.get(i).unwrap_or(&hoch), false);
+        if i >= n {
+            // SAFETY: Der Zeitgeber lebt, solange er seinen Block aufruft.
+            unsafe { t.as_ref() }.invalidate();
+        }
+    });
+    // SAFETY: wie oben.
+    unsafe {
+        let t = NSTimer::timerWithTimeInterval_repeats_block(0.02, true, &hand);
+        NSRunLoop::mainRunLoop().addTimer_forMode(&t, NSRunLoopCommonModes);
+    }
+    let uhr = Instant::now();
+    f.fenster.sendEvent(&*maus(NSEventType::LeftMouseDown, 0.1)?);
+    let (dauer, waehrend) = (uhr.elapsed().as_secs_f64(), takte.get());
+    let werte = gemeldet.take();
+    println!("Gezogen {dauer:.2} s, {} Werte von {:?} bis {:?}, Anzeige {waehrend} Bilder, Regler steht auf {:.0}", werte.len(), werte.first(), werte.last(), regler.doubleValue());
+    let geordnet = werte.windows(2).all(|w| w[0].0 <= w[1].0);
+    let gut = werte.len() > 20 && geordnet && werte.iter().filter(|w| w.1).count() == 1 && werte.last().is_some_and(|w| w.1 && f64::from(w.0) == regler.doubleValue().round()) && waehrend as f64 > dauer * 40.0;
+    if !gut {
+        return Err(format!("Der Regler verhält sich falsch: {werte:?}"));
+    }
+    f.fenster.makeFirstResponder(Some(regler));
+    let vorher = regler.doubleValue();
+    for (zeichen, code) in [("\u{F703}", 124), ("\u{F702}", 123), ("\u{F702}", 123)] {
+        let t = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::Function | NSEventModifierFlags::NumericPad, 0.0, f.fenster.windowNumber(), None, &ns(zeichen), &ns(zeichen), false, code).ok_or("Kein Tastenereignis")?;
+        f.fenster.sendEvent(&t);
+    }
+    println!("Pfeiltasten: von {vorher:.0} auf {:.0}, gemeldet {:?}", regler.doubleValue(), gemeldet.take());
     Ok(())
 }

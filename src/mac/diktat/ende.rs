@@ -64,17 +64,16 @@ impl Arbeiter {
         let aufwand = sitzung.as_ref().map_or(0, |s| s.aufwand(&fertig));
         let mut eingefuegt = sitzung.as_mut().is_some_and(|s| s.setzen(&fertig).is_ok()) || self.weitertippen(&mut sitzung, web, &fertig);
         let drin = ms();
-        if let Some(genau) = zuhoeren.and_then(|mut z| {
+        let genau = zuhoeren.and_then(|mut z| {
             z.rest(&samples, &text);
             self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
-        }) {
-            if let Some(genau) = genauer(&self.e, &text, aufbereiten(&self.e, &genau)).filter(|g| *g != text) {
-                fertig = ausfuehren(&self.e, &genau, false);
-                // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
-                if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
-                    let _ = s.setzen(&fertig);
-                }
+        });
+        if let Some(genau) = genau.and_then(|g| genauer(&self.e, &text, aufbereiten(&self.e, &g))).filter(|g| *g != text) {
+            fertig = ausfuehren(&self.e, &genau, false);
+            // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
+            if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {
+                let _ = s.setzen(&fertig);
             }
         }
         // „Lösch das“ nach dem einzigen Satz, oder nur ein „ähm“: Dann steht alles wieder wie vor dem Diktat.

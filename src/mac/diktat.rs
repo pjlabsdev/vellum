@@ -417,12 +417,12 @@ impl Arbeiter {
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
                 let schnell = m.text();
                 z.vorab(&samples, &schnell);
-                if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
-                    if let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau)) {
-                        wartet = false;
-                        self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
-                        m.festlegen(bis, genau);
-                    }
+                if let Some((bis, genau)) = z.in_der_pause(samples.len())
+                    && let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau))
+                {
+                    wartet = false;
+                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
+                    m.festlegen(bis, genau);
                 }
             }
             let takt = if ruht && zuhoeren.as_ref().is_some_and(Zuhoeren::wartet) { ATEM } else { TAKT };
