@@ -326,3 +326,80 @@ pub fn ziehen() -> Result<(), String> {
     println!("Pfeiltasten (nimmt sie an: {nimmt}): von {vorher:.0} auf {:.0}, gemeldet {:?}", regler.doubleValue(), gemeldet.take());
     Ok(())
 }
+
+/// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
+/// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
+pub fn leiste() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.finishLaunching();
+    let s = RefCell::new(bilder::stand(Zustand::OhneModell));
+    (s.borrow_mut().seite, s.borrow_mut().bedienungshilfen) = (Seite::Diktat, false);
+    let geklickt = Rc::new(RefCell::new(Vec::new()));
+    let sammeln = geklickt.clone();
+    let tun: Tun = Rc::new(move |a| sammeln.borrow_mut().push(a));
+    let f = Fenster::neu(mtm, &tun, || {});
+    // So niedrig, dass zu jedem Abschnitt gerollt werden muss.
+    f.fenster.setContentSize(f.fenster.contentMinSize());
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
+    f.zeigen(&s.borrow(), &tun);
+    f.fenster.orderFrontRegardless();
+    let warten = || {
+        let uhr = Instant::now();
+        while uhr.elapsed().as_secs_f64() < 0.3 {
+            // SAFETY: Konstante von Foundation.
+            if let Some(e) = app.nextEventMatchingMask_untilDate_inMode_dequeue(NSEventMask::Any, Some(&NSDate::dateWithTimeIntervalSinceNow(0.03)), unsafe { NSDefaultRunLoopMode }, true) {
+                app.sendEvent(&e);
+            }
+            for a in geklickt.take() {
+                folgen(&mut s.borrow_mut(), a);
+                f.zeigen(&s.borrow(), &tun);
+            }
+        }
+        (s.borrow().seite, f.rollstand())
+    };
+    warten();
+    let liste = f.leiste.liste();
+    let klick = |zeile: isize| {
+        let r = liste.rectOfRow(zeile);
+        let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
+        for art in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
+            let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
+            e.inspect(|e| app.postEvent_atStart(e, false));
+        }
+        warten()
+    };
+    let tippen = |zeichen: &str, code: u16| {
+        let e = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(NSEventType::KeyDown, NSPoint::ZERO, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, &ns(zeichen), &ns(zeichen), false, code);
+        e.inspect(|e| f.fenster.sendEvent(e));
+        warten()
+    };
+    let mut falsch = Vec::new();
+    let mut pruefen = |was: &str, da: (Seite, f64), soll: Seite, gerollt: bool| {
+        println!("{was}: {:?}, {:.0} Punkte gerollt", da.0, da.1);
+        if da.0 != soll || (da.1 > 1.0) != gerollt {
+            falsch.push(was.to_string());
+        }
+    };
+    pruefen("Klick auf den Kopf", klick(0), Seite::Uebersicht, false);
+    pruefen("Klick auf „Freigabe fehlt“", klick(2), Seite::Allgemein, false);
+    pruefen("Klick auf „Sprachmodell fehlt“", klick(3), Seite::Modelle, false);
+    pruefen("Klick auf „Übersicht“", klick(5), Seite::Uebersicht, false);
+    f.suchen();
+    for z in ["g", "l", "a", "s"] {
+        tippen(z, 0);
+    }
+    let zeilen = liste.numberOfRows();
+    pruefen(&format!("Suche „{}“, {zeilen} Treffer", f.leiste.suchfeld().stringValue()), warten(), Seite::Uebersicht, false);
+    pruefen("Eingabetaste", tippen("\r", 36), Seite::Diktat, true);
+    f.nach_oben();
+    pruefen("Klick auf den Fund", klick(0), Seite::Diktat, true);
+    f.nach_oben();
+    pruefen("Noch ein Klick auf den Fund", klick(0), Seite::Diktat, true);
+    println!("Zurück und vorwärts möglich: {:?}", f.pfeile());
+    if !falsch.is_empty() || zeilen != 1 || f.pfeile() != (true, false) {
+        return Err(format!("Die Seitenleiste verhält sich falsch: {falsch:?}"));
+    }
+    Ok(())
+}

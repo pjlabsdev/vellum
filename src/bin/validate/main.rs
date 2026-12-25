@@ -15,6 +15,7 @@
 //!   vellum-validate bilder ORDNER
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate regler                                              (zieht den Glasregler mit gedachter Maus)
+//!   vellum-validate leiste                                              (bedient Seitenleiste und Suche mit gedachter Maus)
 //!   vellum-validate affe SAAT SCHRITTE                                   (klickt zufällig durch die Oberfläche, neben dem Bildschirm)
 //!   vellum-validate film ORDNER [linie|balken|mikrofon|kreis]              (die Diktatanzeige Bild für Bild)
 //!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
@@ -145,6 +146,7 @@ fn main() {
         Some("bilder") if a.len() == 2 => vellum::ui::bilder::alle(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
         Some("regler") => vellum::ui::affe::ziehen(),
+        Some("leiste") => vellum::ui::affe::leiste(),
         #[cfg(target_os = "macos")]
         Some("affe") if a.len() == 3 => vellum::ui::affe::klettern(a[1].parse().unwrap_or(1), a[2].parse().unwrap_or(1000)),
         #[cfg(target_os = "macos")]
@@ -160,7 +162,7 @@ fn main() {
         },
         #[cfg(target_os = "macos")]
         Some("glas") if a.len() == 2 => vellum::ui::glasprobe::aufnehmen(Path::new(&a[1])),
-        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|stimmen|diktate|bilder|fenster|regler|affe|film|word|glas|zahlen|auswerten …".into()),
+        _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|stimmen|diktate|bilder|fenster|regler|leiste|affe|film|word|glas|zahlen|auswerten …".into()),
     };
     if let Err(e) = ergebnis {
         eprintln!("Fehler: {e}");

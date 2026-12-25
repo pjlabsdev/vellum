@@ -289,6 +289,20 @@ impl Fenster {
         self.rollen.reflectScrolledClipView(&sicht);
     }
 
+    /// Wie weit die Seite gerollt ist, und ob „Zurück“ und „Vorwärts“ gehen; für die Prüfung in `affe.rs`.
+    pub fn rollstand(&self) -> f64 {
+        self.rollen.contentView().bounds().origin.y + self.rollen.contentInsets().top
+    }
+
+    pub fn nach_oben(&self) {
+        self.rollen.contentView().scrollToPoint(NSPoint::new(0.0, -self.rollen.contentInsets().top));
+    }
+
+    pub fn pfeile(&self) -> (bool, bool) {
+        let p = self.blaettern.subitems();
+        (p.objectAtIndex(0).isEnabled(), p.objectAtIndex(1).isEnabled())
+    }
+
     /// Seite, zu der „Zurück“ oder „Vorwärts“ führt.
     pub fn blaettern(&self, vor: bool) -> Option<Seite> {
         self.besucht.borrow_mut().blaettern(vor)
