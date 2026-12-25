@@ -49,7 +49,10 @@ fn papier(r: NSRect) {
         let art = Schrift::Koerper.ns();
         // SAFETY: Schlüssel und Werte passen zusammen.
         let wie = unsafe { NSDictionary::from_slices(&[NSForegroundColorAttributeName, NSFontAttributeName], &[schrift.as_ref(), art.as_ref()]) };
-        let innen = NSRect::new(NSPoint::new(x + 16.0, 12.0), NSSize::new(halb - 32.0, r.size.height - 24.0));
+        // Ganze Zeilen, sonst ragt unten der Rest einer angeschnittenen heraus.
+        let zeile = art.ascender() - art.descender() + art.leading();
+        let hoch = ((r.size.height - 24.0) / zeile.ceil()).floor() * zeile.ceil();
+        let innen = NSRect::new(NSPoint::new(x + 16.0, (r.size.height - hoch) / 2.0), NSSize::new(halb - 32.0, hoch));
         // SAFETY: wie oben.
         unsafe { ns(&"So liegt die Pille über deinem Text. Je weiter der Regler rechts steht, desto weniger scheint davon durch. ".repeat(3)).drawInRect_withAttributes(innen, Some(&wie)) };
     }
