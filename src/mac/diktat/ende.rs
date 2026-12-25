@@ -27,11 +27,11 @@ impl Arbeiter {
         let genau = z.fertig(GLEICH)?;
         if std::env::var_os("VELLUM_ZEITEN").is_some() {
             let n = |t: &str| t.split_whitespace().count();
-            eprintln!("genau: {:?}, fest bis {:.1} s", genau.as_ref().map(|g| (n(&entwurf), n(g), abschluss::waehlen(&entwurf, g))), m.bis() as f64 / 16_000.0);
+            eprintln!("genau: {:?}, fest bis {:.1} s", genau.as_ref().map(|g| (n(&entwurf), n(g), abschluss::waehlen(&entwurf, g, m.ungehoert(samples.len())))), m.bis() as f64 / 16_000.0);
         }
         // Ob gut oder verworfen, mehr kommt nicht.
         *zuhoeren = None;
-        genauer(&self.e, &entwurf, aufbereiten(&self.e, &genau.ok()?))
+        genauer(&self.e, &entwurf, aufbereiten(&self.e, &genau.ok()?), m.ungehoert(samples.len()))
     }
 
     pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut zuhoeren: Option<Zuhoeren>) {
@@ -70,7 +70,7 @@ impl Arbeiter {
             self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
         });
-        if let Some(genau) = genau.and_then(|g| genauer(&self.e, &text, aufbereiten(&self.e, &g))).filter(|g| *g != text) {
+        if let Some(genau) = genau.and_then(|g| genauer(&self.e, &text, aufbereiten(&self.e, &g), m.ungehoert(samples.len()))).filter(|g| *g != text) {
             fertig = ausfuehren(&self.e, &genau, false);
             // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
             if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {

@@ -17,9 +17,11 @@ use crate::parakeet::{FENSTER, Gehoert, Parakeet};
 use crate::sprache::Sprache;
 use crate::stabil::frisch;
 use crate::stille;
+use crate::takt::UEBERBRUECKEN;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 /// Abstand der Zwischenstände. Einer kostet rund 18 ms, nach langem Reden ohne Pause 35; dauert es länger, bleibt mindestens `ATEM` Pause.
@@ -27,9 +29,10 @@ use std::time::{Duration, Instant};
 const TAKT: Duration = Duration::from_millis(80);
 /// So oft wird nach einem Diktat nachgesehen, ob ein Modell lange genug geruht hat.
 const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
+/// Nach so langer Ruhe geht auch das schnelle Modell ganz aus dem Speicher. Beim nächsten Diktat ist es nach rund 0,1 s wieder da, lange
+/// bevor das erste Wort zu Ende gesprochen ist.
+const BEHALTEN: Duration = Duration::from_secs(120);
 const ATEM: Duration = Duration::from_millis(8);
-/// Schreibt das genaue Modell selbst mit, hört das schnelle nur noch so oft: für den Vergleich am Ende und als Entwurf.
-const NEBENBEI: usize = 16_000 * 32 / 100;
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
 /// Kommt so lange kein Ton, wird das Mikrofon neu gestartet. Kopfhörer mit Bluetooth brauchen am Anfang bis zu zwei Sekunden.
@@ -106,7 +109,7 @@ impl Diktat {
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
-        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: None, ziel_pid: 0, anhang: None, davor: None }.laufen();
+        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, davor: None }.laufen();
         std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
@@ -157,6 +160,48 @@ impl Diktat {
     }
 }
 
+/// Das schnelle Modell. Zwischen den Diktaten liegt es nur auf der Platte.
+enum Erkenner {
+    Fehlt,
+    Ruht,
+    Laedt(JoinHandle<Result<Parakeet, String>>),
+    Da(Box<Parakeet>),
+}
+
+impl Erkenner {
+    /// Ein Diktat beginnt: Lädt im Hintergrund, während schon aufgenommen wird.
+    fn wecken(&mut self, modell: &Path) {
+        if matches!(self, Self::Ruht) {
+            let ordner = modell.to_path_buf();
+            *self = Self::Laedt(std::thread::spawn(move || {
+                crate::vorrang::nehmen();
+                Parakeet::laden(&ordner, Einheit::CpuUndNeuralEngine)
+            }));
+        }
+    }
+
+    fn da(&mut self) -> Result<&mut Parakeet, String> {
+        if let Self::Laedt(_) = self
+            && let Self::Laedt(l) = std::mem::replace(self, Self::Ruht)
+        {
+            *self = Self::Da(Box::new(l.join().map_err(|_| "Das Modell wurde nicht geladen")??));
+        }
+        match self {
+            Self::Da(p) => Ok(p),
+            _ => Err("Kein Sprachmodell".into()),
+        }
+    }
+
+    /// Richtet macOS gerade ein anderes Modell ein, hält das Entladen bis dahin auf. Auf dem Faden des Diktats hinge so das nächste fest.
+    fn ruhen(&mut self) {
+        let alt = std::mem::replace(self, Self::Ruht);
+        std::thread::spawn(move || {
+            drop(alt);
+            crate::speicher::zurueckgeben();
+        });
+    }
+}
+
 struct Arbeiter {
     kommt: Receiver<Befehl>,
     lage: Arc<Mutex<Lage>>,
@@ -167,7 +212,7 @@ struct Arbeiter {
     /// Ein neues Diktat, das begann, während das vorige noch genauer gehört wurde.
     vorgemerkt: Option<Befehl>,
     e: Einstellungen,
-    erkenner: Option<Parakeet>,
+    erkenner: Erkenner,
     /// Die App, in die das laufende Diktat schreibt.
     ziel_pid: i32,
     /// Statt einer Sitzung, wo sich nichts zurücknehmen lässt.
@@ -189,10 +234,10 @@ fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
     befehle::ausfuehren(gehoert, deutsch && e.sprachbefehle, deutsch && e.ohne_fuellwoerter, offen)
 }
 
-/// Der genaue Text, wenn er zum schnellen passt.
-pub fn genauer(e: &Einstellungen, schnell: &str, genau: String) -> Option<String> {
+/// Der genaue Text, wenn er zum schnellen passt. `fehlen`: So viele Wörter hat das schnelle Modell vielleicht noch nicht gehört.
+pub fn genauer(e: &Einstellungen, schnell: &str, genau: String, fehlen: usize) -> Option<String> {
     let stockt = e.sprache == Sprache::Deutsch && e.ohne_fuellwoerter;
-    abschluss::waehlen(schnell, &genau).then(|| if stockt { befehle::stocken(schnell, &genau) } else { genau })
+    abschluss::waehlen(schnell, &genau, fehlen).then(|| if stockt { befehle::stocken(schnell, &genau) } else { genau })
 }
 
 /// Aus dem, was ein Modell hörte, der Text am Ende des Diktats.
@@ -216,9 +261,9 @@ impl Arbeiter {
         self.laden();
         while let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) {
             match b {
-                Befehl::Start if self.erkenner.is_some() => {
+                Befehl::Start if !matches!(self.erkenner, Erkenner::Fehlt) => {
                     self.diktieren();
-                    if let Some(p) = &mut self.erkenner {
+                    if let Ok(p) = self.erkenner.da() {
                         p.vergessen();
                     }
                 }
@@ -240,7 +285,13 @@ impl Arbeiter {
 
     /// Wartet auf den nächsten Befehl und gibt dabei nach und nach Speicher frei.
     fn naechster(&mut self) -> Option<Befehl> {
-        while self.erkenner.as_mut().is_some_and(|p| !p.ruhen()) {
+        let seit = Instant::now();
+        while let Erkenner::Da(p) = &mut self.erkenner {
+            p.ruhen();
+            if seit.elapsed() >= BEHALTEN {
+                self.erkenner.ruhen();
+                break;
+            }
             self.fenster_melden();
             match self.kommt.recv_timeout(RUHE_PRUEFEN) {
                 Err(RecvTimeoutError::Timeout) => {}
@@ -252,15 +303,14 @@ impl Arbeiter {
     }
 
     fn fenster_melden(&self) {
-        SCHNELL.geladen(self.erkenner.as_ref().and_then(Parakeet::fenster));
+        SCHNELL.geladen(if let Erkenner::Da(p) = &self.erkenner { p.fenster() } else { None });
     }
 
     fn laden(&mut self) {
         if !modell_da(&self.modell) {
             // Eben gelöscht: Auch der Speicher wird frei.
-            if self.erkenner.take().is_some() {
-                crate::speicher::zurueckgeben();
-            }
+            self.erkenner = Erkenner::Fehlt;
+            crate::speicher::zurueckgeben();
             self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, None));
             return;
         }
@@ -269,8 +319,9 @@ impl Arbeiter {
         // Einmal warmlaufen, damit nicht das erste Diktat das Einrichten bezahlt.
         let geladen = Parakeet::laden(&self.modell, Einheit::CpuUndNeuralEngine).and_then(|mut p| p.erkennen(&[0.0; 16_000]).map(|_| p));
         match geladen {
-            Ok(p) => {
-                self.erkenner = Some(p);
+            Ok(mut p) => {
+                p.einrichten();
+                self.erkenner = Erkenner::Da(Box::new(p));
                 self.versaeumtes_verwerfen();
                 if self.e.genau {
                     self.genau.vorbereiten();
@@ -300,7 +351,7 @@ impl Arbeiter {
 
     /// Hört mit dem schnellen Modell weiter. Zurück kommt, wie viele Wörter am Ende noch zu unsicher sind.
     fn erkennen(&mut self, m: &mut Mitschrift, samples: &[f32]) -> Result<usize, String> {
-        let p = self.erkenner.as_mut().ok_or("Kein Sprachmodell")?;
+        let p = self.erkenner.da()?;
         p.sprache_setzen(self.e.sprache);
         let (mut neu, uhr) = (0, Instant::now());
         m.hoeren(samples, FENSTER, |s| {
@@ -331,9 +382,7 @@ impl Arbeiter {
             Err(e) => return self.nichts_geworden(Some(e)),
         };
         let ton = aufnahme.ton();
-        if let Some(p) = &mut self.erkenner {
-            p.bereitstellen();
-        }
+        self.erkenner.wecken(&self.modell);
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
@@ -380,6 +429,8 @@ impl Arbeiter {
         // Der zuletzt gehörte Text und ob ein Befehl an seinem Ende noch wartet.
         let (mut gezeigt, mut wartet) = (String::new(), false);
         let mut takt_bis = naechster;
+        // Bis das erste Wort fällt, genügt auch dem schnellen Modell der große Abstand.
+        let (mut alles, mut spricht) = (Vec::new(), false);
         // Wird macOS mit dem Einrichten fertig, während ein langes Diktat läuft, hört das genaue Modell es von vorn nach.
         let mut kommt_noch = zuhoeren.is_none() && self.genau.richtet_ein();
         loop {
@@ -397,12 +448,12 @@ impl Arbeiter {
                 }
                 Err(RecvTimeoutError::Timeout) => {}
             }
-            let beginn = Instant::now();
+            let (beginn, laenge) = (Instant::now(), ton.laenge());
             if let Some((bis, genau)) = zuhoeren.as_mut().and_then(Zuhoeren::mitgehoert) {
                 let genau = aufbereiten(&self.e, &genau);
                 // Verrennt sich das genaue Modell, schreibt es viel mehr, als zu hören war.
                 let n = |t: &str| t.split_whitespace().count();
-                if self.e.live && n(&genau) <= 2 * n(&m.text()) + UEBERSCHUSS
+                if self.e.live && n(&genau) <= 2 * n(&m.text()) + UEBERSCHUSS + m.ungehoert(laenge)
                     && let Some(t) = m.mitgehoert(bis, genau, !web)
                 {
                     wartet = true;
@@ -418,7 +469,6 @@ impl Arbeiter {
                 kommt_noch = false;
                 *zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
             }
-            let laenge = ton.laenge();
             if laenge != zuletzt.0 {
                 zuletzt = (laenge, beginn);
             } else if zuletzt.1.elapsed() > if aufnahme.laeuft() { VERSTUMMT } else { ANGEHALTEN } {
@@ -428,20 +478,25 @@ impl Arbeiter {
                     Ok(()) => self.zeigen(|l| l.hinweis = l.hinweis.take().filter(|h| !h.starts_with(MIKROFON_WEG))),
                 }
             }
-            let samples = if laenge >= MINDESTENS && laenge > gehoert { ton.alles() } else { Vec::new() };
+            let samples: &[f32] = if laenge >= MINDESTENS && laenge > gehoert {
+                ton.nachholen(&mut alles);
+                &alles
+            } else {
+                &[]
+            };
             pause = match pause {
                 Some((ab, pegel, n)) if samples.is_empty() || stille::weiter_still(&samples[ab..], pegel) => Some((ab, pegel, n + 1)),
-                _ => stille::pause(&samples, stille::PAUSE).map(|pegel| (samples.len(), pegel, 0)),
+                _ => stille::pause(samples, stille::PAUSE).map(|pegel| (samples.len(), pegel, 0)),
             };
+            spricht = spricht || stille::gesprochen(samples);
             // In einer Pause ändert sich nach ein paar Ständen nichts mehr; dann ruht das Modell.
             let ruht = pause.is_some_and(|p| p.2 > GENUG || m.bis() >= p.0);
             // Das genaue Modell zuerst, denn beide teilen sich die Neural Engine.
             if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
-                z.mitten(&samples, &m.text());
+                z.mitten(samples, &m.text());
             }
-            let nebenbei = m.genau_dabei(laenge) && laenge < gehoert + NEBENBEI;
-            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && !nebenbei {
-                match self.erkennen(m, &samples) {
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + UEBERBRUECKEN) {
+                match self.erkennen(m, samples) {
                     Ok(frisch) => {
                         (gehoert, fehler) = (laenge, 0);
                         // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
@@ -462,9 +517,9 @@ impl Arbeiter {
             // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
                 let schnell = m.text();
-                z.vorab(&samples, &schnell);
+                z.vorab(samples, &schnell);
                 if let Some((bis, genau)) = z.in_der_pause(samples.len())
-                    && let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau))
+                    && let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau), m.ungehoert(laenge))
                 {
                     wartet = false;
                     self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), 0);

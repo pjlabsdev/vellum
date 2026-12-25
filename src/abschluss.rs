@@ -8,10 +8,10 @@ const HOECHSTENS: f64 = 0.6;
 /// Sprache, das genaue kennt sie.
 const IMMER: usize = 4;
 
-/// Welche Fassung gilt? Im Zweifel die erste, denn sie steht schon im Text.
-pub fn waehlen(schnell: &str, genau: &str) -> bool {
+/// Welche Fassung gilt? Im Zweifel die erste, denn sie steht schon im Text. `fehlen`: So viele Wörter kamen nach der ersten vielleicht noch.
+pub fn waehlen(schnell: &str, genau: &str, fehlen: usize) -> bool {
     let (s, g) = (normal(schnell), normal(genau));
-    !g.is_empty() && abstand(&s, &g) <= IMMER.max((HOECHSTENS * s.len() as f64) as usize)
+    !g.is_empty() && abstand(&s, &g) <= fehlen + IMMER.max((HOECHSTENS * s.len() as f64) as usize)
 }
 
 #[cfg(test)]
@@ -20,11 +20,12 @@ mod tests {
 
     #[test]
     fn nimmt_verbesserungen_und_verwirft_erfundenes() {
-        assert!(waehlen("Wasser läuft über den Darm.", "Wasser läuft über den Damm."));
-        assert!(waehlen("Hallo welum", "Hallo, Vellum."));
-        assert!(waehlen("The mark of the", "Dem Markt aus dem"));
-        assert!(!waehlen("Wasser läuft über den Darm.", ""));
-        assert!(!waehlen("Please send me the report", "Bitte schicken Sie mir den Bericht heute noch zu"));
-        assert!(!waehlen("Ja genau", "Ja genau ja genau ja genau ja genau"));
+        assert!(waehlen("Wasser läuft über den Darm.", "Wasser läuft über den Damm.", 0));
+        assert!(waehlen("Hallo welum", "Hallo, Vellum.", 0));
+        assert!(waehlen("The mark of the", "Dem Markt aus dem", 0));
+        assert!(!waehlen("Wasser läuft über den Darm.", "", 0));
+        assert!(!waehlen("Please send me the report", "Bitte schicken Sie mir den Bericht heute noch zu", 0));
+        assert!(!waehlen("Ja genau", "Ja genau ja genau ja genau ja genau", 0));
+        assert!(waehlen("Ja genau", "Ja genau das wollte ich dir noch schnell sagen", 6));
     }
 }
