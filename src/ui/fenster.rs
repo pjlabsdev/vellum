@@ -15,9 +15,10 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 const LEISTE: f64 = 190.0;
 /// Platz links und rechts neben der Spalte.
 const RAND: f64 = 20.0;
-/// Breiter wird die Spalte nicht.
-const HOECHSTENS: f64 = 900.0;
+/// Wie die Systemeinstellungen lässt sich das Fenster nur in der Höhe ziehen, auch mit dem grünen Knopf.
 const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 680.0);
+/// So niedrig werden auch die Systemeinstellungen.
+const NIEDRIGSTENS: f64 = 470.0;
 
 define_class!(
     // SAFETY: Es wird nur die Zeichenrichtung geändert.
@@ -213,11 +214,16 @@ impl Fenster {
         fenster.setContentViewController(Some(&teilung));
         fenster.setToolbar(Some(&werkzeuge));
         fenster.setToolbarStyle(NSWindowToolbarStyle::Unified);
-        fenster.setContentMinSize(NSSize::new(LEISTE + SPALTE + 41.0, 420.0));
+        fenster.setContentMinSize(NSSize::new(GROESSE.width, NIEDRIGSTENS));
+        fenster.setContentMaxSize(NSSize::new(GROESSE.width, f64::from(f32::MAX)));
+        fenster.setCollectionBehavior(NSWindowCollectionBehavior::FullScreenNone);
         fenster.setContentSize(GROESSE);
         fenster.center();
         // Lage und Größe vom letzten Mal, falls es eines gab.
         fenster.setFrameAutosaveName(&ns("haupt"));
+        // Frühere Fassungen haben auch andere Breiten gemerkt.
+        let hoch = fenster.contentRectForFrameRect(fenster.frame()).size.height;
+        fenster.setContentSize(NSSize::new(GROESSE.width, hoch.max(NIEDRIGSTENS)));
         fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
         Self { mtm, fenster, leiste, blaettern, besucht: RefCell::default(), blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
     }
@@ -249,11 +255,7 @@ impl Fenster {
         ersetzen(&self.blatt, &spalte);
         an(&spalte.topAnchor().constraintEqualToAnchor_constant(&self.blatt.topAnchor(), 16.0));
         an(&spalte.centerXAnchor().constraintEqualToAnchor(&self.blatt.centerXAnchor()));
-        // Breite Fenster geben den Seiten mehr Platz, bis die Zeilen schwer zu lesen wären.
-        let breit = spalte.widthAnchor().constraintEqualToAnchor_constant(&self.blatt.widthAnchor(), -2.0 * RAND);
-        breit.setPriority(900.0);
-        an(&breit);
-        an(&spalte.widthAnchor().constraintLessThanOrEqualToConstant(HOECHSTENS));
+        an(&spalte.widthAnchor().constraintEqualToAnchor_constant(&self.blatt.widthAnchor(), -2.0 * RAND));
         an(&spalte.bottomAnchor().constraintEqualToAnchor_constant(&self.blatt.bottomAnchor(), -24.0));
         self.fenster.layoutIfNeeded();
         if !gleiche_seite {
