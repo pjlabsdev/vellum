@@ -10,12 +10,14 @@ pub mod flaeche;
 pub mod hud;
 pub mod kurve;
 pub mod leiste;
+pub mod leistung;
 pub mod platzprobe;
 pub mod popover;
 pub mod schau;
 pub mod seiten;
 
 use crate::einstellungen::{Form, Groesse, Modus};
+use crate::leistung::{Modelllage, Probe};
 use crate::sprache::Sprache;
 use std::rc::Rc;
 
@@ -57,6 +59,7 @@ pub enum Aktion {
     /// Suchwort im Verlauf.
     Suche(String),
     Dock(bool),
+    Entwickler(bool),
     ModellLoeschen(Modell),
     /// Zeigt den Ordner mit Modellen, Verlauf und Einstellungen im Finder.
     OrdnerZeigen,
@@ -79,6 +82,8 @@ pub enum Seite {
     Woerterbuch,
     Modelle,
     Allgemein,
+    /// Nur im Entwicklermodus.
+    Leistung,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -110,6 +115,10 @@ pub struct Stand {
     pub laedt_modell: Option<f64>,
     pub genaues_modell: bool,
     pub laedt_genaues_modell: Option<f64>,
+    /// Nur für die Seite „Leistung“ gefüllt, das Neueste zuletzt.
+    pub proben: Vec<Probe>,
+    /// Lage des schnellen und des genauen Modells.
+    pub modelle: [Modelllage; 2],
     /// Hinweis, der nicht vom Diktat kommt, etwa vom Speichern der Einstellungen.
     pub meldung: Option<String>,
 }

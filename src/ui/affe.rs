@@ -7,6 +7,7 @@ use super::hud::{Bild, Hud};
 use super::{Aktion, Seite, Stand, Tun, bilder, popover, seiten};
 use crate::einstellungen::{AUFBEWAHRUNG, Kombination};
 use crate::korrektur;
+use crate::leistung::{Bilanz, Modelllage, Probe, Speicher, Verbrauch};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
 use crate::verlauf::{Eintrag, jetzt};
@@ -62,6 +63,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::VerlaufLoeschen => s.eintraege = Ok(Vec::new()),
         Aktion::Suche(t) => s.suche = t,
         Aktion::Dock(an) => s.e.dock = an,
+        Aktion::Entwickler(an) => s.e.entwickler = an,
         Aktion::EintragLoeschen(id) => _ = s.eintraege.as_mut().map(|e| e.retain(|e| e.id != id)),
         Aktion::KorrekturNeu(von, nach) => s.meldung = korrektur::anlegen(&mut s.e.korrekturen, &von, &nach).err().map(String::from),
         Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
@@ -73,7 +75,7 @@ fn folgen(s: &mut Stand, a: Aktion) {
 
 /// Etwas, das von außen kommt: ein Zwischenstand, ein Fehler, ein Download.
 fn geschehen(z: &mut Zufall, s: &mut Stand) {
-    match z.zahl(9) {
+    match z.zahl(10) {
         0 => s.lage.zustand = [Zustand::OhneModell, Zustand::Laedt, Zustand::Bereit, Zustand::Aufnahme, Zustand::Erkennt][z.zahl(5)],
         1 => s.lage.text = z.text(),
         2 => s.lage.hinweis = z.ja().then(|| z.text()),
@@ -84,6 +86,12 @@ fn geschehen(z: &mut Zufall, s: &mut Stand) {
         7 => {
             let n = if z.zahl(4) == 0 { 300 } else { z.zahl(6) };
             s.eintraege = if z.zahl(8) == 0 { Err(z.text()) } else { Ok((0..n).map(|i| Eintrag { id: i.to_string(), text: z.text(), zeit: jetzt() - z.zahl(9_000_000) as f64 }).collect()) };
+        }
+        8 => {
+            let speicher = Speicher { belegt: z.0 >> z.zahl(64), spitze: z.0, neural: z.0 >> z.zahl(64), abrufbar: z.0 >> z.zahl(64) };
+            s.proben.push(Probe { speicher, prozessor: z.ja().then(|| z.zahl(2000) as f64), watt: z.ja().then(|| z.zahl(100) as f64) });
+            s.modelle = [0, 1].map(|_| Modelllage { fenster: z.ja().then_some(35), laedt: z.ja(), ms: z.ja().then(|| z.zahl(100_000) as f64) });
+            s.lage.bilanz = z.ja().then(|| Bilanz { ton: z.zahl(4000) as f64, fertig_ms: z.zahl(9000) as f64, verbrauch: z.ja().then(|| Verbrauch { rechenzeit: z.zahl(9000) as f64, joule: z.ja().then_some(12.0) }) });
         }
         _ => {
             let k = Kombination { taste: z.zahl(128) as u16, zusatz: (z.zahl(16) as u64) << 17 };
@@ -174,7 +182,10 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
                     let t = teile.swap_remove(z.zahl(teile.len()));
                     betaetigen(&mut z, &t);
                 }
-                5 => s.seite = seiten::ALLE[z.zahl(seiten::ALLE.len())].0,
+                5 => {
+                    let da = seiten::sichtbar(s.e.entwickler);
+                    s.seite = da[z.zahl(da.len())].0;
+                }
                 6 => {
                     hud.einrichten(s.e.form, s.e.frost, s.e.groesse);
                     hud.zum_testen([Bild::Hoert, Bild::Erkennt, Bild::Fertig, Bild::Hinweis][z.zahl(4)]);

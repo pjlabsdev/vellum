@@ -164,6 +164,12 @@ impl Parakeet {
         self.voll.ruhen(if self.kurz.is_some() { VOLL_BEHALTEN } else { KURZ_BEHALTEN }) && kurz
     }
 
+    /// Länge des größten geladenen Fensters in Sekunden.
+    pub fn fenster(&self) -> Option<usize> {
+        let kurz = self.kurz.as_ref().filter(|k| k.0.modell.is_some()).map(|_| KURZ);
+        self.voll.modell.as_ref().map(|_| FENSTER / 16_000).or(kurz)
+    }
+
     /// Legt fest, was gesprochen wird. Kostet nur beim Wechsel etwas.
     pub fn sprache_setzen(&mut self, sprache: Sprache) {
         if sprache == self.sprache {

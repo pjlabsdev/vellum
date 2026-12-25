@@ -2,6 +2,7 @@
 use super::super::genau::Zuhoeren;
 use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren, genauer};
 use crate::abschluss;
+use crate::leistung::{self, Bilanz};
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
 use crate::stille;
@@ -97,10 +98,12 @@ impl Arbeiter {
         let unklar = sitzung.as_ref().is_some_and(|s| s.unbestaetigt());
         let gemerkt = if self.e.verlauf && !fertig.trim().is_empty() { Verlauf::neu(&self.ordner, self.e.aufbewahrung).anfuegen(fertig.trim(), jetzt()) } else { Ok(()) };
         let merken = self.e.verlauf;
+        let verbrauch = leistung::verbrauch().zip(self.davor).map(|(jetzt, davor)| jetzt.seit(davor));
+        let bilanz = Bilanz { ton: samples.len() as f64 / 16_000.0, fertig_ms: ms(), verbrauch };
         self.fertig(|l| {
             l.text = fertig;
             l.erledigt = eingefuegt && !unklar && !abweichend;
-            l.erkennung_ms = Some(erkannt);
+            (l.erkennung_ms, l.bilanz) = (Some(erkannt), Some(bilanz));
             l.nicht_eingefuegt = !eingefuegt;
             if unklar {
                 l.hinweis = Some("Ob der Text im Zielfeld ankam, ließ sich nicht prüfen. Hier steht er vollständig.".into());

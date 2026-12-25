@@ -129,6 +129,7 @@ fn pruefwert(s: &Stand) -> u64 {
             format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms)).hash(&mut h);
         }
         Seite::Verlauf => format!("{:?}", (&s.suche, &s.eintraege)).hash(&mut h),
+        Seite::Leistung => format!("{:?}", (&s.proben, s.modelle, s.lage.bilanz)).hash(&mut h),
         Seite::Modelle => (s.lage.zustand == Zustand::OhneModell).hash(&mut h),
         _ => {}
     }
@@ -233,6 +234,9 @@ impl Fenster {
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
     pub fn zeigen(&self, s: &Stand, tun: &Tun) {
         self.leiste.zeigen(s);
+        if !s.e.entwickler {
+            self.besucht.borrow_mut().streichen(Seite::Leistung);
+        }
         self.besucht.borrow_mut().besuchen(s.seite);
         let (zurueck, vor) = self.besucht.borrow().geht();
         for (p, geht) in self.blaettern.subitems().iter().zip([zurueck, vor]) {

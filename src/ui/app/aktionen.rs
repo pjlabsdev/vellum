@@ -138,6 +138,11 @@ impl Haupt {
                 self.aendern(|e| e.dock = an);
                 self.dock_richten();
             }
+            Aktion::Entwickler(an) => {
+                self.aendern(|e| e.entwickler = an);
+                // Die Seite „Leistung“ steht auch im Menü „Darstellung“.
+                self.hauptmenue();
+            }
             Aktion::ModellLoeschen(m) => self.modell_loeschen(m),
             Aktion::OrdnerZeigen => {
                 let _ = crate::dateien::ordner(&ordner());

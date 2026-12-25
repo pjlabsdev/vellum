@@ -17,6 +17,7 @@ pub mod fortlaufend;
 pub mod gewichte;
 pub mod korrektur;
 pub mod kuerzel;
+pub mod leistung;
 pub mod live;
 #[cfg(target_os = "macos")]
 pub mod mac;

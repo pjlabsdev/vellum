@@ -97,6 +97,8 @@ fn aufbauen(mtm: MainThreadMarker) {
         horcher: Default::default(),
         klicks: Default::default(),
         takt: Default::default(),
+        messer: Default::default(),
+        messtakt: Default::default(),
         hud_bis: Cell::new(None),
         vorher: Cell::new(Zustand::Laedt),
         versuche: Cell::new(0),

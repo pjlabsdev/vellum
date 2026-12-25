@@ -26,7 +26,7 @@ const fn fund(titel: &'static str, seite: Seite, abschnitt: Option<&'static str>
     Fund { titel, seite, abschnitt, worte }
 }
 
-static FUNDE: [Fund; 35] = [
+static FUNDE: [Fund; 40] = [
     fund("Übersicht", Seite::Uebersicht, None, ""),
     fund("Diktat", Seite::Diktat, None, "diktieren sprechen aufnahme"),
     fund("Pille", Seite::Pille, None, "anzeige vorschau"),
@@ -34,6 +34,7 @@ static FUNDE: [Fund; 35] = [
     fund("Wörterbuch", Seite::Woerterbuch, None, "ersetzen korrektur"),
     fund("Modelle", Seite::Modelle, None, "sprachmodell"),
     fund("Allgemein", Seite::Allgemein, None, "einstellungen"),
+    fund("Leistung", Seite::Leistung, None, "verbrauch entwickler"),
     fund("Tempo", Seite::Uebersicht, None, "geschwindigkeit millisekunden dauer"),
     fund("Letztes Diktat", Seite::Uebersicht, None, "text kopieren"),
     fund("Tastenkombination", Seite::Diktat, Some("Tasten"), "kürzel shortcut hotkey tastatur"),
@@ -61,6 +62,10 @@ static FUNDE: [Fund; 35] = [
     fund("Mikrofon freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung datenschutz zugriff"),
     fund("Schreiben in Apps freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung bedienungshilfen einfügen zugriff"),
     fund("Ordner von Vellum", Seite::Allgemein, Some("Daten"), "finder dateien"),
+    fund("Entwicklermodus", Seite::Allgemein, Some("Entwicklung"), "leistung messen debug"),
+    fund("Arbeitsspeicher", Seite::Leistung, None, "ram speicher neural engine"),
+    fund("Prozessor und Strom", Seite::Leistung, None, "cpu watt energie akku"),
+    fund("Aufwand des letzten Diktats", Seite::Leistung, Some("Letztes Diktat"), "rechenzeit joule tempo"),
     fund("Version", Seite::Allgemein, None, "fassung baunummer update"),
 ];
 
@@ -70,13 +75,13 @@ fn schlicht(t: &str) -> String {
 }
 
 /// Treffer am Anfang eines Wortes im Namen zuerst, dann mitten darin, danach über Stichworte. Mehrere Wörter müssen alle vorkommen.
-fn finden(suche: &str) -> Vec<&'static Fund> {
+fn finden(suche: &str, entwickler: bool) -> Vec<&'static Fund> {
     let suche = schlicht(suche);
     let teile: Vec<&str> = suche.split_whitespace().collect();
     let Some(erstes) = teile.first() else { return Vec::new() };
     let mut da: Vec<&Fund> = FUNDE.iter().filter(|f| {
         let alles = schlicht(&format!("{} {}", f.titel, f.worte));
-        teile.iter().all(|t| alles.contains(t))
+        (entwickler || f.seite != Seite::Leistung) && teile.iter().all(|t| alles.contains(t))
     }).collect();
     // Sonst stünde bei „glas“ das „weglassen“ vor dem Glas.
     da.sort_by_key(|f| {
@@ -142,7 +147,7 @@ fn hinweise(s: &Stand) -> Vec<Zeile> {
 fn zeilen(s: &Stand, suche: &str) -> Vec<Zeile> {
     let suche = suche.trim();
     if !suche.is_empty() {
-        let da = finden(suche);
+        let da = finden(suche, s.e.entwickler);
         return if da.is_empty() { vec![Zeile::Nichts(format!("Keine Ergebnisse für „{suche}“"))] } else { da.into_iter().map(Zeile::Fund).collect() };
     }
     let (farbe, sym) = popover::zustandsbild(s);
@@ -154,6 +159,9 @@ fn zeilen(s: &Stand, suche: &str) -> Vec<Zeile> {
     }
     let mut ab = 0;
     for n in seiten::GRUPPEN {
+        if ab + n > seiten::sichtbar(s.e.entwickler).len() {
+            break;
+        }
         alle.push(Zeile::Luecke);
         alle.extend((ab..ab + n).map(Zeile::Seite));
         ab += n;
@@ -443,6 +451,23 @@ impl Besucht {
         (self.ort > 0, self.ort + 1 < self.seiten.len())
     }
 
+    /// Diese Seite gibt es nicht mehr. Lag sie zwischen zwei Besuchen derselben Seite, bleibt davon einer.
+    pub fn streichen(&mut self, weg: Seite) {
+        if !self.seiten.contains(&weg) {
+            return;
+        }
+        let (alt, mut ort) = (std::mem::take(&mut self.seiten), 0);
+        for (i, s) in alt.into_iter().enumerate() {
+            if s != weg && self.seiten.last() != Some(&s) {
+                self.seiten.push(s);
+            }
+            if i == self.ort {
+                ort = self.seiten.len().saturating_sub(1);
+            }
+        }
+        self.ort = ort;
+    }
+
     pub fn blaettern(&mut self, vor: bool) -> Option<Seite> {
         let (zurueck, weiter) = self.geht();
         if !(if vor { weiter } else { zurueck }) {
@@ -477,11 +502,26 @@ mod tests {
 
     #[test]
     fn jede_seite_steht_genau_einmal_in_der_leiste() {
-        let s = super::super::bilder::stand(Zustand::Bereit);
+        let mut s = super::super::bilder::stand(Zustand::Bereit);
+        for entwickler in [true, false] {
+            s.e.entwickler = entwickler;
+            assert_eq!(zeilen(&s, "").iter().filter(|z| matches!(z, Zeile::Seite(_))).count(), seiten::sichtbar(entwickler).len());
+        }
         let alle = zeilen(&s, " ");
-        assert_eq!(alle.iter().filter(|z| matches!(z, Zeile::Seite(_))).count(), seiten::ALLE.len());
         assert!(matches!(alle[0], Zeile::Kopf(..)));
         assert!(!alle.iter().any(|z| matches!(z, Zeile::Hinweis(..))));
+    }
+
+    #[test]
+    fn gestrichene_seite_haelt_zurueck_nicht_fest() {
+        let mut b = Besucht::default();
+        for s in [Seite::Uebersicht, Seite::Allgemein, Seite::Leistung, Seite::Allgemein] {
+            b.besuchen(s);
+        }
+        b.streichen(Seite::Leistung);
+        b.besuchen(Seite::Allgemein);
+        assert_eq!(b.geht(), (true, false));
+        assert_eq!((b.blaettern(false), b.blaettern(false)), (Some(Seite::Uebersicht), None));
     }
 
     #[test]
@@ -495,9 +535,9 @@ mod tests {
 
     #[test]
     fn suche_findet_seiten_und_einstellungen() {
-        let titel = |t: &str| finden(t).iter().map(|f| f.titel).collect::<Vec<_>>();
+        let titel = |t: &str| finden(t, false).iter().map(|f| f.titel).collect::<Vec<_>>();
         for (seite, name, _) in seiten::ALLE {
-            assert_eq!(finden(name).first().map(|f| f.seite), Some(seite), "{name}");
+            assert_eq!(finden(name, true).first().map(|f| f.seite), Some(seite), "{name}");
         }
         assert_eq!(titel("MILCHGLAS"), ["Glas der Pille"]);
         assert_eq!(titel("glas"), ["Glas der Pille", "Füllwörter weglassen"]);
@@ -514,7 +554,8 @@ mod tests {
     fn jeder_abschnitt_der_suche_steht_auf_einer_seite() {
         for f in &FUNDE {
             if let Some(a) = f.abschnitt {
-                assert!(include_str!("seiten.rs").contains(&format!("abschnitt(mtm, \"{a}\")")), "{a}");
+                let alle = concat!(include_str!("seiten.rs"), include_str!("leistung.rs"));
+                assert!(alle.contains(&format!("abschnitt(mtm, \"{a}\")")), "{a}");
             }
         }
     }
