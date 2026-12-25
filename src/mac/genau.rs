@@ -200,10 +200,10 @@ impl Zuhoeren {
             Err(TryRecvError::Empty) => return None,
             a => a.ok().and_then(Result::ok),
         };
-        let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT) as usize);
+        let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT()) as usize);
         self.mitten = None;
         // Zwei Stände braucht `Stabil::genau`, bis die ersten Wörter dastehen.
-        let abstand = if self.eigener.is_empty() { ANFANG } else { MITTEN };
+        let abstand = if self.eigener.is_empty() { ANFANG() } else { MITTEN() };
         self.naechstes = bis + dauer.max(abstand);
         self.eigener = antwort?;
         Some((bis, self.samt_davor(&self.eigener)?))

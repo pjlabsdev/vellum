@@ -495,7 +495,7 @@ impl Arbeiter {
             if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
                 z.mitten(samples, &m.text());
             }
-            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + UEBERBRUECKEN) {
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + UEBERBRUECKEN()) {
                 match self.erkennen(m, samples) {
                     Ok(frisch) => {
                         (gehoert, fehler) = (laenge, 0);

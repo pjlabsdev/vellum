@@ -74,7 +74,7 @@ impl Mitschrift {
     /// Neuer Text zum Anzeigen, siehe `Stabil::neu`.
     pub fn anzeige(&mut self, laenge: usize, frisch: usize, vorn: bool) -> Option<String> {
         let neu = match (&self.mitgehoert, &mut self.genau) {
-            (Some((bis, _)), _) if laenge < bis + VERALTET => None,
+            (Some((bis, _)), _) if laenge < bis + VERALTET() => None,
             (Some((_, t)), Some(s)) => anstuecken(t, &self.rest).and_then(|t| s.neu(&t, frisch, false)),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
@@ -93,12 +93,12 @@ impl Mitschrift {
 
     /// Schreibt das genaue Modell gerade selbst mit?
     pub fn genau_dabei(&self, laenge: usize) -> bool {
-        self.mitgehoert.as_ref().is_some_and(|m| laenge < m.0 + VERALTET)
+        self.mitgehoert.as_ref().is_some_and(|m| laenge < m.0 + VERALTET())
     }
 
     /// Lohnt es, mit dem schnellen Modell weiterzuhören? Schreibt das genaue mit, genügt das ab und zu.
     pub fn schnell_faellig(&self, laenge: usize) -> bool {
-        let abstand = if self.genau_dabei(laenge) { NEBENBEI } else if self.mitgehoert.is_some() { UEBERBRUECKEN } else { 0 };
+        let abstand = if self.genau_dabei(laenge) { NEBENBEI() } else if self.mitgehoert.is_some() { UEBERBRUECKEN() } else { 0 };
         laenge >= self.gehoert + abstand
     }
 

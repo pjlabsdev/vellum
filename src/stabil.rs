@@ -52,7 +52,7 @@ impl Stabil {
     /// Für das genaue Modell, das mitten im Satz mithört; `da` steht schon da. Es ändert seltener etwas, rät aber aus den ersten Silben
     /// gern ein „Tschüss.“, darum müssen auch hier zwei Stände die ersten Wörter hören.
     pub fn genau(da: &str) -> Self {
-        Self { anfang: 2, bestaetigt: 1, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
+        Self { anfang: crate::takt::wert("N", 0).unwrap_or(2), bestaetigt: crate::takt::wert("BEST", 0).unwrap_or(1), da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
     }
 
     pub fn leer(&self) -> bool {
