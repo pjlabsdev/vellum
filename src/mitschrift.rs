@@ -36,8 +36,8 @@ fn anstuecken(genau: &str, schnell: &str) -> Option<String> {
         // Zwei Wörter in Folge, möglichst weit hinten.
         if let Some(i) = s.windows(2).rposition(|f| gleich(f[0], a) && gleich(f[1], b)) {
             let neu = s.get(i + 2 + weg..).unwrap_or_default();
-            // Den Punkt setzt das genaue Modell immer erst einmal.
-            let g = if neu.is_empty() { genau } else { genau.trim_end_matches('.') };
+            // Den Satz schließt das genaue Modell immer erst einmal ab.
+            let g = if neu.is_empty() { genau } else { genau.trim_end_matches(['.', '?', '!']) };
             return Some(verbinden(g, &neu.join(" ")));
         }
     }
@@ -146,6 +146,7 @@ mod tests {
     #[test]
     fn stueckt_an_gemeinsamer_stelle_an() {
         assert_eq!(anstuecken("Das ist der", "das ist der Text").as_deref(), Some("Das ist der Text"));
+        assert_eq!(anstuecken("Geht das auf?", "geht das auf nächste").as_deref(), Some("Geht das auf nächste"));
         assert_eq!(anstuecken("Das ist der", "ganz was anderes"), None);
         assert_eq!(anstuecken("Das", "Das ist"), None);
         assert_eq!(anstuecken("Das ist der", "das ist").as_deref(), Some("Das ist der"));
