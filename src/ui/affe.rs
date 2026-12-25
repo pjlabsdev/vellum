@@ -254,7 +254,7 @@ pub fn klettern(saat: u64, schritte: usize) -> Result<(), String> {
 pub fn ziehen() -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Accessory);
     app.finishLaunching();
     let mut s = bilder::stand(Zustand::Bereit);
     s.seite = Seite::Pille;
@@ -266,13 +266,14 @@ pub fn ziehen() -> Result<(), String> {
         }
     });
     let f = Fenster::neu(mtm, &tun, || {});
-    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     f.zeigen(&s, &tun);
     let mut teile = Vec::new();
     let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
     alle(&inhalt, &mut teile);
     let regler = teile.iter().find_map(|t| t.downcast_ref::<NSSlider>()).ok_or("Kein Regler auf der Seite")?;
     f.fenster.orderFrontRegardless();
+    // Beim Zeigen holt macOS das Fenster auf den Bildschirm, deshalb erst danach.
+    f.fenster.setFrameOrigin(NSPoint::new(-20_000.0, -20_000.0));
     inhalt.layoutSubtreeIfNeeded();
     regler.scrollRectToVisible(regler.bounds());
     NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.3));
