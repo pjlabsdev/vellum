@@ -122,7 +122,7 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
     for (i, (name, _, soll)) in proben.iter().enumerate() {
         for (wer, roh, zahl) in [("schnell", &entwuerfe[i], &mut a), ("genau", &texte[i], &mut b)] {
             // Am Ende eines Diktats zählt der genaue Text nur, wenn er zum schnellen passt.
-            let roh = if vellum::abschluss::waehlen(&entwuerfe[i], roh) { roh } else { &entwuerfe[i] };
+            let roh = &vellum::mac::diktat::genauer(&e, &entwuerfe[i], roh.clone()).unwrap_or_else(|| entwuerfe[i].clone());
             let ist = vellum::mac::diktat::fertig(&e, roh);
             if ist != *soll {
                 *zahl += 1;

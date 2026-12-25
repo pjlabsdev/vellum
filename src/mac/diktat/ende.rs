@@ -1,6 +1,6 @@
 //! Das Ende eines Diktats: den genauen Text holen, einsetzen und merken.
 use super::super::genau::Zuhoeren;
-use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren};
+use super::{Arbeiter, Befehl, MINDESTENS, ZURUECK_IM_WEB, Zustand, aufbereiten, ausfuehren, genauer};
 use crate::abschluss;
 use crate::live::{Sitzung, Zielfeld};
 use crate::mitschrift::Mitschrift;
@@ -30,8 +30,7 @@ impl Arbeiter {
         }
         // Ob gut oder verworfen, mehr kommt nicht.
         *zuhoeren = None;
-        let genau = aufbereiten(&self.e, &genau.ok()?);
-        abschluss::waehlen(&entwurf, &genau).then_some(genau)
+        genauer(&self.e, &entwurf, aufbereiten(&self.e, &genau.ok()?))
     }
 
     pub(super) fn abschliessen(&mut self, samples: Vec<f32>, mut m: Mitschrift, mut sitzung: Option<Sitzung<Box<dyn Zielfeld>>>, web: bool, mut zuhoeren: Option<Zuhoeren>) {
@@ -70,8 +69,7 @@ impl Arbeiter {
             self.zeigen(|l| l.text = fertig.clone());
             self.abwarten(z)
         }) {
-            let genau = aufbereiten(&self.e, &genau);
-            if genau != text && abschluss::waehlen(&text, &genau) {
+            if let Some(genau) = genauer(&self.e, &text, aufbereiten(&self.e, &genau)).filter(|g| *g != text) {
                 fertig = ausfuehren(&self.e, &genau, false);
                 // Hat inzwischen jemand weitergeschrieben, lässt die Sitzung das Feld in Ruhe.
                 if let Some(s) = sitzung.as_mut().filter(|s| eingefuegt && !(web && s.aufwand(&fertig) > ZURUECK_IM_WEB)) {

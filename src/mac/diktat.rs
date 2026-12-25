@@ -180,6 +180,12 @@ fn ausfuehren(e: &Einstellungen, gehoert: &str, offen: bool) -> String {
     befehle::ausfuehren(gehoert, deutsch && e.sprachbefehle, deutsch && e.ohne_fuellwoerter, offen)
 }
 
+/// Der genaue Text, wenn er zum schnellen passt.
+pub fn genauer(e: &Einstellungen, schnell: &str, genau: String) -> Option<String> {
+    let stockt = e.sprache == Sprache::Deutsch && e.ohne_fuellwoerter;
+    abschluss::waehlen(schnell, &genau).then(|| if stockt { befehle::stocken(schnell, &genau) } else { genau })
+}
+
 /// Aus dem, was ein Modell hörte, der Text am Ende des Diktats.
 pub fn fertig(e: &Einstellungen, gehoert: &str) -> String {
     ausfuehren(e, &aufbereiten(e, gehoert), false)
@@ -412,8 +418,7 @@ impl Arbeiter {
                 let schnell = m.text();
                 z.vorab(&samples, &schnell);
                 if let Some((bis, genau)) = z.in_der_pause(samples.len()) {
-                    let genau = aufbereiten(&self.e, &genau);
-                    if abschluss::waehlen(&schnell, &genau) {
+                    if let Some(genau) = genauer(&self.e, &schnell, aufbereiten(&self.e, &genau)) {
                         wartet = false;
                         self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), true);
                         m.festlegen(bis, genau);

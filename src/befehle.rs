@@ -77,6 +77,40 @@ fn satzende(w: &str) -> bool {
     w.trim_end_matches(['“', '”', '"', '»', '«', ')']).ends_with(['.', '?', '!', '…'])
 }
 
+/// So schreiben die Modelle ein „ähm“, das sie nicht als solches erkennen, etwa „Ich wollte, im, noch fragen“.
+const VERHOERT: [&str; 9] = ["m", "hm", "em", "im", "ihm", "rim", "eh", "ehm", "eben"];
+/// Davor steht auch dann ein Komma, wenn der Sprecher gestockt hat.
+const RELATIV: [&str; 16] = ["der", "die", "das", "den", "dem", "dessen", "deren", "was", "wer", "wie", "wo", "warum", "um", "ohne", "statt", "als"];
+
+/// Lässt das genaue Modell ein „ähm“ weg, bleibt oft das Komma stehen: „Ich wollte, noch fragen“. Hörte das schnelle an dieser Stelle etwas,
+/// kommt hier wieder ein „ähm“ hin. Was danach geschrieben wird, geht ohnehin durch `ausfuehren`, und das nimmt es samt Komma weg.
+pub fn stocken(schnell: &str, genau: &str) -> String {
+    let s: Vec<String> = schnell.split_whitespace().map(kern).collect();
+    let g: Vec<&str> = genau.split_whitespace().collect();
+    let mut aus: Vec<&str> = Vec::with_capacity(g.len());
+    let mut bedingung = false;
+    for (i, &w) in g.iter().enumerate() {
+        if i == 0 || satzende(g[i - 1]) {
+            bedingung = BEDINGUNG.contains(&kern(w).as_str());
+        }
+        let nach_komma = i > 0 && g[i - 1].ends_with(',');
+        // Zwischen zwei Kommas steht „im“ sonst nie.
+        if nach_komma && kern(w) == "im" && w.ends_with(',') {
+            aus.push("ähm,");
+            continue;
+        }
+        if nach_komma && !bedingung {
+            let (a, b) = (kern(g[i - 1]), kern(w));
+            let gestockt = s.windows(3).any(|f| f[0] == a && f[2] == b && (fuellwort(&f[1]) || VERHOERT.contains(&f[1].as_str())));
+            if gestockt && !fuellwort(w) && !NEBENSATZ.contains(&b.as_str()) && !RELATIV.contains(&b.as_str()) {
+                aus.push("ähm,");
+            }
+        }
+        aus.push(w);
+    }
+    aus.join(" ")
+}
+
 /// Nimmt Füllwörter samt den Kommas heraus, die nur ihretwegen dastehen.
 fn ohne_fuellwoerter(woerter: Vec<String>) -> Vec<String> {
     let mut aus: Vec<String> = Vec::with_capacity(woerter.len());
@@ -378,5 +412,26 @@ mod tests {
             ],
             false,
         );
+    }
+
+    #[test]
+    fn stockt_der_sprecher_faellt_das_komma_weg() {
+        for (schnell, genau, soll) in [
+            // So schrieben die Modelle gesprochene Proben.
+            ("Ich wollte, Rim, noch fragen, ob du Zeit hast.", "Ich wollte, im, noch fragen, ob du Zeit hast.", "Ich wollte noch fragen, ob du Zeit hast."),
+            ("Ich wollte, M, noch fragen.", "Ich wollte, noch fragen.", "Ich wollte noch fragen."),
+            ("Das ist eben eigentlich gut.", "Das ist, eigentlich gut.", "Das ist eigentlich gut."),
+            ("Er sagte ihm, dass er kommt.", "Er sagte, dass er kommt.", "Er sagte, dass er kommt."),
+            ("Der Mann äh der dort steht.", "Der Mann, der dort steht.", "Der Mann, der dort steht."),
+            ("Wenn du kommst eh gehe ich.", "Wenn du kommst, gehe ich.", "Wenn du kommst, gehe ich."),
+            ("Er kam und sah.", "Er kam, sah.", "Er kam, sah."),
+            ("Er ist im Haus.", "Er ist im Haus.", "Er ist im Haus."),
+            ("", "", ""),
+        ] {
+            let mal = stocken(schnell, genau);
+            assert_eq!(ausfuehren(&mal, true, true, false), soll, "{genau}");
+            // In der nächsten Pause hört das genaue Modell alles noch einmal, verglichen wird dann mit diesem Text.
+            assert_eq!(stocken(&mal, genau), mal);
+        }
     }
 }
