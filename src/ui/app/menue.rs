@@ -85,9 +85,7 @@ impl Haupt {
         // Aufbau und Tasten wie in den Systemeinstellungen, dazu ⌘1 bis ⌘6 für die Seiten.
         let mut darstellung = vec![self.menuepunkt("Zurück", "[", Aktion::Zurueck), self.menuepunkt("Vorwärts", "]", Aktion::Vor), strich()];
         darstellung.extend(super::super::seiten::ALLE.iter().enumerate().map(|(i, s)| self.menuepunkt(s.1, &(i + 1).to_string(), Aktion::Seite(s.0))));
-        let voll = punkt("Vollbildmodus", sel!(toggleFullScreen:), "f");
-        voll.setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Control);
-        darstellung.extend([strich(), self.menuepunkt("Suchen", "f", Aktion::Suchen), strich(), voll]);
+        darstellung.extend([strich(), self.menuepunkt("Suchen", "f", Aktion::Suchen)]);
         menue("Darstellung", darstellung);
         menue("Fenster", vec![punkt("Schließen", sel!(performClose:), "w"), punkt("Im Dock ablegen", sel!(performMiniaturize:), "m"), punkt("Zoomen", sel!(performZoom:), "")]);
         NSApplication::sharedApplication(mtm).setMainMenu(Some(&leiste));
