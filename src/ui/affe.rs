@@ -364,10 +364,10 @@ pub fn leiste() -> Result<(), String> {
     let klick = |zeile: isize| {
         let r = liste.rectOfRow(zeile);
         let wo = liste.convertPoint_toView(NSPoint::new(r.origin.x + r.size.width / 2.0, r.origin.y + r.size.height / 2.0), None);
-        for art in [NSEventType::LeftMouseDown, NSEventType::LeftMouseUp] {
-            let e = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
-            e.inspect(|e| app.postEvent_atStart(e, false));
-        }
+        let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
+        // Das Loslassen liegt schon bereit, wenn die Liste nach dem Drücken darauf wartet.
+        maus(NSEventType::LeftMouseUp).inspect(|e| app.postEvent_atStart(e, false));
+        maus(NSEventType::LeftMouseDown).inspect(|e| f.fenster.sendEvent(e));
         warten()
     };
     let tippen = |zeichen: &str, code: u16| {
