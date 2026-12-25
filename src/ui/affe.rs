@@ -377,8 +377,9 @@ pub fn leiste() -> Result<(), String> {
         let maus = |art| NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(art, wo, NSEventModifierFlags::empty(), 0.0, f.fenster.windowNumber(), None, 0, 1, 1.0);
         // Das Loslassen liegt schon bereit, wenn die Liste nach dem Drücken darauf wartet.
         maus(NSEventType::LeftMouseUp).inspect(|e| app.postEvent_atStart(e, false));
-        // Nicht über das Fenster: Steht es nicht vorn, nimmt macOS den ersten Klick nur zum Nachvornholen, und das soll die Prüfung nicht tun.
-        let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(v.superview().map_or(wo, |o| o.convertPoint_fromView(wo, None))));
+        // Nicht über das Fenster: Steht es nicht vorn, nimmt macOS den ersten Klick nur, um es nach vorn zu holen, und das soll die Prüfung nicht tun.
+        // SAFETY: Das Fenster hält beide Ansichten während der ganzen Prüfung.
+        let getroffen = f.fenster.contentView().and_then(|v| v.hitTest(unsafe { v.superview() }.map_or(wo, |o| o.convertPoint_fromView(wo, None))));
         maus(NSEventType::LeftMouseDown).zip(getroffen).inspect(|(e, v)| v.mouseDown(e));
         warten()
     };
