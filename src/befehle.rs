@@ -151,23 +151,40 @@ fn anrede(zeile: &[Teil]) -> bool {
     ANREDE.contains(&kern(erstes).as_str()) && rest.iter().all(|w| ist_gross(w) || IN_DER_ANREDE.contains(&kern(w).as_str()))
 }
 
-/// Ein Komma vor dem Umbruch hört das Modell nur, weil der Sprecher absetzt. Nach einer Anrede gehört es hin, auch statt eines Punkts.
-fn umbrechen(aus: &mut Vec<Teil>, n: usize) {
-    if let Some(Teil::Umbruch(da)) = aus.last_mut() {
-        *da += n;
-        return;
-    }
-    let ab = aus.iter().rposition(|t| matches!(t, Teil::Umbruch(_))).map_or(0, |i| i + 1);
-    let anrede = anrede(&aus[ab..]);
-    if let Some(Teil::Wort(w)) = aus.last_mut() {
-        if anrede && w.ends_with('.') {
-            w.pop();
-            w.push(',');
-        } else if !anrede {
-            w.truncate(w.trim_end_matches(',').len());
+/// Bringt Satzzeichen und Großschreibung um die Umbrüche in Ordnung. Ein Komma davor hört das Modell nur, weil der Sprecher absetzt. Nach
+/// einer Anrede gehört es hin, auch statt eines Punkts, und dahinter geht es klein weiter. Das geschieht zuletzt, denn „lösch das“ kann
+/// einen Umbruch zurücknehmen.
+fn glaetten(aus: &mut [Teil]) {
+    let mut ab = 0;
+    for i in 0..aus.len() {
+        if !matches!(aus[i], Teil::Umbruch(_)) {
+            continue;
         }
+        let anrede = anrede(&aus[ab..i]);
+        if let Some(Teil::Wort(w)) = aus[ab..i].last_mut() {
+            if anrede && w.ends_with('.') {
+                w.pop();
+                w.push(',');
+            } else if !anrede {
+                w.truncate(w.trim_end_matches(',').len());
+            }
+        }
+        if let Some(Teil::Wort(w)) = aus.get_mut(i + 1) {
+            if !anrede {
+                *w = gross(w);
+            } else if KLEIN.contains(&kern(w).as_str()) {
+                *w = w.to_lowercase();
+            }
+        }
+        ab = i + 1;
     }
-    aus.push(Teil::Umbruch(n));
+}
+
+fn umbrechen(aus: &mut Vec<Teil>, n: usize) {
+    match aus.last_mut() {
+        Some(Teil::Umbruch(da)) => *da += n,
+        _ => aus.push(Teil::Umbruch(n)),
+    }
 }
 
 fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
@@ -194,15 +211,12 @@ fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
                 continue;
             }
         }
-        // Nach jedem Befehl beginnt ein Satz, nur hinter der Anrede nicht.
-        let klein = matches!(&aus[..], [.., Teil::Wort(w), Teil::Umbruch(_)] if w.ends_with(','));
-        aus.push(Teil::Wort(match nach_befehl {
-            true if !klein => gross(&w[i]),
-            true if KLEIN.contains(&kern(&w[i]).as_str()) => w[i].to_lowercase(),
-            _ => w[i].clone(),
-        }));
+        // Nach „lösch das“ beginnt ein neuer Satz.
+        let satz = nach_befehl && !matches!(aus.last(), Some(Teil::Umbruch(_)));
+        aus.push(Teil::Wort(if satz { gross(&w[i]) } else { w[i].clone() }));
         (i, nach_befehl) = (i + 1, false);
     }
+    glaetten(&mut aus);
     aus
 }
 
