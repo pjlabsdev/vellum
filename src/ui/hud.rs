@@ -1,7 +1,7 @@
 //! Kleine Anzeige am Rand des Textfelds: hört zu, erkennt, fertig. Gezeichnet wird, was `bewegung` für den Zeitpunkt ausrechnet.
 use super::bausteine::*;
 use crate::bewegung::{self, BREIT, HOCH, Linie, Pegel, Szene};
-use crate::einstellungen::Glas;
+use crate::einstellungen::{Glas, Groesse};
 use crate::mac::aufnahme::Ton;
 use crate::mac::ort::{Beobachter, Fund};
 use crate::platz::{self, Kasten, Platz, Umgebung};
@@ -234,6 +234,8 @@ impl Buehne {
 
 pub struct Hud {
     fenster: Retained<NSPanel>,
+    /// Größe gegenüber `BREIT` und `HOCH`.
+    mass: Cell<f64>,
     buehne: Retained<Buehne>,
     zeigt: Cell<Option<Bild>>,
     /// Zeitpunkt, zu dem das Fenster erschien oder zu gehen begann.
@@ -270,13 +272,19 @@ impl Hud {
         buehne.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
         f.setContentView(Some(&grund(mtm, &buehne, r, Glas::Milch)));
         let jetzt = Instant::now();
-        Self { fenster: f, buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
+        Self { fenster: f, mass: Cell::new(1.0), buehne, zeigt: Cell::new(None), auftritt: Cell::new(jetzt), geht: Cell::new(false), zuletzt: Cell::new(jetzt), beobachter: RefCell::default(), fund: Cell::new(None), platz: Cell::new(None), ort: Cell::new(NSPoint::ZERO) }
     }
 
-    /// Wechselt das Glas, falls ein anderes gewählt ist.
-    pub fn glas(&self, g: Glas) {
-        if std::mem::replace(&mut self.buehne.ivars().borrow_mut().glas, g) != g {
-            let r = NSRect::new(NSPoint::ZERO, self.fenster.frame().size);
+    /// Glas und Größe nach den Einstellungen. Was gerade zu sehen ist, bleibt, wie es ist.
+    pub fn einrichten(&self, g: Glas, groesse: Groesse) {
+        if self.fenster.isVisible() {
+            return;
+        }
+        let m = groesse.mass();
+        let anders = self.mass.replace(m) != m;
+        if std::mem::replace(&mut self.buehne.ivars().borrow_mut().glas, g) != g || anders {
+            let r = NSRect::new(NSPoint::ZERO, NSSize::new(BREIT * m, HOCH * m));
+            self.fenster.setContentSize(r.size);
             self.buehne.setFrame(r);
             self.fenster.setContentView(Some(&grund(self.fenster.mtm(), &self.buehne, r, g)));
         }
@@ -301,7 +309,7 @@ impl Hud {
             let fund = b.fund(GEDULD);
             self.beobachter.replace(Some(b));
             self.fund.set(fund);
-            self.platz.set(platz_fuer(fund));
+            self.platz.set(platz_fuer(fund, self.mass.get()));
             if let Some(p) = self.platz.get() {
                 self.ort.set(unten(&p.kasten));
             }
@@ -345,7 +353,7 @@ impl Hud {
             let neu_entdeckt = self.fund.replace(fund).is_none_or(|f| f.feld.is_none()) && fund.is_some_and(|f| f.feld.is_some());
             let u = umgebung(fund, self.fenster.mtm());
             if neu_entdeckt || self.platz.get().is_none_or(|p| platz::stoert(&p, &u)) {
-                self.platz.set(platz_fuer(fund));
+                self.platz.set(platz_fuer(fund, self.mass.get()));
             }
         }
         let Some(p) = self.platz.get() else { return };
@@ -357,13 +365,14 @@ impl Hud {
 
     fn setzen(&self) {
         let a = self.buehne.ivars().borrow();
-        let breite = a.bild().map_or(BREIT, |b| b.breite);
+        let m = self.mass.get();
+        let breite = a.bild().map_or(BREIT, |b| b.breite) * m;
         let (deckkraft, y) = bewegung::auftritt(self.auftritt.get().elapsed().as_secs_f64(), self.geht.get(), a.ruhig);
         drop(a);
         // Steht sie über dem Feld, kommt und geht sie nach oben, sonst liefe sie über den Text.
         let y = if self.platz.get().is_some_and(|p| p.oben) { -y } else { y };
         let o = self.ort.get();
-        let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH));
+        let soll = NSRect::new(NSPoint::new(o.x - breite / 2.0, o.y + y), NSSize::new(breite, HOCH * m));
         // Das Fenster nur anfassen, wenn sich etwas bewegt: Das ist der teure Teil.
         if self.fenster.frame() != soll {
             self.fenster.setFrame_display(soll, false);
@@ -380,15 +389,16 @@ impl Hud {
     }
 
     /// Die echte Anzeige mit Glas an einer festen Stelle, für die Glasprobe.
-    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, glas: Glas, mitte: NSPoint) -> Retained<NSPanel> {
+    pub fn zur_probe(mtm: MainThreadMarker, b: Bild, glas: Glas, groesse: Groesse, mitte: NSPoint) -> Retained<NSPanel> {
         let h = Self::neu(mtm);
-        h.glas(glas);
+        h.einrichten(glas, groesse);
         h.buehne.wechseln(b);
         let mut breite = 0.0;
         for _ in 0..90 {
             breite = h.buehne.weiter(1.0 / 60.0, 0.7);
         }
-        h.fenster.setFrame_display(NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - HOCH / 2.0), NSSize::new(breite, HOCH)), true);
+        let (breite, hoch) = (breite * groesse.mass(), HOCH * groesse.mass());
+        h.fenster.setFrame_display(NSRect::new(NSPoint::new(mitte.x - breite / 2.0, mitte.y - hoch / 2.0), NSSize::new(breite, hoch)), true);
         h.fenster
     }
 
@@ -442,11 +452,11 @@ fn umgebung(fund: Option<Fund>, mtm: MainThreadMarker) -> Umgebung {
 }
 
 /// Wohin die Anzeige gehört. `None` nur ohne Bildschirm.
-fn platz_fuer(fund: Option<Fund>) -> Option<Platz> {
+fn platz_fuer(fund: Option<Fund>, mass: f64) -> Option<Platz> {
     let mtm = MainThreadMarker::new()?;
     let u = umgebung(fund, mtm);
     let schirme: Vec<Kasten> = NSScreen::screens(mtm).iter().map(|s| als_kasten(s.visibleFrame())).collect();
-    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT, HOCH)))
+    Some(platz::platz(&u, platz::schirm(&u, &schirme)?, (BREIT * mass, HOCH * mass)))
 }
 
 define_class!(
@@ -526,8 +536,8 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retai
     };
     if AnyClass::get(c"NSGlassEffectView").is_some() {
         let g = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm), r);
-        g.setCornerRadius(HOCH / 2.0);
-        if glas == Glas::Klar && std::env::var("STIL").is_ok() {
+        g.setCornerRadius(r.size.height / 2.0);
+        if glas == Glas::Klar {
             g.setStyle(NSGlassEffectViewStyle::Clear);
         }
         g.setContentView(Some(inhalt));
@@ -538,7 +548,7 @@ fn grund(mtm: MainThreadMarker, inhalt: &NSView, r: NSRect, glas: Glas) -> Retai
     g.setState(NSVisualEffectState::Active);
     g.setWantsLayer(true);
     if let Some(l) = g.layer() {
-        l.setCornerRadius(HOCH / 2.0);
+        l.setCornerRadius(r.size.height / 2.0);
         l.setMasksToBounds(true);
     }
     g.addSubview(inhalt);

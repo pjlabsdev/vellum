@@ -2,7 +2,7 @@
 //! Aufgenommen werden nur die eigenen Fenster, das geht ohne Freigabe.
 use super::bausteine::ns;
 use super::hud::{Bild, Hud};
-use crate::einstellungen::Glas;
+use crate::einstellungen::{Glas, Groesse};
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -63,7 +63,9 @@ pub fn aufnehmen(ordner: &Path) -> Result<(), String> {
     let warten = |s: f64| NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(s));
     let schirm = NSScreen::mainScreen(mtm).ok_or("kein Bildschirm")?.visibleFrame();
     let r = NSRect::new(NSPoint::new(schirm.origin.x + 40.0, schirm.origin.y + 40.0), NSSize::new(BREITE, REIHE * REIHEN as f64));
-    for (glas, name) in [(Glas::Milch, "glas-milch.png"), (Glas::Klar, "glas-klar.png")] {
+    const ZUSTAENDE: [(Bild, Groesse); 4] = [(Bild::Hoert, Groesse::Mittel), (Bild::Erkennt, Groesse::Mittel), (Bild::Fertig, Groesse::Mittel), (Bild::Hinweis, Groesse::Mittel)];
+    const GROESSEN: [(Bild, Groesse); 4] = [(Bild::Hoert, Groesse::Klein), (Bild::Hoert, Groesse::Mittel), (Bild::Hoert, Groesse::Gross), (Bild::Fertig, Groesse::Gross)];
+    for (glas, reihe, name) in [(Glas::Milch, ZUSTAENDE, "glas-milch.png"), (Glas::Klar, ZUSTAENDE, "glas-klar.png"), (Glas::Milch, GROESSEN, "groessen-milch.png"), (Glas::Klar, GROESSEN, "groessen-klar.png")] {
         let unten = NSPanel::initWithContentRect_styleMask_backing_defer(NSPanel::alloc(mtm), r, NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel, NSBackingStoreType::Buffered, false);
         // SAFETY: Das Fenster gehört uns; vorgesehener Initialisierer von NSView.
         let v: Retained<Untergrund> = unsafe {
@@ -74,8 +76,8 @@ pub fn aufnehmen(ordner: &Path) -> Result<(), String> {
         unten.setIgnoresMouseEvents(true);
         let mut fenster = vec![unten];
         for i in 0..REIHEN {
-            for (s, b) in [Bild::Hoert, Bild::Erkennt, Bild::Fertig, Bild::Hinweis].into_iter().enumerate() {
-                fenster.push(Hud::zur_probe(mtm, b, glas, NSPoint::new(r.origin.x + 120.0 + 180.0 * s as f64, r.origin.y + REIHE * (i as f64 + 0.5))));
+            for (s, (b, groesse)) in reihe.into_iter().enumerate() {
+                fenster.push(Hud::zur_probe(mtm, b, glas, groesse, NSPoint::new(r.origin.x + 120.0 + 180.0 * s as f64, r.origin.y + REIHE * (i as f64 + 0.5))));
             }
         }
         // Hinter allen anderen Fenstern, damit die Probe niemanden bei der Arbeit stört.
