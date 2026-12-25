@@ -156,6 +156,12 @@ fn auf_schirm(schirm: Kasten, x: f64, y: f64, (b, h): (f64, f64)) -> Kasten {
     Kasten::neu(klemmen(x, frei.x, frei.x + frei.b - b), klemmen(y, frei.y, frei.y + frei.h - h), b, h)
 }
 
+/// Bis eine aufwachende App ihr Feld nennt: oben am Fenster. Dort ist die Leiste, nie das Feld, das sonst wohl unter der Maus läge.
+pub fn vorlaeufig(fenster: &Kasten, maus: (f64, f64), schirm: Kasten, (b, h): (f64, f64)) -> Platz {
+    let x = klemmen(maus.0 - b / 2.0, fenster.x, fenster.x + fenster.b - b);
+    Platz { kasten: auf_schirm(schirm, x, fenster.y + fenster.h - LUFT - h, (b, h)), seite: Seite::Frei, oben: false }
+}
+
 pub fn platz(u: &Umgebung, schirm: Kasten, (b, h): (f64, f64)) -> Platz {
     let frei = schirm.groesser(-LUFT / 2.0, -LUFT / 2.0);
     let auf_schirm = |x: f64, y: f64| auf_schirm(schirm, x, y, (b, h));
@@ -314,6 +320,14 @@ mod tests {
         let neu = Umgebung { feld: Some(Kasten { x: 2000.0, ..f }), marke: Some(Kasten::neu(2010.0, 700.0, 1.0, 18.0)), ..u };
         let q = folgen(&p, &u, &neu, zweiter);
         assert!(q.kasten.darin(&zweiter) && !verdeckt(&q, &neu), "{q:?}");
+    }
+
+    #[test]
+    fn aufwachende_app() {
+        // Das Feld liegt unter der Maus, die Anzeige wartet oben am Fenster und bleibt auch bei einem halb verschobenen auf dem Schirm.
+        let p = vorlaeufig(&Kasten::neu(100.0, 100.0, 900.0, 700.0), (500.0, 300.0), SCHIRM, PILLE);
+        assert_eq!(p.kasten, Kasten::neu(428.0, 752.0, 144.0, 40.0));
+        assert!(vorlaeufig(&Kasten::neu(-600.0, 500.0, 900.0, 900.0), (-300.0, 700.0), SCHIRM, PILLE).kasten.darin(&SCHIRM));
     }
 
     #[test]
