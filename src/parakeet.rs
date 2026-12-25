@@ -63,7 +63,14 @@ impl Klangteil {
         if self.benutzt.elapsed() < nach {
             return self.modell.is_none() && self.laedt.is_none();
         }
-        (self.modell, self.laedt) = (None, None);
+        self.laedt = None;
+        if let Some(m) = self.modell.take() {
+            // Richtet macOS gerade ein anderes Modell ein, hält das Entladen bis dahin auf. Auf dem Faden des Diktats hinge so das nächste fest.
+            std::thread::spawn(move || {
+                drop(m);
+                crate::speicher::zurueckgeben();
+            });
+        }
         true
     }
 }
