@@ -12,12 +12,18 @@ enum Befehl {
     Loeschen,
 }
 
-const BEFEHLE: [(&str, &str, Befehl); 5] = [
+/// Auch so, wie sich die Modelle in 78 gesprochenen Proben verhört haben: Aus „lösch das“ wurde oft „löscht das“, aus dem Absatz ein Aufsatz.
+const BEFEHLE: [(&str, &str, Befehl); 10] = [
     ("neue", "zeile", Befehl::Zeile),
     ("neuer", "absatz", Befehl::Absatz),
     ("lösch", "das", Befehl::Loeschen),
     ("lösche", "das", Befehl::Loeschen),
+    ("neuer", "aufsatz", Befehl::Absatz),
+    ("löscht", "das", Befehl::Loeschen),
     ("lösch", "dass", Befehl::Loeschen),
+    ("lösch", "es", Befehl::Loeschen),
+    ("lösche", "es", Befehl::Loeschen),
+    ("löscht", "es", Befehl::Loeschen),
 ];
 
 /// Danach gehört „neue Zeile“ oder „neuer Absatz“ zum Satz, auch wenn der Sprecher dazwischen gestockt hat.
@@ -26,8 +32,11 @@ const ARTIKEL: [&str; 22] = [
 ];
 /// Davor steht im Deutschen immer ein Komma.
 const NEBENSATZ: [&str; 15] = ["dass", "weil", "wenn", "ob", "aber", "sondern", "denn", "obwohl", "damit", "sodass", "nachdem", "bevor", "während", "falls", "sobald"];
-/// Beginnt eine Zeile so, ist ihr Komma am Ende das der Anrede und bleibt.
+/// So beginnt eine Anrede. Dahinter kommen nur Namen und die Wörter aus `IN_DER_ANREDE`: „Liebe Anna“, aber nicht „Liebe ist schön“.
 const ANREDE: [&str; 13] = ["liebe", "lieber", "liebes", "hallo", "hi", "hey", "sehr", "guten", "servus", "moin", "grüß", "werte", "werter"];
+const IN_DER_ANREDE: [&str; 9] = ["geehrte", "geehrter", "geehrtes", "liebe", "lieber", "und", "zusammen", "alle", "ihr"];
+/// Nach der Anrede geht es klein weiter. Bei anderen Wörtern ist offen, ob sie auch dann groß sind.
+const KLEIN: [&str; 20] = ["ich", "wir", "vielen", "danke", "anbei", "hiermit", "wie", "es", "mit", "für", "das", "der", "die", "ein", "eine", "heute", "hier", "bitte", "kannst", "könnten"];
 const KURZ: [&str; 18] = ["dr", "prof", "nr", "ca", "bzw", "str", "st", "mio", "mrd", "evtl", "inkl", "exkl", "ggf", "vgl", "abs", "art", "min", "max"];
 const ORDNUNG: [&str; 14] = ["der", "die", "das", "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ein", "bis"];
 
@@ -136,16 +145,27 @@ fn loeschen(aus: &mut Vec<Teil>) {
     }
 }
 
-/// Ein Komma vor dem Umbruch hört das Modell nur, weil der Sprecher absetzt. Nach einer Anrede gehört es hin.
+fn anrede(zeile: &[Teil]) -> bool {
+    let w: Vec<&str> = zeile.iter().filter_map(|t| if let Teil::Wort(w) = t { Some(w.as_str()) } else { None }).collect();
+    let Some((erstes, rest)) = w.split_first().filter(|w| w.1.len() < 8) else { return false };
+    ANREDE.contains(&kern(erstes).as_str()) && rest.iter().all(|w| ist_gross(w) || IN_DER_ANREDE.contains(&kern(w).as_str()))
+}
+
+/// Ein Komma vor dem Umbruch hört das Modell nur, weil der Sprecher absetzt. Nach einer Anrede gehört es hin, auch statt eines Punkts.
 fn umbrechen(aus: &mut Vec<Teil>, n: usize) {
     if let Some(Teil::Umbruch(da)) = aus.last_mut() {
         *da += n;
         return;
     }
     let ab = aus.iter().rposition(|t| matches!(t, Teil::Umbruch(_))).map_or(0, |i| i + 1);
-    let anrede = matches!(aus.get(ab), Some(Teil::Wort(w)) if ANREDE.contains(&kern(w).as_str())) && aus.len() - ab <= 8;
-    if let Some(Teil::Wort(w)) = aus.last_mut().filter(|_| !anrede) {
-        w.truncate(w.trim_end_matches(',').len());
+    let anrede = anrede(&aus[ab..]);
+    if let Some(Teil::Wort(w)) = aus.last_mut() {
+        if anrede && w.ends_with('.') {
+            w.pop();
+            w.push(',');
+        } else if !anrede {
+            w.truncate(w.trim_end_matches(',').len());
+        }
     }
     aus.push(Teil::Umbruch(n));
 }
@@ -174,9 +194,13 @@ fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
                 continue;
             }
         }
-        // Hinter der Anrede geht es klein weiter, sonst beginnt nach jedem Befehl ein Satz.
+        // Nach jedem Befehl beginnt ein Satz, nur hinter der Anrede nicht.
         let klein = matches!(&aus[..], [.., Teil::Wort(w), Teil::Umbruch(_)] if w.ends_with(','));
-        aus.push(Teil::Wort(if nach_befehl && !klein { gross(&w[i]) } else { w[i].clone() }));
+        aus.push(Teil::Wort(match nach_befehl {
+            true if !klein => gross(&w[i]),
+            true if KLEIN.contains(&kern(&w[i]).as_str()) => w[i].to_lowercase(),
+            _ => w[i].clone(),
+        }));
         (i, nach_befehl) = (i + 1, false);
     }
     aus
@@ -233,6 +257,10 @@ mod tests {
                 ("Fertig. Neue Zeile neue Zeile, und los", "Fertig.\n\nUnd los"),
                 ("Neue Zeile. Hallo", "\nHallo"),
                 ("Fertig. Neue Zeile.", "Fertig.\n"),
+                // So schrieben die Modelle gesprochene Proben.
+                ("Sehr geehrter Herr Müller. Neuer Aufsatz. Ich melde mich wegen der Rechnung. Neue Zeile: Mit freundlichen Grüßen.", "Sehr geehrter Herr Müller,\n\nich melde mich wegen der Rechnung.\nMit freundlichen Grüßen."),
+                ("Sehr geehrter Herr Müller, neuer Absatz: Ich melde mich.", "Sehr geehrter Herr Müller,\n\nich melde mich."),
+                ("Liebe ist schön. Neue Zeile. Ich weiß.", "Liebe ist schön.\nIch weiß."),
             ],
             false,
         );
@@ -244,8 +272,10 @@ mod tests {
             &[
                 ("Hallo Tom. Wir kommen um drei. Lösch das. Wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
                 ("Hallo Tom. Wir kommen um drei, lösch das, wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
+                ("Hallo Tom. Wir kommen um drei. Lösch das? Wir kommen um vier.", "Hallo Tom. Wir kommen um vier."),
+                ("Der Termin ist am Dienstag, löscht das, der Termin ist am Mittwoch.", "Der Termin ist am Mittwoch."),
                 ("Eins. Zwei. Drei. Lösch das. Lösche das.", "Eins."),
-                ("Hallo. Neue Zeile. Wie geht es? Lösch das. Bis bald.", "Hallo.\nBis bald."),
+                ("Hallo. Neue Zeile. Wie geht es? Lösch das. Bis bald.", "Hallo,\nBis bald."),
                 ("Hallo. Neue Zeile. Lösch das. Bis bald.", "Hallo. Bis bald."),
                 ("Gut. Dr. Meier kommt am 3. Mai, z. B. um 9. Lösch das.", "Gut."),
                 ("Nur das. Lösch das.", ""),
@@ -263,6 +293,7 @@ mod tests {
             "Hier beginnt ein, neuer Absatz.",
             "Kannst du mal schauen? Lösch das Bild bitte.",
             "Bitte lösch das.",
+            "Bitte lösch das nicht, ich brauche es noch.",
             "Dann, neue Zeile einfügen und speichern.",
             "Neue Zeilen sind gut. Neue Autos auch.",
             "",
