@@ -235,11 +235,16 @@ impl Arbeiter {
 
     /// Wartet auf den nächsten Befehl und gibt dabei nach und nach Speicher frei.
     fn naechster(&mut self) -> Option<Befehl> {
+        let mut geladen = false;
         while self.erkenner.as_mut().is_some_and(|p| !p.ruhen()) {
+            geladen = true;
             match self.kommt.recv_timeout(RUHE_PRUEFEN) {
                 Err(RecvTimeoutError::Timeout) => {}
                 r => return r.ok(),
             }
+        }
+        if geladen {
+            crate::speicher::zurueckgeben();
         }
         self.kommt.recv().ok()
     }

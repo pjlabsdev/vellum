@@ -7,6 +7,7 @@
 //!                                         (Cohere groß mit eigenem Wortteil; Entwurf - heißt ohne)
 //!   vellum-validate echtzeit PARAKEET-ORDNER WAV-ORDNER TAKT-MS PAUSE-MS n [ORDNER]   (Diktate nachspielen: Wort bis Anzeige)
 //!   vellum-validate stimmen PARAKEET-ORDNER COHERE-ORDNER ORDNER [ANFANG…] (Sätze mit den Stimmen des Mac, bis zum fertigen Text)
+//!   vellum-validate mithoeren COHERE-ORDNER PARAKEET-ORDNER WAV-ORDNER TAKT-MS STILLE-MS ANZAHL ZIELORDNER  (alle Zwischenstände des genauen Modells)
 //!   vellum-validate diktate PARAKEET-ORDNER COHERE-ORDNER ORDNER NAME...  (dieselben Sätze als ganze Diktate in Echtzeit; auch lang=300, affe=100)
 //!   vellum-validate zuschneiden COHERE-ORDNER SEKUNDEN                      (Fassung mit kürzerem Fenster, 5 oder 15)
 //!   vellum-validate ruhe PARAKEET-ORDNER COHERE-ORDNER PROBE.wav...        (Speicher je Lage, Neuladen des schnellen Modells)
