@@ -225,10 +225,16 @@ fn eines(d: &Diktat, ton: Vec<f32>, vorher: &str, nur_anhaengen: bool) -> Result
     let (dauer, feld, versuche) = (ton.len() as f64 / 16_000.0, Probefeld::neu(vorher), d.lage().versuche);
     vorspielen(ton, feld.clone(), nur_anhaengen);
     d.start();
-    let (uhr, mut erstes) = (Instant::now(), None);
+    let (uhr, mut erstes, mut stand) = (Instant::now(), None, vorher.to_string());
+    let spur = std::env::var_os("VELLUM_SPUR").is_some();
     while uhr.elapsed().as_secs_f64() < dauer + 0.05 {
-        if erstes.is_none() && feld.text() != vorher {
-            erstes = Some(uhr.elapsed().as_secs_f64());
+        let jetzt = feld.text();
+        if jetzt != stand {
+            erstes.get_or_insert(uhr.elapsed().as_secs_f64());
+            if spur {
+                println!("    {:5.2} {jetzt:?}", uhr.elapsed().as_secs_f64());
+            }
+            stand = jetzt;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
