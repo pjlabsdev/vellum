@@ -255,6 +255,50 @@ pub fn mithoeren(cohere: &str, parakeet: &str, wavs: &str, zahlen: &[String]) ->
     Ok(())
 }
 
+/// Wie lange die Klangteile mit so kurzen Fenstern rechnen.
+pub fn fensterzeit(cohere: &str, parakeet: &str, sekunden: &[String]) -> Result<(), String> {
+    use vellum::coreml::{Feld, Modell, Typ};
+    use vellum::zuschneiden::{rahmen, zuschneiden};
+    vellum::vorrang::nehmen();
+    let messen = |mut f: Box<dyn FnMut() -> Result<(), String>>| -> Result<String, String> {
+        let mut ms = Vec::new();
+        for _ in 0..60 {
+            let uhr = Instant::now();
+            f()?;
+            ms.push(uhr.elapsed().as_secs_f64() * 1000.0);
+            // Wie beim Diktieren: dazwischen ruht die Neural Engine.
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        ms.sort_by(f64::total_cmp);
+        Ok(format!("{:.1} ms (10 %: {:.1}, 90 %: {:.1})", ms[30], ms[6], ms[54]))
+    };
+    for s in sekunden {
+        let (art, s) = s.split_at(1);
+        let s: usize = s.parse().map_err(|_| "Sekunden")?;
+        let uhr = Instant::now();
+        let r = rahmen(s);
+        let zeit = if art == "c" {
+            let o = zuschneiden(Path::new(cohere), s)?;
+            let (klang, quer) = (Modell::laden(&o.join("CohereEncoder.mlmodelc"), Einheit::CpuUndNeuralEngine)?, Modell::laden(&o.join("CohereCrossKV.mlmodelc"), Einheit::CpuUndNeuralEngine)?);
+            let (ein, maske, _) = vellum::cohere::eingabe(&mut Default::default(), &vec![0.01; s * 16_000 - 1600], r[0], r[3])?;
+            println!("c{s} bereit nach {:.0} s", uhr.elapsed().as_secs_f64());
+            messen(Box::new(move || {
+                let [h] = klang.rechnen(&[("features", &ein), ("feature_mask", &maske)], ["encoder_hidden"])?;
+                quer.rechnen(&[("encoder_hidden", &h)], ["cross_keys", "cross_values"]).map(|_| ())
+            }))?
+        } else {
+            let o = vellum::zuschneiden::parakeet::zuschneiden(Path::new(parakeet), s)?;
+            let klang = Modell::laden(&o, Einheit::CpuUndNeuralEngine)?;
+            let (mel, mut n) = (Feld::neu(&[1, vellum::mel::BAENDER, r[0]], Typ::F32)?, Feld::neu(&[1], Typ::I32)?);
+            n.i32_mut()[0] = r[0] as i32 - 10;
+            println!("p{s} bereit nach {:.0} s", uhr.elapsed().as_secs_f64());
+            messen(Box::new(move || klang.rechnen(&[("mel", &mel), ("mel_length", &n)], ["encoder", "encoder_length"]).map(|_| ())))?
+        };
+        println!("{art}{s}: {zeit}");
+    }
+    Ok(())
+}
+
 /// Schreibt für jede Aufnahme bis 10 s alle 80 ms, was beide Modelle bis dahin hören, wie gewiss sich das schnelle ist und was es kostet.
 pub fn staende(cohere: &str, parakeet: &str, tsv: &str, wie_viele: usize, ziel: &Path) -> Result<(), String> {
     let (mut c, mut p) = (CohereGross::laden(Path::new(cohere))?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);
