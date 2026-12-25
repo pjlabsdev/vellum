@@ -166,10 +166,14 @@ impl Dokument for Word {
 }
 
 /// `vellum-validate word`: schreibt in ein eigenes neues Dokument, misst jeden Schritt und schließt es ohne zu sichern.
+/// Mit 0 fragt sie nur um Erlaubnis.
 pub fn probe(pid: i32) -> Result<(), String> {
     use crate::live::Sitzung;
     use std::time::{Duration, Instant};
     println!("Erlaubnis: {:?}", erlaubnis(true));
+    if pid == 0 {
+        return Ok(());
+    }
     let ziel = NSAppleEventDescriptor::descriptorWithProcessIdentifier(pid);
     let leer = NSAppleEventDescriptor::nullDescriptor();
     // SAFETY: wie in `neu`.
