@@ -1,7 +1,7 @@
 //! Das Hauptfenster: Seitenleiste, Werkzeugleiste mit Suche und rechts die gewählte Seite. Es entsteht erst beim ersten Öffnen.
 use super::bausteine::*;
 use super::seiten::{self, Felder, SPALTE};
-use super::{Aktion, Seite, Stand, Tun};
+use super::{Aktion, Seite, Stand, Tun, popover};
 use crate::mac::diktat::Zustand;
 use objc2::rc::Retained;
 use objc2::runtime::{NSObject, ProtocolObject};
@@ -11,8 +11,8 @@ use objc2_foundation::{NSArray, NSNotification, NSObjectProtocol, NSPoint, NSRec
 use std::cell::{Cell, RefCell};
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-const LEISTE: f64 = 200.0;
-const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 660.0);
+const LEISTE: f64 = 190.0;
+const GROESSE: NSSize = NSSize::new(LEISTE + SPALTE + 60.0, 680.0);
 
 define_class!(
     // SAFETY: Es wird nur die Zeichenrichtung geändert.
@@ -94,6 +94,8 @@ pub struct Fenster {
     halter: RefCell<Halter>,
     /// Seite und Prüfwert dessen, was gerade zu sehen ist.
     zeigt: Cell<Option<(Seite, u64)>>,
+    /// Seite und offene Punkte, für die die Seitenleiste gebaut ist.
+    leiste_zeigt: Cell<Option<(Seite, [usize; 6])>>,
 }
 
 fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
@@ -182,11 +184,16 @@ impl Fenster {
         // Lage und Größe vom letzten Mal, falls es eines gab.
         fenster.setFrameAutosaveName(&ns("haupt"));
         fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
-        Self { mtm, fenster, leiste, blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
+        Self { mtm, fenster, leiste, blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None), leiste_zeigt: Cell::new(None) }
     }
 
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
     pub fn zeigen(&self, s: &Stand, tun: &Tun) {
+        self.fenster.setSubtitle(&ns(&format!("{}, {}", popover::titel(s), popover::unterzeile(s))));
+        let leiste = (s.seite, seiten::ALLE.map(|a| seiten::offen(s, a.0)));
+        if self.leiste_zeigt.replace(Some(leiste)) != Some(leiste) {
+            self.leiste_bauen(s, tun);
+        }
         let neu = (s.seite, pruefwert(s));
         let vorher = self.zeigt.get();
         // Während der Aufnahme bewegt sich in der Übersicht auch die Kurve.
@@ -209,7 +216,6 @@ impl Fenster {
         if !gleiche_seite {
             self.fenster.setTitle(&ns(seiten::name(s.seite)));
             self.suche.setHidden(s.seite != Seite::Verlauf);
-            self.leiste_bauen(s, tun);
             // Unter der durchsichtigen Titelleiste beginnt der Inhalt um deren Höhe versetzt.
             let oben = self.rollen.contentInsets().top;
             self.rollen.contentView().scrollToPoint(NSPoint::new(0.0, -oben));
@@ -228,20 +234,26 @@ impl Fenster {
 
     fn leiste_bauen(&self, s: &Stand, tun: &Tun) {
         let mtm = self.mtm;
-        let zeilen: Vec<Retained<Flaeche>> = seiten::ALLE.iter().map(|&(seite, name, sym, farbe)| {
-            let t = tun.clone();
-            leistenzeile(mtm, name, (sym, farbe), seite == s.seite, move || t(Aktion::Seite(seite)))
-        }).collect();
+        let mut zeilen: Vec<Retained<Flaeche>> = Vec::new();
+        let mut seiten = seiten::ALLE.iter();
+        for (i, (gruppe, anzahl)) in seiten::GRUPPEN.iter().enumerate() {
+            let t = text(mtm, gruppe, Schrift::UnterzeileMittel, true);
+            zeilen.push(Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&t, if i == 0 { 0.0 } else { 12.0 }, 8.0, 3.0));
+            for &(seite, name, sym) in seiten.by_ref().take(*anzahl) {
+                let t = tun.clone();
+                zeilen.push(leistenzeile(mtm, name, sym, seiten::offen(s, seite), seite == s.seite, move || t(Aktion::Seite(seite))));
+            }
+        }
         let zeilen: Vec<&NSView> = zeilen.iter().map(|z| &***z).collect();
-        let liste = volle_spalte(mtm, &zeilen, 2.0);
-        let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Winzig, true);
+        let liste = volle_spalte(mtm, &zeilen, 1.0);
+        let fassung = text(mtm, &format!("Vellum {}", s.fassung), Schrift::Klein, true);
         ersetzen(&self.leiste, &liste);
         self.leiste.addSubview(&fassung);
         fassung.setTranslatesAutoresizingMaskIntoConstraints(false);
         let frei = self.leiste.safeAreaLayoutGuide();
         an(&liste.topAnchor().constraintEqualToAnchor_constant(&frei.topAnchor(), 6.0));
         an(&fassung.bottomAnchor().constraintEqualToAnchor_constant(&frei.bottomAnchor(), -12.0));
-        for (v, rand) in [(&**liste, 10.0), (&***fassung, 16.0)] {
+        for (v, rand) in [(&**liste, 10.0), (&***fassung, 18.0)] {
             an(&v.leadingAnchor().constraintEqualToAnchor_constant(&frei.leadingAnchor(), rand));
             an(&v.trailingAnchor().constraintEqualToAnchor_constant(&frei.trailingAnchor(), -rand));
         }

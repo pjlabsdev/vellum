@@ -1,4 +1,4 @@
-//! Der Pegel der letzten Sekunden als violette Fläche, wie die Kurve des Datenverkehrs bei TorBar.
+//! Der Pegel der letzten Sekunden als violette Fläche, wie die kleinen Verläufe im Studio Monitor.
 use objc2::rc::Retained;
 use objc2::runtime::NSObject;
 use objc2::{AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send};

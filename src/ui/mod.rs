@@ -1,4 +1,4 @@
-//! Oberfläche nach dem Vorbild von TorBar: Systemschrift, SF Symbols, native Steuerelemente, Violett als einzige eigene Farbe.
+//! Oberfläche nach dem Vorbild des Studio Monitor: Systemschrift, SF Symbols, native Steuerelemente, flache Kacheln, die Akzentfarbe des Systems.
 pub mod app;
 pub mod bausteine;
 pub mod bilder;
