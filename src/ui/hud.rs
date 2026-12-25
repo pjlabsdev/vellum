@@ -317,7 +317,7 @@ fn mikrofon(c: &CGContext, m: &Mikrofon, [mitte, seite]: [&NSColor; 2], klar: f6
             }
         };
         if klar > 0.0 {
-            let hell = weiss(0.4 * klar * m.zeit.1);
+            let hell = weiss(0.7 * klar * m.zeit.1);
             for i in 0..8 {
                 let w = f64::from(i) * std::f64::consts::FRAC_PI_4;
                 malen(&hell, 1.1 * w.cos(), 1.1 * w.sin());
@@ -707,7 +707,7 @@ fn reif(r: NSRect, matt: f64) {
     };
     // Die Ecken schneidet das Glas.
     let ganz = NSBezierPath::bezierPathWithRect(r);
-    verlauf((0xdde1ee, 0.80), (0xf6f8fd, 0.80), &ganz);
+    verlauf((0xdde1ee, 0.86), (0xf6f8fd, 0.86), &ganz);
     if let Some(c) = NSGraphicsContext::currentContext().map(|c| c.CGContext()) {
         CGContext::save_g_state(Some(&c));
         CGContext::set_alpha(Some(&c), matt);
