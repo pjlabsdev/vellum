@@ -107,7 +107,7 @@ impl Quelle {
             // SAFETY: wie oben.
             unsafe { c.setImageView(Some(&b)) };
         } else {
-            an(&t.leadingAnchor().constraintEqualToAnchor_constant(&c.leadingAnchor(), 2.0));
+            an(&t.leadingAnchor().constraintEqualToAnchor_constant(&c.leadingAnchor(), 8.0));
         }
         if offen > 0 {
             let z = text(mtm, &offen.to_string(), Schrift::Unterzeile, true);
