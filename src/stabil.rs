@@ -55,6 +55,10 @@ impl Stabil {
         Self { anfang: 2, bestaetigt: 1, da: da.split_whitespace().map(String::from).collect(), ..Self::default() }
     }
 
+    pub fn mit(anfang: usize, bestaetigt: usize) -> Self {
+        Self { anfang, bestaetigt, ..Self::default() }
+    }
+
     pub fn leer(&self) -> bool {
         self.da.is_empty()
     }

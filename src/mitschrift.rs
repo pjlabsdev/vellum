@@ -31,7 +31,7 @@ pub struct Mitschrift {
 }
 
 /// `genau` samt dem, was `schnell` danach noch hört. `None`, wenn sich keine gemeinsame Stelle findet.
-fn anstuecken(genau: &str, schnell: &str) -> Option<String> {
+pub fn anstuecken(genau: &str, schnell: &str) -> Option<String> {
     let (g, s): (Vec<&str>, Vec<&str>) = (genau.split_whitespace().collect(), schnell.split_whitespace().collect());
     let gleich = |a: &str, b: &str| kern(a) == kern(b);
     for weg in 0..SUCHEN.min(g.len().saturating_sub(1)) {
