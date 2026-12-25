@@ -299,6 +299,95 @@ pub fn fensterzeit(cohere: &str, parakeet: &str, sekunden: &[String]) -> Result<
     Ok(())
 }
 
+/// Wortfehler des genauen Modells auf Aufnahmen über `ab` Sekunden: am Stück und in gleitenden Fenstern.
+pub fn gleitend(cohere: &str, tsv: &str, stoss: usize, masse: &[String]) -> Result<(), String> {
+    use vellum::gleiten::{Gleiten, Masse};
+    use vellum::wer::{abstand, normal};
+    let mut c = CohereGross::laden(Path::new(cohere))?;
+    vellum::vorrang::nehmen();
+    // Mit `stoss` über 1 mehrere Aufnahmen hintereinander, wie bei einem langen Diktat.
+    let alle: Vec<(String, String)> = super::satz(Path::new(tsv))?.into_iter().collect();
+    let mut proben = Vec::new();
+    for g in alle.chunks(stoss) {
+        let (mut ton, mut soll) = (Vec::new(), String::new());
+        for (d, s) in g {
+            ton.extend(vellum::wav::lesen(&Path::new(tsv).with_extension("").join(d))?);
+            if stoss > 1 {
+                ton.extend(vec![0.0; 6400]);
+            }
+            soll += &format!(" {s}");
+        }
+        if ton.len() > 160_000 {
+            proben.push((g[0].0.clone(), ton, soll));
+        }
+    }
+    proben.sort_by_key(|p| p.1.len());
+    let sek: f64 = proben.iter().map(|p| p.1.len() as f64 / 16_000.0).sum();
+    println!("{} Aufnahmen, {sek:.0} s", proben.len());
+    let mut ergebnisse: Vec<(String, Vec<String>, f64)> = Vec::new();
+    c.bereithalten(160_000)?;
+    for z in masse {
+        let (f, u) = z.split_once('/').ok_or("FENSTER/ÜBERLAPPT in Zehntelsekunden")?;
+        let m = Masse { fenster: f.parse::<usize>().map_err(|_| "Zahl")? * 1600, ueberlappt: u.parse::<usize>().map_err(|_| "Zahl")? * 1600 };
+        let (mut texte, uhr) = (Vec::new(), Instant::now());
+        for (_, ton, _) in &proben {
+            let mut g = Gleiten::default();
+            let mut still: Option<(usize, f32)> = None;
+            let mut bis = 6400;
+            loop {
+                let ende = bis.min(ton.len());
+                if still.is_some_and(|(ab, p)| !vellum::stille::weiter_still(&ton[ab..ende], p)) {
+                    still = None;
+                }
+                // Ohne passende Pause an der leisesten Stelle teilen.
+                while !g.ruecken(ende, m) {
+                    let ab = g.ab();
+                    let t = vellum::schnitt::teilen(&ton[ab..ende], m.fenster).remove(0);
+                    let text = c.erkennen(&ton[ab..ab + t.end], g.fenstertext(), sprache())?;
+                    g.gehoert(&text);
+                    g.pause(ab + t.end);
+                }
+                let pause = vellum::stille::pause(&ton[g.ab()..ende], vellum::stille::VERDACHT);
+                if (still.is_none() && pause.is_some()) || (ende == ton.len() && still.is_none()) {
+                    let text = c.erkennen(&vellum::stille::verlaengert(&ton[g.ab()..ende]), g.fenstertext(), sprache())?;
+                    g.gehoert(&text);
+                    if let Some(p) = pause {
+                        still = Some((ende, p));
+                        g.pause(ende);
+                    }
+                }
+                if ende == ton.len() {
+                    break;
+                }
+                bis += 1280;
+            }
+            texte.push(g.alles());
+        }
+        ergebnisse.push((z.clone(), texte, uhr.elapsed().as_secs_f64()));
+    }
+    let (mut texte, uhr) = (Vec::new(), Instant::now());
+    for (_, ton, _) in &proben {
+        c.bereithalten(ton.len())?;
+        texte.push(c.erkennen(ton, "", sprache())?);
+    }
+    ergebnisse.push(("am Stück".into(), texte, uhr.elapsed().as_secs_f64()));
+    let ganz = ergebnisse.last().unwrap().1.clone();
+    for (name, texte, s) in &ergebnisse {
+        let (mut f, mut n, mut anders) = (0, 0, 0);
+        for ((d, _, soll), (t, g)) in proben.iter().zip(texte.iter().zip(&ganz)) {
+            let so = normal(soll);
+            f += abstand(&so, &normal(t));
+            n += so.len();
+            anders += abstand(&normal(g), &normal(t));
+            if std::env::var_os("ZEIGEN").is_some() && normal(g) != normal(t) {
+                println!("{d}\n  ganz {g}\n  glei {t}");
+            }
+        }
+        println!("{name:10} {f} von {n} Wörtern falsch ({:.2} %), {anders} anders als am Stück, {s:.0} s", 100.0 * f as f64 / n as f64);
+    }
+    Ok(())
+}
+
 /// Schreibt für jede Aufnahme bis 10 s alle 80 ms, was beide Modelle bis dahin hören, wie gewiss sich das schnelle ist und was es kostet.
 pub fn staende(cohere: &str, parakeet: &str, tsv: &str, wie_viele: usize, ziel: &Path) -> Result<(), String> {
     let (mut c, mut p) = (CohereGross::laden(Path::new(cohere))?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);

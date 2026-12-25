@@ -16,6 +16,7 @@ pub mod einstellungen;
 pub mod faden;
 pub mod fortlaufend;
 pub mod gewichte;
+pub mod gleiten;
 pub mod korrektur;
 pub mod kuerzel;
 pub mod leistung;
