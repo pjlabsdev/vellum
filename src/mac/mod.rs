@@ -8,4 +8,4 @@ pub mod nachbessern;
 pub mod schreibprobe;
 pub mod taste;
 pub mod tasten;
-
+pub mod word;

@@ -10,6 +10,7 @@ pub mod cohere_gross;
 #[cfg(target_os = "macos")]
 pub mod coreml;
 pub mod dateien;
+pub mod dokument;
 pub mod echtzeit;
 pub mod einstellungen;
 pub mod fortlaufend;

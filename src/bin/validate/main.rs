@@ -12,6 +12,7 @@
 //!   vellum-validate bilder ORDNER
 //!   vellum-validate fenster ORDNER                                        (dasselbe im echten Fenster unter der Menüleiste)
 //!   vellum-validate film ORDNER                                           (die Diktatanzeige Bild für Bild)
+//!   vellum-validate word PROZESSNUMMER                                    (schreibt in Word in ein eigenes neues Dokument)
 //!   vellum-validate korrigieren MODELLORDNER SAETZE.txt
 //!   vellum-validate nachbessern MODELLORDNER ERGEBNIS.jsonl AUS.jsonl     (korrigiert jedes Diktat, ms kommen dazu)
 //!   vellum-validate anfragen MODELLORDNER SAETZE.txt > anfragen.txt        (Eingabe für vergleich/korrektur1.cpp)
@@ -212,6 +213,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("fenster") if a.len() == 2 => vellum::ui::bilder::echt(Path::new(&a[1])),
         #[cfg(target_os = "macos")]
+        Some("word") if a.len() == 2 => a[1].parse().map_err(|_| "Prozessnummer fehlt".to_string()).and_then(vellum::mac::word::probe),
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1])),
         _ => Err("Aufruf: vellum-validate abgleich|holen|messen|ruhe|stufen|gross|echtzeit|bilder|fenster|film|korrigieren|nachbessern|anfragen|gegenprobe|zahlen|auswerten …".into()),
     };
