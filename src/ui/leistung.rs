@@ -63,7 +63,7 @@ pub fn bauen(mtm: MainThreadMarker, s: &Stand) -> Teile {
             &speicher.map_or(String::new(), |s| format!("höchstens {} seit dem Start", mit_einheit(s.spitze))),
             hoehen(&s.proben, 0.5 * GB, |p| Some(p.speicher.belegt as f64)),
         ),
-        messkachel(mtm, ("brain.fill", Farbe::Tuerkis), "Neural Engine", speicher.map(|s| groesse(s.neural)), "Speicher der Modelle, zählt extra", hoehen(&s.proben, GB, |p| Some(p.speicher.neural as f64))),
+        messkachel(mtm, ("brain.fill", Farbe::Tuerkis), "Neural Engine", speicher.map(|s| groesse(s.neural)), &speicher.filter(|s| s.abrufbar > 0).map_or("Teil des Arbeitsspeichers".into(), |s| format!("Teil des Arbeitsspeichers, dazu {} freigebbar", mit_einheit(s.abrufbar))), hoehen(&s.proben, GB, |p| Some(p.speicher.neural as f64))),
         messkachel(mtm, ("cpu", Farbe::Blau), "Prozessor", p.and_then(|p| p.prozessor).map(|c| (format!("{c:.0}"), "%")), "100 % ist ein ganzer Kern", hoehen(&s.proben, 25.0, |p| p.prozessor)),
         messkachel(mtm, ("bolt.fill", Farbe::Orange), "Strom", p.and_then(|p| p.watt).map(|w| (komma(w, 2), "W")), "nur Prozessor, ohne Neural Engine", hoehen(&s.proben, 0.5, |p| p.watt)),
     ];

@@ -93,7 +93,7 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
 fn proben() -> Vec<Probe> {
     (0..PROBEN).map(|i| {
         let (an, zappelt) = ((50..75).contains(&i), (i as f64 * 1.7).sin());
-        let speicher = Speicher { belegt: if an { 614 << 20 } else { 290 << 20 }, spitze: 1900 << 20, neural: if (50..110).contains(&i) { 2553 << 20 } else { 600 << 20 } };
+        let speicher = Speicher { belegt: if (50..110).contains(&i) { 2621 << 20 } else { 290 << 20 }, spitze: 2628 << 20, neural: if (50..110).contains(&i) { 2080 << 20 } else { 0 }, abrufbar: if i < 110 { 0 } else { 2059 << 20 } };
         Probe { speicher, prozessor: (i > 0).then_some(if an { 38.0 + 9.0 * zappelt } else { 1.2 }), watt: (i > 0).then_some(if an { 1.4 + 0.3 * zappelt } else { 0.03 }) }
     }).collect()
 }

@@ -89,7 +89,7 @@ fn geschehen(z: &mut Zufall, s: &mut Stand) {
             s.eintraege = if z.zahl(8) == 0 { Err(z.text()) } else { Ok((0..n).map(|i| Eintrag { id: i.to_string(), text: z.text(), zeit: jetzt() - z.zahl(9_000_000) as f64 }).collect()) };
         }
         8 => {
-            let speicher = Speicher { belegt: z.0 >> z.zahl(64), spitze: z.0, neural: z.0 >> z.zahl(64) };
+            let speicher = Speicher { belegt: z.0 >> z.zahl(64), spitze: z.0, neural: z.0 >> z.zahl(64), abrufbar: z.0 >> z.zahl(64) };
             s.proben.push(Probe { speicher, prozessor: z.ja().then(|| z.zahl(2000) as f64), watt: z.ja().then(|| z.zahl(100) as f64) });
             s.modelle = [0, 1].map(|_| Modelllage { fenster: z.ja().then_some(35), laedt: z.ja(), ms: z.ja().then(|| z.zahl(100_000) as f64) });
             s.lage.bilanz = z.ja().then(|| Bilanz { ton: z.zahl(4000) as f64, fertig_ms: z.zahl(9000) as f64, verbrauch: z.ja().then(|| Verbrauch { rechenzeit: z.zahl(9000) as f64, joule: z.ja().then_some(12.0) }) });
