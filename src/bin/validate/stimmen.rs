@@ -74,11 +74,12 @@ const SAETZE: &[(&str, &str, &str)] = &[
 /// Länger als das größte Fenster des genauen Modells.
 const LANG: &str = "Heute möchte ich über die Planung für das kommende Jahr sprechen. Wir haben im letzten Quartal viele neue Kunden gewonnen. Trotzdem müssen wir sparsam bleiben, weil die Kosten gestiegen sind. Außerdem ziehen wir in ein größeres Büro am Stadtrand um. Dort gibt es genügend Parkplätze und eine Kantine. Die Verträge sind bereits unterschrieben. Bitte packt eure persönlichen Sachen rechtzeitig ein. Wer Fragen hat, meldet sich bei der Verwaltung. Der Umzug beginnt im Februar und dauert ungefähr zwei Wochen. In dieser Zeit arbeiten wir alle von zu Hause. Am Ende möchte ich mich bei allen für die gute Arbeit bedanken.";
 
-pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String> {
+/// Mit `nur` allein die Proben, deren Name so beginnt, und immer mit dem Text, wie ihn die Modelle hörten.
+pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> Result<(), String> {
     std::fs::create_dir_all(ordner).map_err(|e| e.to_string())?;
     let mut proben = Vec::new();
     for stimme in STIMMEN {
-        for &(name, gesprochen, soll) in SAETZE {
+        for &(name, gesprochen, soll) in SAETZE.iter().filter(|s| nur.is_empty() || nur.iter().any(|n| s.0.starts_with(n.as_str()))) {
             let datei = ordner.join(format!("{}-{name}.wav", stimme.split(' ').next().unwrap()));
             if !datei.exists() {
                 let text = gesprochen.replace('|', " [[slnc 400]] ");
@@ -126,6 +127,8 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String
             if ist != *soll {
                 *zahl += 1;
                 println!("{name}, {wer}:\n  soll {soll:?}\n  ist  {ist:?}\n  roh  {roh:?}");
+            } else if !nur.is_empty() {
+                println!("{name}, {wer}: gut\n  roh  {roh:?}");
             }
         }
     }
