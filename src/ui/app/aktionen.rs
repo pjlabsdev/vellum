@@ -31,6 +31,13 @@ fn erlaubt(k: Kombination) -> bool {
     k.zusatz & (ZUSATZ & !crate::einstellungen::UMSCHALT) != 0 || tastenname(k.taste).len() > 1 && tastenname(k.taste).starts_with('F')
 }
 
+/// ⌘ mit nur einem Zeichen gehört den Menüs der Apps. Als Kürzel ginge überall das Kopieren oder Sichern nicht mehr.
+fn gehoert_den_apps(k: Kombination) -> bool {
+    k.zusatz == crate::einstellungen::BEFEHL && tastenname(k.taste).chars().count() == 1
+}
+
+const FUER_APPS: &str = "⌘ mit nur einer Taste brauchen die Apps selbst, etwa ⌘C zum Kopieren. Nimm eine andere Kombination, zum Beispiel mit ⌥ oder ⌃.";
+
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
         let (glas, groesse) = (self.e.borrow().glas, self.e.borrow().groesse);
@@ -165,14 +172,10 @@ impl Haupt {
                 self.neu_zeichnen();
             }
             Aktion::VerlaufFuehren(an) => self.aendern(|e| e.verlauf = an),
-            Aktion::Aufbewahrung(t) => {
-                self.aendern(|e| e.aufbewahrung = t);
-                // Beim Laden fallen zu alte Einträge heraus.
-                let _ = self.speicher().laden(jetzt());
-            }
+            Aktion::Aufbewahrung(t) => self.aufbewahren(t),
             Aktion::VerlaufLoeschen => self.verlauf_loeschen(),
             Aktion::EintragLoeschen(id) => {
-                let _ = self.speicher().loeschen(&id, jetzt());
+                self.meldung.replace(self.speicher().loeschen(&id, jetzt()).err());
                 self.neu_zeichnen();
             }
             Aktion::KorrekturNeu(von, nach) => {
@@ -187,6 +190,32 @@ impl Haupt {
             }
             Aktion::KorrekturWeg(id) => self.aendern(|e| e.korrekturen.retain(|k| k.id != id)),
         }
+    }
+
+    /// Kürzer aufbewahren löscht sofort, was älter ist. Davor fragt Vellum, sonst wären die Diktate nach einem falschen Klick weg.
+    fn aufbewahren(&'static self, tage: u32) {
+        let ab = jetzt() - f64::from(tage) * 86_400.0;
+        let zu_alt = if tage == 0 { 0 } else { self.speicher().laden(jetzt()).map_or(0, |e| e.iter().filter(|e| e.zeit < ab).count()) };
+        if zu_alt > 0 {
+            let f = NSAlert::new(self.mtm);
+            f.setMessageText(&ns(&if zu_alt == 1 { "Ein älteres Diktat löschen?".into() } else { format!("{zu_alt} ältere Diktate löschen?") }));
+            f.setInformativeText(&ns("Sie sind älter als die neue Aufbewahrung. Das lässt sich nicht rückgängig machen."));
+            f.addButtonWithTitle(&ns("Abbrechen"));
+            f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
+            if f.runModal() != NSAlertSecondButtonReturn {
+                // Das Menü zeigt schon die neue Dauer, die Seite muss es zurückstellen.
+                if let Some(f) = self.fenster.get() {
+                    f.neu_bauen();
+                }
+                return self.neu_zeichnen();
+            }
+        }
+        self.aendern(|e| e.aufbewahrung = tage);
+        // Beim Laden fallen zu alte Einträge heraus.
+        if let Err(f) = self.speicher().laden(jetzt()) {
+            self.meldung.replace(Some(f));
+        }
+        self.neu_zeichnen();
     }
 
     pub(super) fn verlauf_loeschen(&'static self) {
@@ -270,6 +299,9 @@ impl Haupt {
             let k = Kombination { taste: ev.keyCode(), zusatz: ev.modifierFlags().0 as u64 & ZUSATZ };
             if k.taste == 53 {
                 self.kombination_fertig(None);
+            } else if gehoert_den_apps(k) {
+                self.meldung.replace(Some(FUER_APPS.into()));
+                self.neu_zeichnen();
             } else if erlaubt(k) {
                 self.kombination_fertig(Some(k));
             }
@@ -292,6 +324,9 @@ impl Haupt {
             unsafe { NSEvent::removeMonitor(&m) };
         }
         self.sperren().aktiv = self.aktiv.get();
+        if self.meldung.borrow().as_deref() == Some(FUER_APPS) {
+            self.meldung.replace(None);
+        }
         match k {
             Some(k) => self.aendern(|e| e.kombination = k),
             None => self.neu_zeichnen(),

@@ -129,7 +129,8 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path) -> Result<(), String
 }
 
 /// Ganze Diktate in Echtzeit, wie in der App: mitschreiben, Pausen, das genaue Modell am Ende, alles in ein eigenes Textfeld.
-/// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander oder `affe=SCHRITTE` für wildes Starten und Abbrechen.
+/// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander,
+/// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste oder `affe=SCHRITTE` für wildes Starten und Abbrechen.
 pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> Result<(), String> {
     let ablage = std::env::temp_dir().join(format!("vellum-diktate-{}", std::process::id()));
     std::fs::create_dir_all(&ablage).map_err(|e| e.to_string())?;
@@ -158,6 +159,23 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
             println!("{}", g.text);
             continue;
         }
+        if let Some((n, tsv)) = w.strip_prefix("satz=").and_then(|s| s.split_once(',')) {
+            let (mut falsch, mut woerter, mut ms) = (0, 0, Vec::new());
+            for (datei, soll) in super::satz(Path::new(tsv))?.iter().take(n.parse().unwrap_or(10)) {
+                let g = eines(&d, vellum::wav::lesen(&Path::new(tsv).with_extension("").join(datei))?, "", false)?;
+                let (s, i) = (normal(soll), normal(&g.text));
+                let f = abstand(&s, &i);
+                (falsch, woerter) = (falsch + f, woerter + s.len());
+                ms.push(g.ms);
+                println!("{datei}: {f} von {}, {}", s.len(), g.zeiten);
+                if f > 3 {
+                    println!("  soll {soll}\n  ist  {}", g.text);
+                }
+            }
+            ms.sort_by(f64::total_cmp);
+            println!("{} Diktate: {falsch} von {woerter} Wörtern anders ({:.2} %), fertig nach {:.0} ms im Mittel, höchstens {:.0}", ms.len(), 100.0 * falsch as f64 / woerter as f64, ms[ms.len() / 2], ms[ms.len() - 1]);
+            continue;
+        }
         if let Some(schritte) = w.strip_prefix("affe=").and_then(|s| s.parse::<usize>().ok()) {
             affe(&d, &dateien, schritte)?;
             continue;
@@ -182,6 +200,8 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
 struct Ergebnis {
     text: String,
     zeiten: String,
+    /// Vom Ende der Aufnahme bis zum fertigen Text.
+    ms: f64,
 }
 
 fn speicher() -> String {
@@ -205,10 +225,16 @@ fn eines(d: &Diktat, ton: Vec<f32>, vorher: &str, nur_anhaengen: bool) -> Result
     let (dauer, feld, versuche) = (ton.len() as f64 / 16_000.0, Probefeld::neu(vorher), d.lage().versuche);
     vorspielen(ton, feld.clone(), nur_anhaengen);
     d.start();
-    let (uhr, mut erstes) = (Instant::now(), None);
+    let (uhr, mut erstes, mut stand) = (Instant::now(), None, vorher.to_string());
+    let spur = std::env::var_os("VELLUM_SPUR").is_some();
     while uhr.elapsed().as_secs_f64() < dauer + 0.05 {
-        if erstes.is_none() && feld.text() != vorher {
-            erstes = Some(uhr.elapsed().as_secs_f64());
+        let jetzt = feld.text();
+        if jetzt != stand {
+            erstes.get_or_insert(uhr.elapsed().as_secs_f64());
+            if spur {
+                println!("    {:5.2} {jetzt:?}", uhr.elapsed().as_secs_f64());
+            }
+            stand = jetzt;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -221,15 +247,15 @@ fn eines(d: &Diktat, ton: Vec<f32>, vorher: &str, nur_anhaengen: bool) -> Result
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    let text = feld.text();
+    let (text, ms) = (feld.text(), uhr.elapsed().as_secs_f64() * 1000.0);
     let zeiten = format!(
         "{dauer:.1} s, erster Text nach {:.1} s, fertig {:.0} ms nach dem Ende, live gelöscht {geloescht} Zeichen, am Ende {}{}",
         erstes.unwrap_or(f64::NAN),
-        uhr.elapsed().as_secs_f64() * 1000.0,
+        ms,
         if vor_ende == text { "gleich" } else { "nachgebessert" },
         d.lage().hinweis.map_or(String::new(), |h| format!(", Hinweis: {h}"))
     );
-    Ok(Ergebnis { text, zeiten })
+    Ok(Ergebnis { text, zeiten, ms })
 }
 
 /// Startet, beendet und bricht ab, wann es gerade passt. Danach muss ein gewöhnliches Diktat gelingen.

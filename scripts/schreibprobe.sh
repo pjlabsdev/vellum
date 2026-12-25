@@ -4,9 +4,9 @@
 cd "${0:A:h}/.."
 app="$PWD/target.nosync/Vellum 2.app"
 o="$PWD/target.nosync/schreibprobe"; mkdir -p "$o"; rm -f "$o"/*(N)
-mit=$'Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz'
+mit=$'Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz Und noch ein Satz.'
 # In Terminals und ohne lesbares Feld darf nie ein Umbruch ankommen, er könnte etwas abschicken.
-ohne="Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf. Zweite Zeile Neuer Absatz"
+ohne="Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf. Zweite Zeile Neuer Absatz Und noch ein Satz."
 probe() { open -n -W -g --stderr "$o/fehler" "$app" --args --schreibprobe "$1" "$o/$2.txt"; cat "$o/$2.txt" "$o/fehler"; rm -f "$o/fehler"; }
 gleich() { [[ "$1" == "$soll" ]] && echo "  angekommen: genau gleich" || echo "  angekommen: ANDERS: $1"; }
 # Die Testseiten melden, was wirklich ankam: ein Textfeld, ein frei gestalteter Editor und ein Feld, das wie ein Browser-Terminal alles weiterreicht.
@@ -38,7 +38,8 @@ netz=$!; trap 'kill $netz 2>/dev/null' EXIT
 u=http://127.0.0.1:8931
 ruhe() { for i in {1..30}; do (( $(ioreg -c IOHIDSystem | awk '/HIDIdleTime/{print int($NF/1e9);exit}') >= 8 )) && return; sleep 1; done; echo "  (nicht ruhig)"; }
 for z in $@; do
-  case $z in terminal|*-weiter|firefox-*) soll=$ohne ;; *) soll=$mit ;; esac
+  # Ein Terminal im Browser zeigt sein Feld immer leer, dort schließt das zweite Diktat ohne Leerzeichen an.
+  case $z in *-weiter) soll=${ohne/Absatz Und/AbsatzUnd} ;; terminal|firefox-*) soll=$ohne ;; *) soll=$mit ;; esac
   rm -f "$o/web.txt"; ruhe
   case $z in
     terminal)

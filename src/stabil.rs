@@ -54,6 +54,14 @@ impl Stabil {
             neu.truncate(bestaetigt);
         }
         let da = &mut self.da;
+        // Das erste Wort springt gern zwischen groß und klein. Einmal groß, bleibt es groß, sonst würde jedes Mal alles neu geschrieben.
+        if let (Some(alt), Some(w)) = (da.first(), neu.first_mut())
+            && alt.starts_with(char::is_uppercase)
+            && w.starts_with(char::is_lowercase)
+            && alt.to_lowercase() == w.to_lowercase()
+        {
+            w.clone_from(alt);
+        }
         let n = da.len();
         let mut gleich = vorn_gleich(da, &neu, |a, b| kern(a) == kern(b));
         if gleich == n {
@@ -109,6 +117,19 @@ mod tests {
             assert_eq!(s.neu("Das ist antique und", 0, false), None);
         }
         assert_eq!(s.neu("Das ist antique und", 0, true).as_deref(), Some("Das ist antique und"));
+    }
+
+    #[test]
+    fn erstes_wort_bleibt_gross() {
+        let mut s = Stabil::default();
+        (0..2).for_each(|_| drop(s.neu("Können wir das", 0, true)));
+        assert_eq!(s.neu("können wir das Meeting", 0, true).as_deref(), Some("Können wir das Meeting"));
+        for _ in 0..5 {
+            assert_eq!(s.neu("können wir das Meeting", 0, true), None);
+        }
+        let mut s = Stabil::default();
+        (0..2).for_each(|_| drop(s.neu("können wir das", 0, true)));
+        assert_eq!((0..3).filter_map(|_| s.neu("Können wir das", 0, true)).collect::<Vec<_>>(), ["Können wir das"]);
     }
 
     #[test]
