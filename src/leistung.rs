@@ -13,8 +13,10 @@ pub struct Speicher {
     pub belegt: u64,
     /// Der höchste Stand von `belegt` seit dem Start.
     pub spitze: u64,
-    /// Modelle auf der Neural Engine. macOS zählt sie nicht zu `belegt`.
+    /// Der Teil von `belegt`, den die Modelle auf der Neural Engine brauchen.
     pub neural: u64,
+    /// Was von entladenen Modellen noch daliegt. macOS holt es sich bei Bedarf und zählt es nicht zu `belegt`.
+    pub abrufbar: u64,
 }
 
 /// Verbrauch seit dem Start von Vellum.
@@ -143,7 +145,8 @@ mod kern {
     const BELEGT: usize = 18;
     const SPITZE: usize = 21;
     /// Im Hauptspeicher und zusammengepresst.
-    const NEURAL: [usize; 2] = [40, 41];
+    const NEURAL: [usize; 2] = [38, 39];
+    const ABRUFBAR: [usize; 2] = [40, 41];
 
     /// `rusage_info_v6` hinter der Kennung von 16 Byte, in Feldern zu 8 Byte.
     const RUSAGE_INFO_V6: i32 = 6;
@@ -169,7 +172,8 @@ mod kern {
         let (mut f, mut n) = ([0u64; FELDER], 2 * FELDER as u32);
         // SAFETY: `n` nennt den Platz in `f` in Schritten zu 4 Byte, mehr schreibt macOS nicht.
         let r = unsafe { task_info(mach_task_self_, TASK_VM_INFO, f.as_mut_ptr().cast(), &mut n) };
-        (r == 0 && n >= 2 * FELDER as u32).then(|| Speicher { belegt: f[BELEGT], spitze: f[SPITZE].max(f[BELEGT]), neural: NEURAL.iter().map(|&i| f[i]).sum() })
+        let summe = |stellen: [usize; 2]| stellen.iter().map(|&i| f[i]).sum();
+        (r == 0 && n >= 2 * FELDER as u32).then(|| Speicher { belegt: f[BELEGT], spitze: f[SPITZE].max(f[BELEGT]), neural: summe(NEURAL), abrufbar: summe(ABRUFBAR) })
     }
 
     /// Sekunden je Schritt der Uhr, in der macOS Rechenzeit zählt.
