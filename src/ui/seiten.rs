@@ -327,8 +327,11 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
         1 => "1 Eintrag".into(),
         n => format!("{n} Einträge"),
     };
+    let ausgeben = listenknopf(mtm, h, tun, "Exportieren …", Aktion::WoerterbuchAusgeben);
+    ausgeben.setEnabled(!s.e.korrekturen.is_empty());
+    let tabelle = reihe(mtm, &[&listenknopf(mtm, h, tun, "Importieren …", Aktion::WoerterbuchEinlesen), &ausgeben], 6.0);
     let mut teile = vec![
-        kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", None),
+        kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", Some(&tabelle)),
         platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
     ];
     let zeilen: Teile = s.e.korrekturen.iter().map(|e| {

@@ -155,6 +155,25 @@ fn text_uebersteht_jede_aufbereitung() {
 
 /// Spielt Tasten, Menü und Diktat gegeneinander aus wie ein Affe an der Tastatur.
 #[test]
+fn woerterbuch_uebersteht_die_tabelle() {
+    viele(|z| {
+        let mut liste = Vec::new();
+        for _ in 0..z.zahl(6) {
+            let mut text = || (0..1 + z.zahl(5)).map(|_| z.aus(&["a", "ß", ";", ",", "\t", "\"", " ", "\n", "İ", "=", "Erkannt", "👋🏽"])).collect::<String>();
+            let _ = korrektur::anlegen(&mut liste, &text(), &text());
+        }
+        let mut neu = Vec::new();
+        let r = korrektur::einlesen(&mut neu, korrektur::als_tabelle(&liste).as_bytes());
+        assert_eq!(r.map_or(0, |e| e.neu), liste.len());
+        assert!(liste.iter().zip(&neu).all(|(a, b)| (&a.von, &a.nach) == (&b.von, &b.nach)));
+        // Beliebige Bytes stürzen nicht ab und verändern nichts, was schon da ist.
+        let roh: Vec<u8> = (0..z.zahl(40)).map(|_| z.aus(&[b'a', b'b', b';', b',', b'"', b'\n', b'\r', b'\t', 0xFF, 0xFE, 0xEF, 0xBB, 0xBF, 0])).collect();
+        let _ = korrektur::einlesen(&mut neu, &roh);
+        assert!(neu.len() >= liste.len() && liste.iter().zip(&neu).all(|(a, b)| a.nach == b.nach));
+    });
+}
+
+#[test]
 fn tasten_lassen_das_mikrofon_nie_an() {
     viele(|z| {
         let k = Kombination { taste: 6, zusatz: WAHL };
