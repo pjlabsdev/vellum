@@ -1,0 +1,112 @@
+# Prüft jede Änderung und baut die App. Sobald ein Release veröffentlicht wird, hängt derselbe Ablauf die fertige Vellum.dmg daran.
+# Der Name trägt keine Version, darum zeigt https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg immer auf die neueste.
+name: Paket
+on:
+  push:
+    branches: [main]
+  pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release, an das die App gehängt wird (z. B. v2.1.9)"
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: paket-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+env:
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --lib --locked
+  paket:
+    needs: tests
+    # Dasselbe SDK wie beim Bau auf dem eigenen Mac: Mit einem älteren zeichnet macOS die Oberfläche anders.
+    runs-on: xcode-27
+    timeout-minutes: 60
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TAG || github.sha }}
+      - name: Version prüfen
+        if: env.TAG != ''
+        run: grep -qx "version = \"${TAG#v}\"" Cargo.toml || { echo "Cargo.toml nennt eine andere Version als $TAG"; exit 1; }
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - name: Clippy
+        if: env.TAG == ''
+        run: cargo clippy --all-targets --locked -- -D warnings
+      - name: Tests auf dem Mac
+        run: cargo test --release --lib --locked
+      # Beim Release der feste Schlüssel, sonst einer, den es nur in diesem Lauf gibt.
+      - name: Signatur
+        env:
+          P12: ${{ env.TAG != '' && secrets.SIGNATUR_P12 || '' }}
+          KENNWORT: ${{ env.TAG != '' && secrets.SIGNATUR_KENNWORT || '' }}
+        run: |
+          umask 077
+          O="$RUNNER_TEMP/signatur"
+          if [ -n "$TAG" ]; then
+            [ -n "$P12" ] || { echo "Der Schlüssel fehlt, siehe scripts/signatur.sh"; exit 1; }
+            mkdir -p "$O"
+            printf %s "$P12" | base64 -D > "$O/signatur.p12"
+            printf %s "$KENNWORT" > "$O/kennwort"
+          else
+            scripts/signatur.sh erzeugen "$O"
+          fi
+          K="$RUNNER_TEMP/vellum.keychain-db"
+          W=$(openssl rand -hex 16)
+          security create-keychain -p "$W" "$K"
+          security set-keychain-settings -lut 3600 "$K"
+          security unlock-keychain -p "$W" "$K"
+          security import "$O/signatur.p12" -k "$K" -P "$(cat "$O/kennwort")" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$W" "$K" > /dev/null
+          security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+          rm -rf "$O"
+          echo "SCHLUESSELBUND=$K" >> "$GITHUB_ENV"
+      - name: App und .dmg bauen
+        run: |
+          export BAU=$(TZ=Europe/Vienna git log -1 --format=%cd --date=format-local:%Y%m%d.%H%M)
+          scripts/paket.sh "PJ Labs Vellum"
+          cd target.nosync && shasum -a 256 Vellum.dmg | tee SHA256SUMS.txt
+      - name: Paket prüfen
+        run: |
+          M="$RUNNER_TEMP/abbild"
+          hdiutil attach -readonly -nobrowse -mountpoint "$M" target.nosync/Vellum.dmg > /dev/null
+          APP="$M/Vellum 2.app"
+          codesign --verify --strict "$APP"
+          codesign -d -r- "$APP" 2>&1 | grep 'identifier "de.pjlabs.vellum2" and certificate leaf'
+          lipo -archs "$APP/Contents/MacOS/vellum" | grep -x arm64
+          otool -l "$APP/Contents/MacOS/vellum" | grep -A3 LC_BUILD_VERSION
+          plutil -p "$APP/Contents/Info.plist" | grep -E 'Version'
+          hdiutil detach "$M" > /dev/null
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Vellum
+          path: |
+            target.nosync/Vellum.dmg
+            target.nosync/SHA256SUMS.txt
+      - name: An das Release hängen
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" target.nosync/Vellum.dmg target.nosync/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+      - name: Schlüssel entfernen
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/vellum.keychain-db" || true

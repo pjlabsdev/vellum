@@ -18,7 +18,7 @@ Models and test data are not part of this repository. The app downloads its mode
 
 Requirements: a Mac with Apple Silicon (M1 or later) and macOS 15 or later. Intel Macs are not supported. Vellum has been tested on one Mac so far, an M5 with macOS 27.3. The interface is in German and the models are chosen and measured for German.
 
-1. Download the `.dmg` from [Releases](https://github.com/pjlabsdev/vellum/releases) and drag Vellum 2 to Applications.
+1. Download [Vellum.dmg](https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg) and drag Vellum 2 to Applications.
 2. The app is not notarized by Apple, so macOS blocks the first start. Open it once, then go to System Settings, Privacy & Security, scroll down and click **Open Anyway**.
 3. Click the Vellum icon in the menu bar, allow the microphone and typing into other apps, and load the models: 632 MB for live text, 1.7 GB for the accurate text, 1.1 GB for correction.
 
@@ -33,6 +33,8 @@ scripts/paket.sh NAME     # the same as a .dmg, signed with the certificate NAME
 ```
 
 `scripts/hole_daten.sh` fetches the models and the FLEURS German test set into `daten.nosync/` for development. Create that folder first.
+
+GitHub Actions tests every change and builds the app (`.github/workflows/paket.yml`). Publishing a release attaches `Vellum.dmg` to it. Releases are signed with a fixed self-signed certificate, so macOS keeps the permissions across updates.
 
 ## Layout
 
