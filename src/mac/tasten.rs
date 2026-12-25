@@ -35,6 +35,16 @@ pub fn auch_live(kennung: &str) -> bool {
 /// dahinter, und das nächste Diktat braucht ein Leerzeichen.
 static ZULETZT: Mutex<Option<(i32, u64, char)>> = Mutex::new(None);
 
+fn merken(pid: i32, text: &str) {
+    *ZULETZT.lock().unwrap_or_else(|e| e.into_inner()) = text.chars().last().map(|z| (pid, fremde_tasten(), z));
+}
+
+/// Das letzte getippte Zeichen, wenn in dieser App seither niemand sonst eine Taste gedrückt hat.
+pub(super) fn zuletzt(von: i32) -> Option<char> {
+    let (pid, tasten, zeichen) = (*ZULETZT.lock().unwrap_or_else(|e| e.into_inner()))?;
+    ((pid, tasten) == (von, fremde_tasten())).then_some(zeichen)
+}
+
 pub struct Tasten {
     pid: i32,
     anwendung: CFRetained<AXUIElement>,
@@ -54,6 +64,9 @@ impl Tasten {
         let anwendung = unsafe { AXUIElement::new_application(pid) };
         unsafe { anwendung.set_messaging_timeout(1.0) };
         let fenster = als::<AXUIElement>(&anwendung, "AXFocusedWindow");
+        if !schon.is_empty() {
+            merken(pid, schon);
+        }
         Self { pid, anwendung, fenster, tasten: live.then(fremde_tasten), stand: nur_text(schon), umbruch: Umbruch::Nie, schliesst_an: true }
     }
 
@@ -101,8 +114,7 @@ impl Zielfeld for Tasten {
     }
 
     fn davor(&mut self, _: &Stand) -> Option<char> {
-        let (pid, tasten, zeichen) = (*ZULETZT.lock().unwrap_or_else(|e| e.into_inner()))?;
-        (self.schliesst_an && (pid, tasten) == (self.pid, fremde_tasten())).then_some(zeichen)
+        zuletzt(self.pid).filter(|_| self.schliesst_an)
     }
 
     fn mehrzeilig(&self) -> bool {
@@ -128,8 +140,7 @@ impl Zielfeld for Tasten {
             tippen_in_stuecken(self.pid, &harmlos(zeile), || true)?;
         }
         self.stand = soll.clone();
-        let letztes = String::from_utf16_lossy(&soll.text).chars().last();
-        *ZULETZT.lock().unwrap_or_else(|e| e.into_inner()) = letztes.map(|z| (self.pid, fremde_tasten(), z));
+        merken(self.pid, &String::from_utf16_lossy(&soll.text));
         Ok(())
     }
 }
