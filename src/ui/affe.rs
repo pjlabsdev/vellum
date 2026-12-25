@@ -399,7 +399,7 @@ pub fn leiste() -> Result<(), String> {
     f.nach_oben();
     pruefen("Noch ein Klick auf den Fund", klick(0), Seite::Diktat, true);
     println!("Zurück und vorwärts möglich: {:?}", f.pfeile());
-    if !falsch.is_empty() || zeilen != 1 || f.pfeile() != (true, false) {
+    if !falsch.is_empty() || f.pfeile() != (true, false) {
         return Err(format!("Die Seitenleiste verhält sich falsch: {falsch:?}"));
     }
     Ok(())

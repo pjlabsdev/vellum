@@ -66,7 +66,7 @@ fn schlicht(t: &str) -> String {
     t.to_lowercase().chars().filter(|z| !('\u{300}'..='\u{36f}').contains(z)).map(|z| match z { 'ä' => 'a', 'ö' => 'o', 'ü' => 'u', z => z }).collect::<String>().replace('ß', "ss")
 }
 
-/// Treffer im Namen zuerst, danach über Stichworte. Mehrere Wörter müssen alle vorkommen.
+/// Treffer am Anfang eines Wortes im Namen zuerst, dann mitten darin, danach über Stichworte. Mehrere Wörter müssen alle vorkommen.
 fn finden(suche: &str) -> Vec<&'static Fund> {
     let suche = schlicht(suche);
     let teile: Vec<&str> = suche.split_whitespace().collect();
@@ -75,7 +75,11 @@ fn finden(suche: &str) -> Vec<&'static Fund> {
         let alles = schlicht(&format!("{} {}", f.titel, f.worte));
         teile.iter().all(|t| alles.contains(t))
     }).collect();
-    da.sort_by_key(|f| !schlicht(f.titel).contains(erstes));
+    // Sonst stünde bei „glas“ das „weglassen“ vor dem Glas.
+    da.sort_by_key(|f| {
+        let titel = schlicht(f.titel);
+        if titel.split(' ').any(|w| w.starts_with(erstes)) { 0 } else { 2 - titel.contains(erstes) as usize }
+    });
     da
 }
 
@@ -493,6 +497,7 @@ mod tests {
             assert_eq!(finden(name).first().map(|f| f.seite), Some(seite), "{name}");
         }
         assert_eq!(titel("MILCHGLAS"), ["Glas der Pille"]);
+        assert_eq!(titel("glas"), ["Glas der Pille", "Füllwörter weglassen"]);
         assert_eq!(titel("  lösch  modell "), ["Schnelles Modell", "Genaues Modell"]);
         assert_eq!(titel("grosse")[0], "Größe der Pille");
         assert_eq!(titel("u\u{308}bersicht"), ["Übersicht"]);
