@@ -105,9 +105,20 @@ impl Haupt {
             }
             Aktion::Kopieren(t) => {
                 let p = NSPasteboard::generalPasteboard();
-                p.clearContents();
+                let merken = self.e.borrow().verlauf;
+                if merken {
+                    p.clearContents();
+                } else {
+                    // Nicht auf andere Geräte, und Programme, die Kopiertes sammeln, sollen es auslassen (nspasteboard.org).
+                    p.prepareForNewContentsWithOptions(NSPasteboardContentsOptions::CurrentHostOnly);
+                    p.setString_forType(&ns(""), &ns("org.nspasteboard.ConcealedType"));
+                }
                 // SAFETY: Konstante von AppKit.
                 p.setString_forType(&ns(&t), unsafe { NSPasteboardTypeString });
+                if !merken {
+                    self.diktat.kopiert(&t);
+                    self.neu_zeichnen();
+                }
             }
             Aktion::Seite(seite) if self.pop.isShown() => {
                 self.meldung.take();

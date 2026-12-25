@@ -92,7 +92,9 @@ jobs:
           hdiutil attach -readonly -nobrowse -mountpoint "$M" target.nosync/Vellum.dmg > /dev/null
           APP="$M/Vellum 2.app"
           codesign --verify --strict "$APP"
-          codesign -d -r- "$APP" 2>&1 | grep 'identifier "de.pjlabs.vellum2" and certificate leaf'
+          codesign -d -r- "$APP" 2>&1 | tee "$RUNNER_TEMP/regel"
+          # Hängt die Signatur nur am Inhalt (cdhash), vergisst macOS die Freigaben mit jedem Update.
+          grep -qE 'identifier "de.pjlabs.vellum2" and certificate (leaf|root) = H' "$RUNNER_TEMP/regel"
           lipo -archs "$APP/Contents/MacOS/vellum" | grep -x arm64
           otool -l "$APP/Contents/MacOS/vellum" | grep -A3 LC_BUILD_VERSION
           plutil -p "$APP/Contents/Info.plist" | grep -E 'Version'

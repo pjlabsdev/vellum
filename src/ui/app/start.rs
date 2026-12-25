@@ -93,6 +93,8 @@ fn aufbauen(mtm: MainThreadMarker) {
 }
 
 pub fn starten() {
+    // Die Meldung von Rust selbst kann Text aus dem Diktat enthalten, der Ort genügt.
+    std::panic::set_hook(Box::new(|p| eprintln!("Vellum bricht ab: {}", p.location().map_or_else(String::new, ToString::to_string))));
     let mtm = MainThreadMarker::new().expect("läuft auf dem Hauptfaden");
     let andere = NSRunningApplication::runningApplicationsWithBundleIdentifier(&ns(KENNUNG));
     let ich = std::process::id() as i32;

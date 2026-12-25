@@ -16,7 +16,7 @@ use std::path::Path;
 use std::rc::Rc;
 
 fn stand(zustand: Zustand) -> Stand {
-    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erkennung_ms: None, ton: None, seit: None };
+    let lage = Lage { zustand, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, ton: None, seit: None };
     Stand {
         seite: Seite::Uebersicht,
         fassung: "2.1.1 (20261224.2120)".into(),
@@ -53,11 +53,13 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
     (fertig.lage.text, fertig.lage.erkennung_ms) = (beispiel.into(), Some(48.0));
     let mut warnt = fertig.clone();
     warnt.lage.hinweis = Some("Kein Textfeld ausgewählt. Der Text bleibt hier und lässt sich kopieren.".into());
+    let mut wartet = warnt.clone();
+    (wartet.e.verlauf, wartet.lage.nicht_eingefuegt) = (false, true);
     let mut aus = stand(Zustand::Bereit);
     aus.aktiv = false;
 
     let mut ansichten: Vec<(&'static str, Retained<NSView>)> = Vec::new();
-    for (name, s) in [("popover-erster-start", &erster), ("popover-laden", &laden), ("popover-aufnahme", &nimmt), ("popover-bereit", &fertig), ("popover-hinweis", &warnt), ("popover-aus", &aus)] {
+    for (name, s) in [("popover-erster-start", &erster), ("popover-laden", &laden), ("popover-aufnahme", &nimmt), ("popover-bereit", &fertig), ("popover-hinweis", &warnt), ("popover-wartet", &wartet), ("popover-aus", &aus)] {
         ansichten.push((name, popover::bauen(mtm, h, s, &tun)));
     }
     let mut e = stand(Zustand::Bereit);
@@ -66,6 +68,9 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
         e.seite = seite;
         ansichten.push((name, popover::bauen(mtm, h, &e, &tun)));
     }
+    e.e.verlauf = false;
+    e.seite = Seite::Einstellungen;
+    ansichten.push(("seite-einstellungen-ohne-merken", popover::bauen(mtm, h, &e, &tun)));
     let mut ohne = stand(Zustand::Bereit);
     (ohne.korrekturmodell, ohne.genaues_modell) = (false, false);
     ohne.nimmt_kombination_auf = Some(super::Wofuer::Auswahl);

@@ -154,7 +154,7 @@ pub fn einstellungen(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) ->
     let verlauf = platte(
         mtm,
         &[
-            &schalterzeile(mtm, h, tun, ("clock.fill", Farbe::Orange), ("Diktate merken", "Verschlüsselt auf diesem Mac"), s.e.verlauf, Aktion::VerlaufFuehren),
+            &schalterzeile(mtm, h, tun, ("clock.fill", Farbe::Orange), ("Diktate merken", if s.e.verlauf { "Verschlüsselt auf diesem Mac" } else { "Nach dem Einfügen bleibt nichts zurück" }), s.e.verlauf, Aktion::VerlaufFuehren),
             &zeile(mtm, ("calendar", Farbe::Blau), ("Aufbewahren", "Ältere Diktate löscht Vellum selbst"), Some((&wahl, 100.0))),
         ],
     );

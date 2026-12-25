@@ -152,7 +152,12 @@ fn textfeld(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained
     let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
     let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
     k.setControlSize(NSControlSize::Small);
-    let kopf = text(mtm, if s.lage.zustand == Zustand::Aufnahme { "Live-Text" } else { "Letztes Diktat" }, Schrift::Klein, true);
+    let kopf = match s.lage.zustand {
+        Zustand::Aufnahme => "Live-Text",
+        Zustand::Bereit if !s.e.verlauf => "Bleibt nur bis zum Kopieren",
+        _ => "Letztes Diktat",
+    };
+    let kopf = text(mtm, kopf, Schrift::Klein, true);
     let oben = reihe(mtm, &[&kopf, &luft(mtm), &k], 8.0);
     Flaeche::neu(mtm, Fuellung::Kachel, 14.0).mit(&volle_spalte(mtm, &[&oben, &t], 6.0), 10.0, 12.0, 10.0)
 }
