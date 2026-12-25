@@ -31,6 +31,13 @@ fn erlaubt(k: Kombination) -> bool {
     k.zusatz & (ZUSATZ & !crate::einstellungen::UMSCHALT) != 0 || tastenname(k.taste).len() > 1 && tastenname(k.taste).starts_with('F')
 }
 
+/// ⌘ mit nur einem Zeichen gehört den Menüs der Apps. Als Kürzel ginge überall das Kopieren oder Sichern nicht mehr.
+fn gehoert_den_apps(k: Kombination) -> bool {
+    k.zusatz == crate::einstellungen::BEFEHL && tastenname(k.taste).chars().count() == 1
+}
+
+const FUER_APPS: &str = "⌘ mit nur einer Taste brauchen die Apps selbst, etwa ⌘C zum Kopieren. Nimm eine andere Kombination, zum Beispiel mit ⌥ oder ⌃.";
+
 impl Haupt {
     pub(super) fn hud_zeigen(&'static self, b: Bild) {
         let (glas, groesse) = (self.e.borrow().glas, self.e.borrow().groesse);
@@ -292,6 +299,9 @@ impl Haupt {
             let k = Kombination { taste: ev.keyCode(), zusatz: ev.modifierFlags().0 as u64 & ZUSATZ };
             if k.taste == 53 {
                 self.kombination_fertig(None);
+            } else if gehoert_den_apps(k) {
+                self.meldung.replace(Some(FUER_APPS.into()));
+                self.neu_zeichnen();
             } else if erlaubt(k) {
                 self.kombination_fertig(Some(k));
             }
@@ -314,6 +324,9 @@ impl Haupt {
             unsafe { NSEvent::removeMonitor(&m) };
         }
         self.sperren().aktiv = self.aktiv.get();
+        if self.meldung.borrow().as_deref() == Some(FUER_APPS) {
+            self.meldung.replace(None);
+        }
         match k {
             Some(k) => self.aendern(|e| e.kombination = k),
             None => self.neu_zeichnen(),
