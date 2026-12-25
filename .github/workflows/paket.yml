@@ -33,8 +33,9 @@ jobs:
       - run: cargo test --lib --locked
   paket:
     needs: tests
-    # Dasselbe SDK wie beim Bau auf dem eigenen Mac: Mit einem älteren zeichnet macOS die Oberfläche anders.
-    runs-on: xcode-27
+    # Intel-Maschine, gebaut wird für Apple-Chips: Für die Maschinen mit Apple-Chip teilte GitHub am 25.12.2026 in 15 Minuten keinen
+    # Rechner zu. Nicht älter als macOS 26, sonst zeichnet macOS die Oberfläche im alten Stil.
+    runs-on: macos-26-intel
     timeout-minutes: 60
     permissions:
       contents: write
@@ -52,9 +53,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Clippy
         if: env.TAG == ''
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests auf dem Mac
-        run: cargo test --release --lib --locked
+        run: cargo clippy --target aarch64-apple-darwin --all-targets --locked -- -D warnings
       # Beim Release der feste Schlüssel, sonst einer, den es nur in diesem Lauf gibt.
       - name: Signatur
         env:

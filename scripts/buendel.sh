@@ -4,12 +4,13 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 # Ohne das stünde der Benutzerordner dessen, der baut, im Programm.
 export RUSTFLAGS="--remap-path-prefix=$HOME=~"
-nice cargo build --release --locked --bin vellum
+ZIEL=aarch64-apple-darwin
+nice cargo build --release --locked --target $ZIEL --bin vellum
 Z=target.nosync
 APP="$Z/Vellum 2.app"
 V=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 rm -rf "$APP" && mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$Z/release/vellum" "$APP/Contents/MacOS/"
+cp $Z/$ZIEL/release/vellum "$APP/Contents/MacOS/"
 # Die Baunummer steht in der App ganz unten im Fenster. So ist zu sehen, welche Fassung läuft.
 BAU=${BAU:-$(date +%Y%m%d.%H%M)}
 sed -e "s/BAUNUMMER/$BAU/g" -e "s/VERSION/$V/g" mac/Info.plist > "$APP/Contents/Info.plist"
