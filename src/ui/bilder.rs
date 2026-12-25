@@ -27,14 +27,11 @@ fn stand(zustand: Zustand) -> Stand {
         e: Einstellungen::default(),
         aktiv: true,
         kombination: "⌥Y".into(),
-        auswahl_kombination: "⌥⇧Y".into(),
-        nimmt_kombination_auf: None,
+        nimmt_kombination_auf: false,
         mikrofon: Freigabe::Erteilt,
         bedienungshilfen: true,
         anmeldung: false,
         laedt_modell: None,
-        korrekturmodell: true,
-        laedt_korrekturmodell: None,
         genaues_modell: true,
         laedt_genaues_modell: None,
         meldung: None,
@@ -61,15 +58,14 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-uebersicht", Seite::Uebersicht, &|s| (s.lage.text, s.lage.erkennung_ms) = (BEISPIEL.into(), Some(48.0)));
     dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
     dazu("seite-diktat", Seite::Diktat, &|_| {});
-    dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (Some(super::Wofuer::Diktat), false));
+    dazu("seite-diktat-nimmt-auf", Seite::Diktat, &|s| (s.nimmt_kombination_auf, s.genaues_modell) = (true, false));
     dazu("seite-verlauf", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.to_vec()));
     dazu("seite-verlauf-lang", Seite::Verlauf, &|s| s.eintraege = Ok(eintraege.iter().cycle().take(12).cloned().collect()));
     dazu("seite-verlauf-suche", Seite::Verlauf, &|s| (s.eintraege, s.suche) = (Ok(eintraege.to_vec()), "Birne".into()));
     dazu("seite-verlauf-ohne-merken", Seite::Verlauf, &|s| s.e.verlauf = false);
     dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
-    dazu("seite-korrektur", Seite::Korrektur, &|_| {});
     dazu("seite-modelle", Seite::Modelle, &|_| {});
-    dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell, s.korrekturmodell) = (false, Some(0.42), false));
+    dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
     dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));
     alle

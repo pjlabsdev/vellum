@@ -11,8 +11,8 @@ use std::time::Duration;
 
 /// Ein Modell: Herkunft und Liste, zeilenweise Größe, SHA-256, Name.
 pub struct Paket {
-    pub(super) quelle: &'static str,
-    pub(super) liste: &'static str,
+    quelle: &'static str,
+    liste: &'static str,
 }
 
 pub const SPRACHE: Paket = Paket {
@@ -23,11 +23,6 @@ pub const SPRACHE: Paket = Paket {
 pub const GENAU: Paket = Paket {
     quelle: "https://huggingface.co/PJlabs/cohere-transcribe-2.0-coreml-6bit/resolve/e6e51df892e1ba45791843d364a0aee79e781150/",
     liste: include_str!("../../daten/cohere-2.liste"),
-};
-/// Das eigene Korrekturmodell von PJ Labs, dieselbe Fassung wie in Vellum 1.
-pub const KORREKTUR: Paket = Paket {
-    quelle: "https://huggingface.co/PJlabs/vellum-de-local/resolve/main/correction-t5-onnx/",
-    liste: include_str!("../../daten/korrektur-deutsch.liste"),
 };
 
 impl Paket {
@@ -49,21 +44,6 @@ fn pruefsumme(p: &Path) -> Result<String, String> {
         }
         h.update(&puffer[..n]);
     }
-}
-
-/// Kopiert ein schon vorhandenes Paket nach `ordner`. Jede Datei wird geprüft wie nach dem Laden, `von` bleibt unverändert.
-pub fn uebernehmen(paket: &Paket, von: &Path, ordner: &Path) -> Result<(), String> {
-    for (_, summe, name) in paket.dateien() {
-        let (teil, ziel) = (ordner.join(format!("{name}.teil")), ordner.join(name));
-        crate::dateien::ordner(ziel.parent().ok_or("Pfad ohne Ordner")?)?;
-        fs::copy(von.join(name), &teil).map_err(|e| format!("{name}: {e}"))?;
-        if pruefsumme(&teil)? != summe {
-            let _ = fs::remove_file(&teil);
-            return Err(format!("{name} ist eine andere Fassung."));
-        }
-        fs::rename(&teil, &ziel).map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 /// Lädt alles nach `ordner` und meldet den Anteil von 0 bis 1.
@@ -125,8 +105,6 @@ fn laden(url: &str, ziel: &Path, stand: impl Fn(u64)) -> Result<(), String> {
 mod tests {
     #[test]
     fn liste_ist_vollstaendig() {
-        let namen: Vec<_> = super::KORREKTUR.dateien().collect();
-        assert!(crate::verbesserer::TEILE.iter().all(|t| namen.iter().any(|d| d.2 == *t && d.0 > 0 && d.1.len() == 64)));
         let namen: Vec<_> = super::GENAU.dateien().collect();
         assert!(super::super::genau::TEILE.iter().all(|t| namen.iter().any(|d| d.2.starts_with(t) && d.0 > 0 && d.1.len() == 64)));
         let namen: Vec<_> = super::SPRACHE.dateien().collect();
