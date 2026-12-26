@@ -365,9 +365,23 @@ struct Rueckwaerts<'a> {
     ende: usize,
 }
 
+impl Rueckwaerts<'_> {
+    fn mal(&self, mal: usize, code: u16, zusatz: CGEventFlags) -> bool {
+        self.feld.noch_da() && (0..mal).all(|_| taste(self.feld.pid, code, zusatz).is_ok())
+    }
+}
+
 impl Tastatur for Rueckwaerts<'_> {
     fn druecken(&mut self, mal: usize) -> bool {
-        self.feld.noch_da() && (0..mal).all(|_| taste(self.feld.pid, LINKS, CGEventFlags::MaskShift).is_ok())
+        self.mal(mal, LINKS, CGEventFlags::MaskShift)
+    }
+
+    fn springen(&mut self, mal: usize) -> bool {
+        self.mal(mal, LINKS, CGEventFlags::MaskShift | CGEventFlags::MaskAlternate)
+    }
+
+    fn zurueck(&mut self, mal: usize) -> bool {
+        self.mal(mal, RECHTS, CGEventFlags::MaskShift)
     }
 
     fn markiert(&mut self) -> Option<usize> {
@@ -408,10 +422,8 @@ impl Zielfeld for FremdesFeld {
             if da != ab + laenge {
                 return false;
             }
-            // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, gehen viele auf einmal.
-            let einfach = |u: &u16| matches!(*u, 0x20..0x7F | 0xA1..0x300 | 0x2010..0x2028 | 0x20AC);
-            let einfach = inhalt(&self.feld).is_some_and(|t| t.get(ab..da).is_some_and(|t| t.iter().all(einfach)));
-            let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, laenge, einfach, STOCKEN);
+            let Some(t) = inhalt(&self.feld).filter(|t| t.len() >= da) else { return false };
+            let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, &t[ab..da], STOCKEN);
             // Bliebe etwas markiert, löschte die nächste Taste es. Pfeil rechts setzt die Schreibmarke wieder ans Ende.
             if !gut && self.noch_da() && auswahl(&self.feld).is_some_and(|(a, l)| l > 0 && a + l == da) {
                 let _ = taste(self.pid, RECHTS, CGEventFlags(0));

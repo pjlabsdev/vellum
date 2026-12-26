@@ -99,13 +99,15 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
     if kennung == TERMINAL { wechsel(b, z.pid) } else { Ok(()) }
 }
 
-/// Ein langes Diktat, bei dem sich am Ende das erste Wort ändert. In einem Webeditor muss dafür alles markiert und neu geschrieben werden.
+/// Ein langes Diktat, bei dem sich am Ende etwas weit vorn ändert. In einem Webeditor muss dafür alles dahinter markiert und neu
+/// geschrieben werden. Mit Emoji und Zahlen darin zählen Wörter und Zeichen anders.
 fn lang(b: &mut String, kennung: &str, s: &mut Sitzung<Box<dyn Zielfeld>>) -> Result<(), String> {
     let rest = " schreiben wir einen ziemlich langen Text über Übungen, Größen und Straßen, so wie er beim Reden entsteht.".repeat(12);
     let mut zeiten = Vec::new();
-    for anfang in ["Zuerst", "Zuletzt", "Zuerst"] {
+    let heikel = rest.replacen("ziemlich langen Text", "0,190 m langen 👋 E-Mail-Text (geht's?) um 12:30 Uhr", 3);
+    for t in ["Zuerst", "Zuletzt", "Zuerst"].map(|a| format!("{a}{rest}")).into_iter().chain(["Zuletzt", "Zuerst"].map(|a| format!("{a}{heikel}"))) {
         let uhr = Instant::now();
-        s.setzen(&format!("{anfang}{rest}")).map_err(|e| format!("langer Text: {e:?}"))?;
+        s.setzen(&t).map_err(|e| format!("langer Text: {e:?}"))?;
         zeiten.push(format!("{:.0}", uhr.elapsed().as_secs_f64() * 1000.0));
     }
     let _ = writeln!(b, "{kennung}: {} Zeichen ganz neu geschrieben, ms {}", rest.chars().count(), zeiten.join(" "));
