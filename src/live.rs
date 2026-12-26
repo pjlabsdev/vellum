@@ -380,7 +380,7 @@ impl<F: Zielfeld> Sitzung<F> {
             // Ein frei gestalteter Editor behält einen Umbruch hinter der Schreibmarke zurück. Er gehört dann zum Feld.
             let weniger = self.dazwischen(&s).zip(vorher).is_some_and(|(n, v)| n < v);
             if s == self.erwartet || weniger && (s.ab, s.laenge) == (self.erwartet.ab, 0) {
-                self.uebrig = s.text.len() - self.erwartet.text.len() + self.uebrig;
+                self.uebrig += s.text.len() - self.erwartet.text.len();
                 self.erwartet = s;
                 return Ok(());
             }
