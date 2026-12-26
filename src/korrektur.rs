@@ -78,10 +78,12 @@ fn gut(t: &str) -> bool {
     !t.is_empty() && t.chars().count() <= LAENGE && !t.contains(['\n', '\r', '\u{2028}', '\u{2029}'])
 }
 
+/// Bleibt `von` leer, ist es ein Wort, auf das Vellum beim Zuhören achten soll.
 pub fn anlegen(liste: &mut Vec<Korrektur>, von: &str, nach: &str) -> Result<(), &'static str> {
     let (von, nach) = (von.trim(), nach.trim());
+    let von = if von.is_empty() { nach } else { von };
     if !gut(von) || !gut(nach) {
-        return Err("Bitte zwei einzeilige Texte mit jeweils 1 bis 200 Zeichen eingeben.");
+        return Err("Bitte gib das Wort ein, wie es geschrieben wird, in einer Zeile und mit höchstens 200 Zeichen.");
     }
     if liste.len() >= HOECHSTENS {
         return Err("Das Wörterbuch enthält bereits 100 Einträge.");
@@ -261,8 +263,11 @@ mod tests {
         let mut l = liste(&[("Größe", "x")]);
         assert!(anlegen(&mut l, " größe ", "y").is_err());
         assert!(anlegen(&mut l, "a\nb", "y").is_err());
-        assert!(anlegen(&mut l, "  ", "y").is_err());
+        assert!(anlegen(&mut l, "  ", " ").is_err());
         assert_eq!(l.len(), 1);
+        // Nur ein Wort, ohne zu wissen, was Vellum stattdessen versteht.
+        anlegen(&mut l, "", "Vellum").unwrap();
+        assert_eq!(anwenden(&l, "Das ist vellum."), "Das ist Vellum.");
     }
 
     fn paare(l: &[Korrektur]) -> Vec<(&str, &str)> {

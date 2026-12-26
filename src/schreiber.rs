@@ -72,6 +72,79 @@ struct Stift<'a> {
     durchgaenge: usize,
 }
 
+/// So viele Stücke hinter einer anderen Stelle zählen beim Vergleichen noch mit. Danach schreibt das Modell in beiden Fassungen gleich weiter.
+const NACHHALL: usize = 4;
+
+/// Ein geschriebener Text, zu dem das Modell noch weiß, was es gehört hat.
+pub struct Schrift<'a> {
+    pub ids: Vec<u32>,
+    stift: Stift<'a>,
+    /// Vorspann, Text und Ende.
+    alles: Vec<u32>,
+    vorn: usize,
+}
+
+impl Schrift<'_> {
+    pub fn durchgaenge(&self) -> usize {
+        self.stift.durchgaenge
+    }
+
+    /// Wie viel wahrscheinlicher ist jede dieser Fassungen als der geschriebene Text? Als Logarithmus, meist also kleiner als 0. Alle zusammen
+    /// kosten einen Durchgang: Der Text ab der ersten anderen Stelle wird noch einmal gerechnet, und jede Fassung zweigt dort ab, wo sie abweicht.
+    pub fn vergleichen(mut self, fassungen: &[Vec<u32>]) -> Result<Vec<f32>, String> {
+        let (ende, hier, m) = (self.alles[self.alles.len() - 1], &self.alles[self.vorn..], self.stift.s.m);
+        // Je Fassung, bis wohin sie gleich ist, und die verschiedenen Stücke danach, im Text und in ihr.
+        let mut aeste = Vec::new();
+        for f in fassungen {
+            let f = [f, &[ende][..]].concat();
+            let gleich = hier.iter().zip(&f).take_while(|(a, b)| a == b).count();
+            let hinten = hier[gleich..].iter().rev().zip(f[gleich..].iter().rev()).take_while(|(a, b)| a == b).count();
+            let weg = hinten.saturating_sub(NACHHALL);
+            aeste.push((gleich, gleich..hier.len() - weg, f[gleich..f.len() - weg].to_vec()));
+        }
+        // Gleiche Fassungen und solche, die länger sind, als das Modell schreiben kann, brauchen keine Rechnung.
+        let zaehlt = |a: &(usize, Range<usize>, Vec<u32>)| !a.1.is_empty() && !a.2.is_empty() && self.vorn + a.0 + a.2.len() <= m.lang;
+        let mut aus: Vec<f32> = aeste.iter().map(|a| if a.1.is_empty() && a.2.is_empty() { 0.0 } else { f32::NEG_INFINITY }).collect();
+        let dran: Vec<usize> = (0..aeste.len()).filter(|&i| zaehlt(&aeste[i])).collect();
+        let Some(ab) = dran.iter().map(|&i| self.vorn + aeste[i].0 - 1).min().filter(|ab| *ab <= self.stift.da) else { return Ok(aus) };
+        let bis = dran.iter().map(|&i| self.vorn + aeste[i].1.end - 1).max().unwrap_or(ab).max(ab + 1);
+        // Stamm ist der Text selbst. Von jedem Ast steht das letzte Stück nicht dabei, danach wird nichts mehr gefragt.
+        let mut ids = self.alles[ab..bis].to_vec();
+        let mut ort: Vec<(usize, usize)> = (ab..bis).map(|s| (0, s)).collect();
+        let mut anfaenge = Vec::new();
+        for &i in &dran {
+            let (gleich, _, stuecke) = &aeste[i];
+            anfaenge.push(ids.len());
+            ids.extend(&stuecke[..stuecke.len() - 1]);
+            ort.extend((0..stuecke.len() - 1).map(|n| (i + 1, self.vorn + gleich + n)));
+        }
+        let sicht = |i: usize, j: usize| {
+            let (ast, stelle) = ort[i];
+            let (anderer, dort) = if j < ab { (0, j) } else { ort[j - ab] };
+            dort <= stelle && (anderer == ast || anderer == 0 && dort < self.vorn + aeste[ast - 1].0)
+        };
+        self.stift.zurueck(ab);
+        let punkte = self.stift.rechnen(&ids, &ort, &sicht, 0)?;
+        let zeile = |n: usize| &punkte[n * m.worte..][..m.worte];
+        for (&i, anfang) in dran.iter().zip(anfaenge) {
+            let (gleich, stamm, stuecke) = &aeste[i];
+            let davor = self.vorn + gleich - 1 - ab;
+            let text: f32 = hier[stamm.clone()].iter().enumerate().map(|(n, &w)| wahrscheinlich(zeile(davor + n), w)).sum();
+            let ast: f32 = stuecke.iter().enumerate().map(|(n, &w)| wahrscheinlich(zeile(if n == 0 { davor } else { anfang + n - 1 }), w)).sum();
+            aus[i] = ast - text;
+        }
+        Ok(aus)
+    }
+}
+
+/// Logarithmus der Wahrscheinlichkeit von `wahl`.
+fn wahrscheinlich(punkte: &[f32], wahl: u32) -> f32 {
+    let hoechster = punkte.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+    let mut e: Vec<f32> = punkte.iter().map(|p| p - hoechster).collect();
+    hoch(&mut e);
+    punkte[wahl as usize] - hoechster - e.iter().sum::<f32>().ln()
+}
+
 /// Teilt jede Zeile durch ihre mittlere Größe (RMS), dann mal `g`.
 fn norm(x: &[f32], g: &[f32]) -> Vec<f32> {
     let mut aus = Vec::with_capacity(x.len());
@@ -149,6 +222,11 @@ impl Schreiber {
     /// Schreibt nach `vorspann`, bis `ende` kommt. `entwurf` ist ein ähnlicher Text und ändert nur die Dauer, nie das Ergebnis.
     /// Die Zahl ist die der Durchgänge.
     pub fn schreiben(&self, klang: &[Klang], vorspann: &[u32], entwurf: &[u32], ende: u32) -> Result<(Vec<u32>, usize), String> {
+        self.schrift(klang, vorspann, entwurf, ende).map(|s| (s.ids, s.stift.durchgaenge))
+    }
+
+    /// Wie `schreiben`, lässt danach aber noch andere Fassungen vergleichen.
+    pub fn schrift<'a>(&'a self, klang: &'a [Klang], vorspann: &[u32], entwurf: &[u32], ende: u32) -> Result<Schrift<'a>, String> {
         if vorspann.is_empty() || klang.len() != self.m.schichten {
             return Err("Wortteil: Angaben passen nicht zum Modell".into());
         }
@@ -157,7 +235,8 @@ impl Schreiber {
         let mut stift = Stift { s: self, klang, k: leer.clone(), v: leer, da: 0, durchgaenge: 0 };
         let platz = self.m.lang - vorspann.len();
         let (ids, _) = vorgriff::schreiben(&mut stift, vorspann, entwurf, ende, self.m.worte, platz, WEITE)?;
-        Ok((ids, stift.durchgaenge))
+        let alles = [vorspann, &ids, &[ende]].concat();
+        Ok(Schrift { ids, stift, alles, vorn: vorspann.len() })
     }
 
     /// Dreht jede Zeile eines Kopfs nach ihrer Stelle im Text.
@@ -203,28 +282,34 @@ impl Schreiber {
     }
 }
 
-impl vorgriff::Stift for Stift<'_> {
-    fn weiter(&mut self, vor: &[u32], zweige: &[&[u32]]) -> Result<Vec<f32>, String> {
-        let (s, m, da) = (self.s, self.s.m, self.da);
-        let ort = orte(da, vor.len(), zweige);
-        let mut x = Vec::with_capacity(ort.len() * m.breite);
-        for &i in vor.iter().chain(zweige.iter().copied().flatten()) {
+impl Stift<'_> {
+    /// Vergisst alles ab dieser Stelle.
+    fn zurueck(&mut self, ort: usize) {
+        let n = ort * self.s.m.kopf;
+        self.k.iter_mut().chain(&mut self.v).flatten().for_each(|k| k.truncate(n));
+        self.da = ort;
+    }
+
+    /// Rechnet Stücke mit ihrem Zweig und ihrer Stelle gemeinsam. `sicht` sagt, ob eine Zeile eine Spalte sieht; die Punkte kommen ab Zeile `ab`.
+    fn rechnen(&mut self, ids: &[u32], ort: &[(usize, usize)], sicht: &dyn Fn(usize, usize) -> bool, ab: usize) -> Result<Vec<f32>, String> {
+        let (s, m) = (self.s, self.s.m);
+        let mut x = Vec::with_capacity(ids.len() * m.breite);
+        for &i in ids {
             if i as usize >= m.worte {
                 return Err("Wortstück außerhalb des Modells".into());
             }
             x.extend(s.worte.spalte(i as usize));
         }
-        let sicht = |i: usize, j: usize| sichtbar(&ort, da, i, j);
         for (((sch, klang), k), v) in s.schichten.iter().zip(self.klang).zip(&mut self.k).zip(&mut self.v) {
             let n = norm(&x, &sch.norm_selbst);
             let mut q = je_kopf(&norm(&sch.q.mal(&n), &sch.q_norm), m.koepfe, m.kopf);
-            q.iter_mut().for_each(|q| s.drehen(q, &ort));
+            q.iter_mut().for_each(|q| s.drehen(q, ort));
             let gruppen = m.koepfe / m.teilen;
             let mut neu = je_kopf(&norm(&sch.k.mal(&n), &sch.k_norm), gruppen, m.kopf);
-            neu.iter_mut().for_each(|k| s.drehen(k, &ort));
+            neu.iter_mut().for_each(|k| s.drehen(k, ort));
             k.iter_mut().zip(&neu).for_each(|(k, n)| k.extend_from_slice(n));
             v.iter_mut().zip(je_kopf(&sch.v.mal(&n), gruppen, m.kopf)).for_each(|(v, n)| v.extend(n));
-            let y: Vec<_> = q.iter().enumerate().map(|(i, q)| s.mischen(q, &k[i / m.teilen], &v[i / m.teilen], Some(&sicht))).collect();
+            let y: Vec<_> = q.iter().enumerate().map(|(i, q)| s.mischen(q, &k[i / m.teilen], &v[i / m.teilen], Some(sicht))).collect();
             dazu(&mut x, &s.sammeln(&y, &sch.o));
 
             let n = norm(&x, &sch.norm_klang);
@@ -240,10 +325,19 @@ impl vorgriff::Stift for Stift<'_> {
             tor.iter_mut().zip(e).zip(wert).for_each(|((t, e), w)| *t = *t / (1.0 + e) * w);
             dazu(&mut x, &sch.aus.mal(&tor));
         }
+        let mut punkte = s.worte.mal(&norm(&x[ab * m.breite..], &s.norm));
+        punkte.chunks_exact_mut(m.worte).for_each(|z| dazu(z, &s.neigung));
+        Ok(punkte)
+    }
+}
+
+impl vorgriff::Stift for Stift<'_> {
+    fn weiter(&mut self, vor: &[u32], zweige: &[&[u32]]) -> Result<Vec<f32>, String> {
+        let da = self.da;
+        let ort = orte(da, vor.len(), zweige);
+        let punkte = self.rechnen(&[&[vor], zweige].concat().concat(), &ort, &|i, j| sichtbar(&ort, da, i, j), vor.len() - 1)?;
         self.da += vor.len();
         self.durchgaenge += 1;
-        let mut punkte = s.worte.mal(&norm(&x[(vor.len() - 1) * m.breite..], &s.norm));
-        punkte.chunks_exact_mut(m.worte).for_each(|z| dazu(z, &s.neigung));
         Ok(punkte)
     }
 
@@ -319,6 +413,29 @@ mod tests {
         assert!(s.schreiben(&klang, &[3, 1, 4], &ohne, 99).unwrap().1 < 10);
         let (kurz, _) = s.schreiben(&klang, &[3, 1, 4], &ohne, ohne[6]).unwrap();
         assert_eq!(kurz, ohne[..ohne.iter().position(|w| *w == ohne[6]).unwrap()]);
+    }
+
+    /// Dasselbe Ergebnis, als würde jede Fassung einzeln und ganz gerechnet.
+    #[test]
+    fn vergleicht_fassungen() {
+        let (s, klang) = klein();
+        let ganz = |t: &[u32]| {
+            let leer = vec![vec![Vec::new(); 2]; 2];
+            let mut st = Stift { s: &s, klang: &klang, k: leer.clone(), v: leer, da: 0, durchgaenge: 0 };
+            let alles = [&[3, 1, 4], t].concat();
+            let p = st.weiter(&alles[..1], &[&alles[1..]]).unwrap();
+            (3..alles.len()).map(|i| wahrscheinlich(&p[(i - 1) * 40..i * 40], alles[i])).sum::<f32>()
+        };
+        let frei = s.schreiben(&klang, &[3, 1, 4], &[], 99).unwrap().0;
+        // Endet nach acht Stücken.
+        let ende = frei[8];
+        let ids = s.schreiben(&klang, &[3, 1, 4], &[], ende).unwrap().0;
+        let andere = [vec![7, 7], [&ids[..], &[5]].concat(), [&[9], &ids[1..]].concat(), ids.clone(), ids[..ids.len() - 1].to_vec()];
+        let ist = s.schrift(&klang, &[3, 1, 4], &[], ende).unwrap().vergleichen(&andere).unwrap();
+        for (a, ist) in andere.iter().zip(ist) {
+            let soll = ganz(&[&a[..], &[ende]].concat()) - ganz(&[&ids[..], &[ende]].concat());
+            assert!((ist - soll).abs() < 1e-2, "{a:?}: {ist} statt {soll}");
+        }
     }
 
     #[test]

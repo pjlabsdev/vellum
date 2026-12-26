@@ -7,6 +7,7 @@ use crate::cohere_gross::{CohereGross, FENSTER};
 use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
+use crate::stichworte::Stichwort;
 use crate::stille;
 use crate::takt::{ANFANG, ATEMPAUSE, EILIG, LUFT, MITTEN, MUSSE, STEHT};
 use std::cell::RefCell;
@@ -55,6 +56,7 @@ struct Stueck {
     ton: Vec<f32>,
     entwurf: String,
     sprache: Sprache,
+    stichworte: Arc<[Stichwort]>,
     an: Sender<Antwort>,
     /// Gesetzt, wenn die Antwort niemanden mehr interessiert, bevor sie an der Reihe ist.
     hinfaellig: Arc<AtomicBool>,
@@ -107,10 +109,10 @@ impl Genau {
 
     /// Beginnt ein Diktat; `None`, wenn das Modell nicht auf der Platte liegt oder macOS es erst einrichtet. Dann bleibt es beim schnellen
     /// Text. Darauf zu warten, hielte jedes Diktat nach einem Update sechs Sekunden auf und brächte doch nichts.
-    pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
+    pub fn zuhoeren(&self, sprache: Sprache, stichworte: Arc<[Stichwort]>) -> Option<Zuhoeren> {
         (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), arbeit: self.arbeit.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, zuletzt: 0, eigener: String::new(), staende: 0, alles: false }
+            Zuhoeren { los: self.los.clone(), arbeit: self.arbeit.clone(), sprache, stichworte, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, zuletzt: 0, eigener: String::new(), staende: 0, alles: false }
         })
     }
 }
@@ -138,6 +140,8 @@ pub struct Zuhoeren {
     los: Sender<Auftrag>,
     arbeit: Arbeit,
     sprache: Sprache,
+    /// Wörter, die vorkommen könnten.
+    pub stichworte: Arc<[Stichwort]>,
     ab: usize,
     /// Welches aus `FENSTER` zuletzt bestellt wurde.
     fenster: usize,
@@ -316,7 +320,7 @@ impl Zuhoeren {
     fn schicken(&self, ton: &[f32], entwurf: &str) -> Offen {
         let (an, antwort) = channel();
         let hinfaellig = Arc::<AtomicBool>::default();
-        let _ = self.los.send(Auftrag::Hoeren(Stueck { ton: ton.to_vec(), entwurf: entwurf.into(), sprache: self.sprache, an, hinfaellig: hinfaellig.clone() }));
+        let _ = self.los.send(Auftrag::Hoeren(Stueck { ton: ton.to_vec(), entwurf: entwurf.into(), sprache: self.sprache, stichworte: self.stichworte.clone(), an, hinfaellig: hinfaellig.clone() }));
         Offen { antwort, hinfaellig }
     }
 
@@ -389,7 +393,7 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool, ar
                 let _ = s.an.send(geladen.and_then(|m| {
                     m.hinfaellig = Some(s.hinfaellig.clone());
                     let uhr = Instant::now();
-                    m.erkennen(&s.ton, &s.entwurf, s.sprache).inspect(|_| GENAU.gehoert(uhr))
+                    m.erkennen(&s.ton, &s.entwurf, s.sprache, &s.stichworte).inspect(|_| GENAU.gehoert(uhr))
                 }));
             }
         }

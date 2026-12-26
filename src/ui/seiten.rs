@@ -73,7 +73,7 @@ impl Felder {
             f.setAccessibilityLabel(Some(&ns(platzhalter)));
             f
         };
-        Self { von: feld("Was Vellum versteht"), nach: feld("So soll es geschrieben sein"), schau: Schau::neu(mtm) }
+        Self { von: feld("Falsch gehört (optional)"), nach: feld("So soll es geschrieben sein"), schau: Schau::neu(mtm) }
     }
 }
 
@@ -431,13 +431,13 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
         tabelle.push(knopfzeile(mtm, h, tun, ("square.and.arrow.up.fill", Farbe::Gruen), ("Exportieren", "Als CSV-Datei, auch für Numbers und Excel"), "Sichern …", Aktion::WoerterbuchAusgeben));
     }
     let mut teile = vec![
-        kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Ersetzt ganze Wörter und Wortfolgen nach dem Erkennen, zum Beispiel Eigennamen.", None),
+        kopf(mtm, ("character.book.closed.fill", Farbe::Tuerkis), &titel, "Namen und Fachwörter, auf die Vellum beim Zuhören achtet. Was es trotzdem falsch versteht, ersetzt es.", None),
         platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
         platte(mtm, &tabelle.iter().map(|z| &**z).collect::<Vec<_>>()),
     ];
     let mut zeilen: Teile = s.e.korrekturen.iter().map(|e| {
         let weg = listenknopf(mtm, h, tun, "Entfernen", Aktion::KorrekturWeg(e.id.clone()));
-        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Zeile, true)], 2.0);
+        let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &if e.von == e.nach { "Vellum achtet darauf".into() } else { format!("statt „{}“", e.von) }, Schrift::Zeile, true)], 2.0);
         Retained::into_super(reihe(mtm, &[&worte, &luft(mtm), &weg], 8.0))
     }).collect();
     if let Some(Geloescht::Wort(i, k)) = &s.geloescht {

@@ -130,7 +130,7 @@ pub fn gross(a: &[String]) -> Result<(), String> {
         let (mut texte, mut ms) = (Vec::new(), 0.0);
         for stueck in vellum::schnitt::teilen(hoeren, teil) {
             let uhr = Instant::now();
-            texte.push(c.erkennen(&hoeren[stueck], entwurf.get(&datei).map_or("", String::as_str), sprache())?);
+            texte.push(c.erkennen(&hoeren[stueck], entwurf.get(&datei).map_or("", String::as_str), sprache(), &[])?);
             ms = uhr.elapsed().as_secs_f64() * 1000.0;
         }
         let t = texte.join(" ");
@@ -243,7 +243,7 @@ pub fn mithoeren(cohere: &str, parakeet: &str, wavs: &str, zahlen: &[String]) ->
             let mut ton = samples[..ende].to_vec();
             ton.resize((ende + z[1] * 16).min(160_000).max(ende), 0.0);
             let uhr = Instant::now();
-            let text = c.erkennen(&ton, &vorher, sprache())?;
+            let text = c.erkennen(&ton, &vorher, sprache(), &[])?;
             staende.push((ende as f64 / 16_000.0, uhr.elapsed().as_secs_f64(), text.clone()));
             vorher = text;
             bis += z[0] * 16;
@@ -367,7 +367,7 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
     for runde in 1..=2 {
         let mut c = CohereGross::laden(Path::new(cohere), 160_000)?;
         for (t, e) in toene.iter().zip(&texte) {
-            c.erkennen(t, e, sprache())?;
+            c.erkennen(t, e, sprache(), &[])?;
         }
         zeigen(&format!("{runde}: genau benutzt"))?;
         drop(c);

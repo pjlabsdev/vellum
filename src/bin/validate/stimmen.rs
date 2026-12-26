@@ -116,7 +116,7 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
     for i in reihe {
         let s = &proben[i].1;
         genau.bereithalten(s.len())?;
-        texte[i] = genau.erkennen(s, &entwuerfe[i], e.sprache)?;
+        texte[i] = genau.erkennen(s, &entwuerfe[i], e.sprache, &[])?;
     }
     let (mut a, mut b) = (0, 0);
     for (i, (name, _, soll)) in proben.iter().enumerate() {
