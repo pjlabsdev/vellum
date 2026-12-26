@@ -91,7 +91,7 @@ pub struct Einstellungen {
     pub dock: bool,
     /// Zeigt in der Seitenleiste zusätzlich die Seite „Leistung“.
     pub entwickler: bool,
-    /// Neue Fassungen von selbst suchen und in einer Pause einsetzen.
+    /// Einmal täglich still nach einer neuen Fassung suchen.
     pub updates: bool,
     /// Diese Fassung startete hier nicht. Von selbst kommt sie nicht noch einmal.
     pub update_ohne: String,

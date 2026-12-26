@@ -4,6 +4,7 @@ use super::bausteine::*;
 use super::{Aktion, Seite, Stand, Tun, popover, seiten};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
+use crate::update::Update;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, ProtocolObject, Sel};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
@@ -57,9 +58,9 @@ static FUNDE: [Fund; 42] = [
     fund("Wörterbuch exportieren", Seite::Woerterbuch, None, "csv tabelle sichern datei"),
     fund("Schnelles Modell", Seite::Modelle, None, "parakeet laden löschen speicherplatz"),
     fund("Genaues Modell", Seite::Modelle, None, "cohere transcribe laden löschen speicherplatz"),
-    fund("Beim Anmelden starten", Seite::Allgemein, None, "autostart login"),
-    fund("Immer im Dock zeigen", Seite::Allgemein, None, "symbol icon"),
-    fund("Automatisch aktualisieren", Seite::Allgemein, Some("Updates"), "update erneuern github neue version"),
+    fund("Beim Anmelden starten", Seite::Allgemein, Some("Start"), "autostart login"),
+    fund("Immer im Dock zeigen", Seite::Allgemein, Some("Start"), "symbol icon"),
+    fund("Täglich nach Updates suchen", Seite::Allgemein, Some("Updates"), "automatisch aktualisieren update erneuern github neue version"),
     fund("Nach Updates suchen", Seite::Allgemein, Some("Updates"), "aktualisieren github neue version release"),
     fund("Mikrofon freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung datenschutz zugriff"),
     fund("Schreiben in Apps freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung bedienungshilfen einfügen zugriff"),
@@ -143,6 +144,14 @@ fn hinweise(s: &Stand) -> Vec<Zeile> {
     } else if s.lage.zustand == Zustand::OhneModell {
         alle.push(Zeile::Hinweis("Sprachmodell fehlt".into(), Farbe::Orange, Seite::Modelle));
     }
+    let update = match &s.update {
+        Update::Neu(v, _) | Update::Bereit(v) => Some((format!("Update {v} ist da"), Farbe::Orange)),
+        Update::Laedt(_, a) if *a < 1.0 => Some((format!("Update lädt, {:.0} %", a * 100.0), Farbe::Blau)),
+        Update::Laedt(..) => Some(("Update wird geprüft".into(), Farbe::Blau)),
+        Update::Fehler(_) => Some(("Update gescheitert".into(), Farbe::Rot)),
+        _ => None,
+    };
+    alle.extend(update.map(|(t, farbe)| Zeile::Hinweis(t, farbe, Seite::Allgemein)));
     alle
 }
 
@@ -533,6 +542,19 @@ mod tests {
         assert_eq!(hinweise(&s), [Zeile::Hinweis("2 Freigaben fehlen".into(), Farbe::Orange, Seite::Allgemein), Zeile::Hinweis("Sprachmodell fehlt".into(), Farbe::Orange, Seite::Modelle)]);
         (s.mikrofon, s.laedt_modell) = (Freigabe::Erteilt, Some(0.42));
         assert_eq!(hinweise(&s), [Zeile::Hinweis("Freigabe fehlt".into(), Farbe::Orange, Seite::Allgemein), Zeile::Hinweis("Modell lädt, 42 %".into(), Farbe::Blau, Seite::Modelle)]);
+    }
+
+    #[test]
+    fn update_steht_in_der_leiste() {
+        let mut s = super::super::bilder::stand(Zustand::Bereit);
+        for (u, soll) in [(Update::Neu("3.0.0".into(), String::new()), "Update 3.0.0 ist da"), (Update::Laedt("3.0.0".into(), 0.42), "Update lädt, 42 %"), (Update::Laedt("3.0.0".into(), 1.0), "Update wird geprüft")] {
+            s.update = u;
+            assert!(matches!(&hinweise(&s)[..], [Zeile::Hinweis(t, _, Seite::Allgemein)] if t == soll), "{soll}");
+        }
+        for u in [Update::Ruhe, Update::Sucht, Update::Aktuell, Update::Erneuert] {
+            s.update = u;
+            assert!(hinweise(&s).is_empty());
+        }
     }
 
     #[test]

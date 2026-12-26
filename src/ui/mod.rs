@@ -16,6 +16,7 @@ pub mod platzprobe;
 pub mod popover;
 pub mod schau;
 pub mod seiten;
+pub mod updatefenster;
 
 use crate::einstellungen::{Form, Groesse, Modus};
 use crate::leistung::{Modelllage, Probe};
@@ -62,9 +63,16 @@ pub enum Aktion {
     Dock(bool),
     Entwickler(bool),
     Updates(bool),
+    /// Sucht und zeigt dabei das Fenster „Updates“.
     UpdateSuchen,
-    /// Lädt die gefundene Fassung oder setzt die bereitgelegte ein.
+    UpdateZeigen,
+    UpdateFensterZu,
+    /// Lädt die gefundene Fassung oder startet mit der bereitgelegten neu.
     UpdateEinsetzen,
+    /// Öffnet im Browser, was in dieser Version neu ist.
+    Neuigkeiten(String),
+    /// Holt zurück, was zuletzt gelöscht wurde.
+    Rueckgaengig,
     ModellLoeschen(Modell),
     /// Zeigt den Ordner mit Modellen, Verlauf und Einstellungen im Finder.
     OrdnerZeigen,
@@ -97,6 +105,14 @@ pub enum Modell {
     Genau,
 }
 
+/// Das zuletzt Gelöschte. Seine Zeile bietet „Rückgängig“ an, bis die Seite wechselt.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Geloescht {
+    Diktat(crate::verlauf::Eintrag),
+    /// Mit dem Platz in der Liste.
+    Wort(usize, crate::korrektur::Korrektur),
+}
+
 pub type Tun = Rc<dyn Fn(Aktion)>;
 
 /// Was die Ansichten über den Zustand des Programms wissen müssen.
@@ -125,6 +141,9 @@ pub struct Stand {
     /// Lage des schnellen und des genauen Modells.
     pub modelle: [Modelllage; 2],
     pub update: crate::update::Update,
+    /// Wann GitHub zuletzt geantwortet hat, 0 für noch nie seit dem Start.
+    pub nachgesehen: f64,
+    pub geloescht: Option<Geloescht>,
     /// Hinweis, der nicht vom Diktat kommt, etwa vom Speichern der Einstellungen.
     pub meldung: Option<String>,
 }

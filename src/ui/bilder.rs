@@ -2,12 +2,13 @@
 use super::bausteine::*;
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
-use super::{Seite, Stand, Tun, popover, seiten};
+use super::{Geloescht, Seite, Stand, Tun, popover, seiten, updatefenster};
 use crate::einstellungen::Einstellungen;
 use crate::korrektur::Korrektur;
 use crate::leistung::{Bilanz, Modelllage, PROBEN, Probe, Speicher, Verbrauch};
 use crate::mac::aufnahme::{Freigabe, Ton};
 use crate::mac::diktat::{Lage, Zustand};
+use crate::update::Update;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
@@ -38,6 +39,8 @@ pub(super) fn stand(zustand: Zustand) -> Stand {
         proben: Vec::new(),
         modelle: Default::default(),
         update: Default::default(),
+        nachgesehen: 0.0,
+        geloescht: None,
         meldung: None,
     }
 }
@@ -49,6 +52,24 @@ fn stimme() -> Ton {
 }
 
 const BEISPIEL: &str = "Das ist ein Beispieltext, der gerade gesprochen wurde und über mehr als eine Zeile läuft, damit man den Umbruch sieht.";
+
+/// Jeder Schritt eines Updates.
+fn updateschritte() -> [(&'static str, Update); 11] {
+    let v = || String::from("2.13.0");
+    [
+        ("update-1-sucht", Update::Sucht),
+        ("update-2-aktuell", Update::Aktuell),
+        ("update-3-neu", Update::Neu(v(), "Vellum lädt sie von GitHub und prüft die Signatur. Neu gestartet wird erst, wenn du es sagst.".into())),
+        ("update-4-laedt", Update::Laedt(v(), 0.42)),
+        ("update-5-prueft", Update::Laedt(v(), 1.0)),
+        ("update-6-bereit", Update::Bereit(v())),
+        ("update-7-erneuert", Update::Erneuert),
+        ("update-8-ohne-netz", Update::OhneAntwort("Es besteht anscheinend keine Verbindung zum Internet.".into())),
+        ("update-9-eigener-bau", Update::Neu(v(), super::app::FREIGABEN.into())),
+        ("update-kommt", Update::Kommt(v())),
+        ("update-wartet", Update::Wartet(v())),
+    ]
+}
 
 /// Die Seiten des Hauptfensters mit erfundenen Daten.
 fn seitenstaende() -> Vec<(&'static str, Stand)> {
@@ -80,8 +101,15 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
     dazu("seite-modelle", Seite::Modelle, &|_| {});
     dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
+    dazu("seite-verlauf-geloescht", Seite::Verlauf, &|s| (s.eintraege, s.geloescht) = (Ok(eintraege[1..].to_vec()), Some(Geloescht::Diktat(eintraege[0].clone()))));
+    dazu("seite-woerterbuch-geloescht", Seite::Woerterbuch, &|s| (s.e.korrekturen, s.geloescht) = (vec![wort("1", "welum", "Vellum")], Some(Geloescht::Wort(1, wort("2", "tor bar", "TorBar")))));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
-    dazu("seite-allgemein-update", Seite::Allgemein, &|s| s.update = crate::update::Update::Neu("2.8.0".into(), "Vellum lädt die Version, prüft die Signatur und startet einmal neu.".into()));
+    let v = || String::from("2.13.0");
+    dazu("seite-update-sucht", Seite::Allgemein, &|s| s.update = Update::Sucht);
+    dazu("seite-update-aktuell", Seite::Allgemein, &|s| (s.update, s.nachgesehen) = (Update::Aktuell, j - 60.0));
+    dazu("seite-update-laedt", Seite::Allgemein, &|s| s.update = Update::Laedt(v(), 0.42));
+    dazu("seite-uebersicht-laedt", Seite::Uebersicht, &|s| (s.update, s.laedt_genaues_modell, s.genaues_modell) = (Update::Laedt(v(), 0.42), Some(0.3), false));
+    dazu("seite-allgemein-update", Seite::Allgemein, &|s| s.update = crate::update::Update::Neu("2.13.0".into(), "Vellum lädt sie von GitHub und prüft die Signatur.".into()));
     dazu("seite-uebersicht-update", Seite::Uebersicht, &|s| s.update = crate::update::Update::Bereit("2.8.0".into()));
     dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));
     dazu("seite-leistung", Seite::Leistung, &|s| {
@@ -129,7 +157,14 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
     for (name, b) in [("anzeige-hoert", Bild::Hoert), ("anzeige-erkennt", Bild::Erkennt), ("anzeige-fertig", Bild::Fertig), ("anzeige-hinweis", Bild::Hinweis)] {
         ansichten.push((name, Hud::zum_pruefen(mtm, b)));
     }
+    for (name, update) in updateschritte() {
+        ansichten.push((name, updatefenster::inhalt(mtm, h, &updatelage(update), &tun)));
+    }
     ansichten
+}
+
+fn updatelage(update: Update) -> updatefenster::Lage {
+    updatefenster::Lage { update, notizen: "• Die Update-Suche zeigt jeden Schritt.\n• Gelöschte Diktate und Wörter lassen sich zurückholen.\n• Nach dem Kopieren erscheint ein Haken.".into(), nachgesehen: jetzt() - 60.0, von_selbst: true, fassung: concat!(env!("CARGO_PKG_VERSION"), " (Muster)").into() }
 }
 
 /// Zeigt jede Ansicht kurz im echten Fenster unter der Menüleiste und nimmt nur dieses Fenster auf. Dort gelten andere Farben als in
@@ -152,7 +187,7 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
         app.setAppearance(NSAppearance::appearanceNamed(unsafe { if dunkel { NSAppearanceNameDarkAqua } else { NSAppearanceNameAqua } }).as_deref());
     };
     let h = Halter::default();
-    for (name, v) in ansichten(mtm, &h).into_iter().filter(|a| !a.0.starts_with("anzeige")) {
+    for (name, v) in ansichten(mtm, &h).into_iter().filter(|a| a.0.starts_with("popover")) {
         for dunkel in [false, true] {
             erscheinung(dunkel);
             let (pop, inhalt) = (NSPopover::new(mtm), NSViewController::new(mtm));
@@ -191,6 +226,18 @@ pub fn echt(ordner: &Path) -> Result<(), String> {
         }
         f.leiste.leeren();
     }
+    let u = updatefenster::Updatefenster::neu(mtm);
+    u.fenster.orderFrontRegardless();
+    u.fenster.setFrameOrigin(NSPoint::new(-20_000.0, 0.0));
+    for dunkel in [false, true] {
+        erscheinung(dunkel);
+        for (name, schritt) in updateschritte() {
+            u.zeigen(&updatelage(schritt), &tun);
+            warten(0.35);
+            aufnehmen(&u.fenster, &datei(&format!("fenster-{name}"), dunkel))?;
+        }
+    }
+    u.fenster.close();
     // Niedrig, hoch und wieder zurück: Die Breite bleibt, der Inhalt rollt.
     let klein = f.fenster.contentMinSize();
     for (name, g) in [("niedrig", klein), ("hoch", NSSize::new(klein.width, 860.0)), ("zurueck", NSSize::new(klein.width, 680.0))] {

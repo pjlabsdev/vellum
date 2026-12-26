@@ -1,7 +1,8 @@
 //! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::schau::Schau;
-use super::{Aktion, Modell, Seite, Stand, Tun, leistung, popover};
+use super::updatefenster::schritt;
+use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, leistung, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
@@ -205,7 +206,7 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let nur_deutsch = |satz| if deutsch { satz } else { "Gibt es nur auf Deutsch" };
     let genau = ("checkmark.seal.fill", Farbe::Violett);
     let genau = match s.laedt_genaues_modell {
-        Some(a) => zeile(mtm, genau, ("Genau hören", &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)), None),
+        Some(a) => ladezeile(mtm, genau, "Genau hören", a, &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)),
         None if s.genaues_modell => schalterzeile(mtm, h, tun, genau, ("Genau hören", "Am Ende hört ein zweites, größeres Modell noch einmal hin"), s.e.genau, Aktion::Genau),
         None => knopfzeile(mtm, h, tun, genau, ("Genau hören", "Braucht das genaue Modell, einmalig 1,7 GB"), "Laden", Aktion::GenauesModellHolen),
     };
@@ -304,19 +305,20 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     hoehe(&bild, 56.0);
     vec![
         seitenkopf(mtm, &bild, "Vellum", &format!("Version {}, PJ Labs. Alles rechnet auf diesem Mac.", s.fassung), None, SPALTE),
+        abschnitt(mtm, "Updates"),
+        platte(
+            mtm,
+            &[
+                &update(mtm, h, s, tun),
+                &schalterzeile(mtm, h, tun, ("arrow.triangle.2.circlepath", Farbe::Tuerkis), ("Einmal täglich suchen", "Vellum meldet sich nur, wenn es etwas Neues gibt"), s.e.updates, Aktion::Updates),
+            ],
+        ),
+        abschnitt(mtm, "Start"),
         platte(
             mtm,
             &[
                 &schalterzeile(mtm, h, tun, ("power", Farbe::Gruen), ("Beim Anmelden starten", "Vellum steht dann gleich in der Menüleiste"), s.anmeldung, Aktion::Anmeldung),
                 &schalterzeile(mtm, h, tun, ("dock.rectangle", Farbe::Blau), ("Immer im Dock zeigen", if s.e.dock { "Ein Klick auf das Symbol öffnet dieses Fenster" } else { "Das Symbol ist nur da, solange dieses Fenster offen ist" }), s.e.dock, Aktion::Dock),
-            ],
-        ),
-        abschnitt(mtm, "Updates"),
-        platte(
-            mtm,
-            &[
-                &schalterzeile(mtm, h, tun, ("arrow.triangle.2.circlepath", Farbe::Tuerkis), ("Automatisch aktualisieren", "Sieht täglich bei GitHub nach und erneuert sich in einer Pause"), s.e.updates, Aktion::Updates),
-                &update(mtm, h, s, tun),
             ],
         ),
         abschnitt(mtm, "Freigaben"),
@@ -334,30 +336,37 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     ]
 }
 
-/// Wie weit das Update ist, mit dem Knopf für den nächsten Schritt.
+/// Wie weit das Update ist. Einzelheiten und der nächste Schritt stehen im Fenster „Updates“.
 fn update(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
-    let suchen = Some(("Jetzt suchen", Aktion::UpdateSuchen));
-    let (farbe, titel, satz, k) = match &s.update {
-        Update::Ruhe => (Farbe::Grau, "Neue Version".into(), format!("Installiert ist {}", s.fassung), suchen),
-        Update::Sucht => (Farbe::Blau, "Neue Version".into(), "Vellum fragt bei GitHub nach …".into(), None),
-        Update::Aktuell => (Farbe::Gruen, "Vellum ist aktuell".into(), format!("Installiert ist {}", s.fassung), suchen),
-        Update::Kommt(v) => (Farbe::Blau, format!("Vellum {v} kommt gleich"), "GitHub baut die App noch. Versuch es in einer halben Stunde wieder.".into(), suchen),
-        Update::Neu(v, satz) => (Farbe::Orange, format!("Vellum {v} ist da"), satz.clone(), Some(("Aktualisieren", Aktion::UpdateEinsetzen))),
-        Update::Laedt(v, a) => (Farbe::Blau, format!("Vellum {v} wird geladen"), format!("{:.0} %", a.min(1.0) * 100.0), None),
-        Update::Bereit(v) => (Farbe::Orange, format!("Vellum {v} ist bereit"), "Kommt in der nächsten Pause, sobald dieses Fenster zu ist".into(), Some(("Jetzt neu starten", Aktion::UpdateEinsetzen))),
-        Update::Fehler(f) => (Farbe::Rot, "Das Update hat nicht geklappt".into(), f.clone(), suchen),
-    };
-    let bild = ("arrow.down.circle.fill", farbe);
-    match k {
-        Some((name, a)) => knopfzeile(mtm, h, tun, bild, (&titel, &satz), name, a),
-        None => zeile(mtm, bild, (&titel, &satz), None),
+    let l = schritt(&s.update, s.nachgesehen, &s.fassung);
+    if let Some(a) = l.anteil {
+        return ladezeile(mtm, l.bild, &l.titel, a, &l.satz);
     }
+    if l.dreht {
+        let worte = volle_spalte(mtm, &[&text(mtm, &l.titel, Schrift::Koerper, false), &text(mtm, &l.satz, Schrift::Zeile, true)], 2.0);
+        return Retained::into_super(fuellzeile(mtm, &zeichen(mtm, l.bild.0, l.bild.1, 22.0, 6.0, 11.0), &worte, Some(&kreisel(mtm, &l.titel)), 10.0));
+    }
+    let (name, a) = if let Update::Neu(..) = s.update { ("Ansehen …", Aktion::UpdateZeigen) } else { l.knopf.unwrap_or(("Ansehen …", Aktion::UpdateZeigen)) };
+    knopfzeile(mtm, h, tun, l.bild, (&l.titel, &l.satz), name, a)
+}
+
+/// Etwas lädt: Anteil und Balken unter dem Namen.
+fn ladezeile(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, anteil: f64, satz: &str) -> Retained<NSView> {
+    let satz = text(mtm, satz, Schrift::Zeile, true);
+    let worte = volle_spalte(mtm, &[&text(mtm, titel, Schrift::Koerper, false), &satz, &balken(mtm, titel, anteil)], 2.0);
+    Retained::into_super(fuellzeile(mtm, &zeichen(mtm, bild.0, bild.1, 22.0, 6.0, 11.0), &worte, None, 10.0))
+}
+
+/// Steht dort, wo eben noch das Gelöschte stand.
+fn geloeschtzeile(mtm: MainThreadMarker, h: &Halter, tun: &Tun, was: &str) -> Retained<NSView> {
+    let k = listenknopf(mtm, h, tun, "Rückgängig", Aktion::Rueckgaengig);
+    Retained::into_super(reihe(mtm, &[&text(mtm, was, Schrift::Koerper, true), &luft(mtm), &k], 8.0))
 }
 
 fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     // Name, Aufgabe und Herkunft, Größe, liegt vor, wird geholt, holen, löschen.
     let modell = |bild, name: &str, wozu: &str, groesse: &str, da: bool, laedt: Option<f64>, holen: Aktion, weg: Modell| match laedt {
-        Some(a) => zeile(mtm, bild, (name, &format!("{wozu}\nWird geladen, {:.0} % von {groesse}", a * 100.0)), None),
+        Some(a) => ladezeile(mtm, bild, name, a, &format!("Wird geladen, {:.0} % von {groesse}", a * 100.0)),
         None if !da => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nNicht geladen, {groesse}")), "Laden", holen),
         None => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nBereit, {groesse}")), "Löschen …", Aktion::ModellLoeschen(weg)),
     };
@@ -379,6 +388,17 @@ fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         ),
         klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs."),
     ]
+}
+
+/// Kopiert einen Text und zeigt danach kurz einen Haken.
+fn kopierknopf(mtm: MainThreadMarker, h: &Halter, tun: &Tun, inhalt: &str) -> Retained<NSButton> {
+    let k = symbolknopf(mtm, h, "doc.on.doc", "Kopieren", || {});
+    let (t, inhalt, da) = (tun.clone(), inhalt.to_string(), k.clone());
+    h.verbinden(&k, move |_| {
+        t(Aktion::Kopieren(inhalt.clone()));
+        bestaetigen(&da, "Kopiert");
+    });
+    k
 }
 
 /// Knopf am Ende einer Listenzeile.
@@ -415,11 +435,14 @@ fn woerterbuch(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, f: &Feld
         platte(mtm, &[&reihe(mtm, &[&felder, &k], 8.0)]),
         platte(mtm, &tabelle.iter().map(|z| &**z).collect::<Vec<_>>()),
     ];
-    let zeilen: Teile = s.e.korrekturen.iter().map(|e| {
+    let mut zeilen: Teile = s.e.korrekturen.iter().map(|e| {
         let weg = listenknopf(mtm, h, tun, "Entfernen", Aktion::KorrekturWeg(e.id.clone()));
         let worte = spalte(mtm, &[&text(mtm, &e.nach, Schrift::Koerper, false), &text(mtm, &format!("statt „{}“", e.von), Schrift::Zeile, true)], 2.0);
         Retained::into_super(reihe(mtm, &[&worte, &luft(mtm), &weg], 8.0))
     }).collect();
+    if let Some(Geloescht::Wort(i, k)) = &s.geloescht {
+        zeilen.insert((*i).min(zeilen.len()), geloeschtzeile(mtm, h, tun, &format!("„{}“ entfernt", k.nach)));
+    }
     if !zeilen.is_empty() {
         teile.push(platte(mtm, &zeilen.iter().map(|z| &**z).collect::<Vec<_>>()));
     }
@@ -441,14 +464,21 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         Err(f) => (&[][..], Some(format!("{f} Die Datei bleibt unverändert."))),
     };
     let funde = gefunden(alle, suche);
+    let anzahl_funde = funde.len();
+    // Das eben gelöschte Diktat behält seinen Platz, dort steht „Rückgängig“.
+    let weg = if let Some(Geloescht::Diktat(e)) = &s.geloescht { Some(e) } else { None };
+    let mut reihen = funde.clone();
+    if let Some(e) = weg {
+        reihen.insert(reihen.partition_point(|f| f.zeit > e.zeit), e);
+    }
     let anzahl = |n: usize| if n == 1 { "1 Diktat".to_string() } else { format!("{n} Diktate") };
     let mut teile = Teile::new();
     if let Some(f) = &fehler {
         teile.push(Retained::into_super(hinweis(mtm, f, None, None, SPALTE)));
     }
     if !funde.is_empty() {
-        let titel = if suche.is_empty() { anzahl(alle.len()) } else { format!("{} von {}", funde.len(), anzahl(alle.len())) };
-        let satz = if funde.len() > HOECHSTENS {
+        let titel = if suche.is_empty() { anzahl(alle.len()) } else { format!("{anzahl_funde} von {}", anzahl(alle.len())) };
+        let satz = if anzahl_funde > HOECHSTENS {
             format!("Die neuesten {HOECHSTENS} werden gezeigt. Ältere findest du mit der Suche.")
         } else if suche.is_empty() {
             "Verschlüsselt auf diesem Mac, die neuesten zuerst.".into()
@@ -468,7 +498,7 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         }
         teile.push(platte(mtm, &oben.iter().map(|z| &**z).collect::<Vec<_>>()));
     }
-    if funde.is_empty() && fehler.is_none() {
+    if reihen.is_empty() && fehler.is_none() {
         teile.push(if !suche.is_empty() {
             leere(mtm, "magnifyingglass", "Keine Ergebnisse", &format!("Kein Diktat enthält „{suche}“."), SPALTE)
         } else if s.e.verlauf {
@@ -487,7 +517,8 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let (tag, uhr) = (format(NSDateFormatterStyle::FullStyle, NSDateFormatterStyle::NoStyle), format(NSDateFormatterStyle::NoStyle, NSDateFormatterStyle::ShortStyle));
     // Nach Tagen gegliedert: „Heute“, „Gestern“, dann das Datum.
     let mut tage: Vec<(String, Teile)> = Vec::new();
-    for e in funde.iter().take(HOECHSTENS) {
+    for e in reihen.iter().take(HOECHSTENS) {
+        let geloescht = weg.is_some_and(|w| w.id == e.id);
         let wann = NSDate::dateWithTimeIntervalSinceReferenceDate(e.zeit);
         let zeit = text(mtm, &uhr.stringFromDate(&wann).to_string(), Schrift::Zeile, true);
         zeit.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
@@ -495,7 +526,7 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             let t = tun.clone();
             move || t(a.clone())
         };
-        let kopieren = symbolknopf(mtm, h, "doc.on.doc", "Kopieren", tat(Aktion::Kopieren(e.text.clone())));
+        let kopieren = kopierknopf(mtm, h, tun, &e.text);
         let weg = symbolknopf(mtm, h, "trash", "Löschen", tat(Aktion::EintragLoeschen(e.id.clone())));
         let rechts = reihe(mtm, &[&zeit, &kopieren, &weg], 6.0);
         rechts.setHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
@@ -503,7 +534,7 @@ fn verlauf(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         worte.setSelectable(true);
         worte.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
         let zeile = fuellzeile(mtm, &zeichen(mtm, "text.quote", Farbe::Violett, 22.0, 6.0, 11.0), &volle_spalte(mtm, &[&worte], 0.0), Some(&rechts), 10.0);
-        let zeile = Retained::into_super(zeile);
+        let zeile = if geloescht { geloeschtzeile(mtm, h, tun, "Diktat gelöscht") } else { Retained::into_super(zeile) };
         let name = gross_vorn(&tag.stringFromDate(&wann).to_string());
         match tage.last_mut().filter(|t| t.0 == name) {
             Some(t) => t.1.push(zeile),

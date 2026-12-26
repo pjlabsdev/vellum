@@ -5,7 +5,7 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject};
 use objc2::{ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
-use objc2_foundation::{NSArray, NSEdgeInsets, NSObjectProtocol, NSSize, NSString};
+use objc2_foundation::{NSArray, NSEdgeInsets, NSObjectProtocol, NSSize, NSString, NSTimer};
 use std::cell::RefCell;
 
 pub fn ns(t: &str) -> Retained<NSString> {
@@ -354,6 +354,17 @@ pub fn hinweis(mtm: MainThreadMarker, titel: &str, satz: Option<&str>, knopf: Op
     Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Orange), 12.0).mit(&r, 12.0, 12.0, 12.0)
 }
 
+/// Etwas lädt: was, wie weit in Worten und als Balken.
+pub fn fortschritt(mtm: MainThreadMarker, titel: &str, satz: &str, anteil: f64) -> Retained<Flaeche> {
+    let s = symbol(mtm, "arrow.down.circle.fill", 13.0, &NSColor::systemBlueColor());
+    breite(&s, 15.0);
+    let satz = text(mtm, satz, Schrift::Unterzeile, true);
+    satz.setContentCompressionResistancePriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
+    let oben = reihe(mtm, &[&text(mtm, titel, Schrift::ZeileMittel, false), &luft(mtm), &satz], 8.0);
+    let worte = volle_spalte(mtm, &[&oben, &balken(mtm, titel, anteil)], 5.0);
+    Flaeche::neu(mtm, Fuellung::Hauch(Farbe::Blau), 12.0).mit(&fuellzeile(mtm, &s, &worte, None, 8.0), 10.0, 12.0, 10.0)
+}
+
 /// Wenn es nichts zu zeigen gibt: großes Symbol, was fehlt und ein Satz dazu, in der Mitte.
 pub fn leere(mtm: MainThreadMarker, sym: &str, titel: &str, satz: &str, breit: f64) -> Retained<NSView> {
     let satz = absatz(mtm, satz, Schrift::Koerper, true, breit - 40.0);
@@ -382,6 +393,57 @@ pub fn knopf(mtm: MainThreadMarker, h: &Halter, titel: &str, tat: impl Fn() + 's
     // SAFETY: Ziel und Auslöser setzt `verbinden`.
     let k = unsafe { NSButton::buttonWithTitle_target_action(&ns(titel), None, None, mtm) };
     h.verbinden(&k, move |_| tat());
+    k
+}
+
+/// Zeigt am Knopf selbst für einen Moment, dass es geklappt hat: ein Haken oder ein anderes Wort.
+pub fn bestaetigen(k: &Retained<NSButton>, wort: &str) {
+    let (da, titel, bild_, farbe) = (k.clone(), k.title(), k.image(), k.contentTintColor());
+    // Ein zweiter Klick, solange der Haken steht: Er würde sonst als das Bild von vorher gemerkt.
+    if k.tag() == 1 {
+        return;
+    }
+    k.setTag(1);
+    if bild_.is_some() {
+        k.setImage(Some(&bild("checkmark", 12.0)));
+        k.setContentTintColor(Some(&NSColor::systemGreenColor()));
+    } else {
+        k.setTitle(&ns(wort));
+    }
+    let block = block2::RcBlock::new(move |_: std::ptr::NonNull<NSTimer>| {
+        da.setTitle(&titel);
+        da.setImage(bild_.as_deref());
+        da.setContentTintColor(farbe.as_deref());
+        da.setTag(0);
+    });
+    // SAFETY: Der Zeitgeber läuft auf dem Hauptfaden, von dem aus er gestellt wird.
+    unsafe { NSTimer::scheduledTimerWithTimeInterval_repeats_block(1.5, false, &block) };
+}
+
+/// Balken für etwas, dessen Ende bekannt ist, von 0 bis 1.
+pub fn balken(mtm: MainThreadMarker, name: &str, anteil: f64) -> Retained<NSProgressIndicator> {
+    let b = NSProgressIndicator::new(mtm);
+    b.setStyle(NSProgressIndicatorStyle::Bar);
+    b.setControlSize(NSControlSize::Small);
+    b.setIndeterminate(false);
+    b.setMinValue(0.0);
+    b.setMaxValue(1.0);
+    b.setDoubleValue(anteil.clamp(0.0, 1.0));
+    b.setAccessibilityLabel(Some(&ns(name)));
+    b
+}
+
+/// Dreht sich, solange etwas läuft, dessen Ende niemand kennt.
+pub fn kreisel(mtm: MainThreadMarker, name: &str) -> Retained<NSProgressIndicator> {
+    let k = NSProgressIndicator::new(mtm);
+    k.setStyle(NSProgressIndicatorStyle::Spinning);
+    k.setControlSize(NSControlSize::Small);
+    k.setIndeterminate(true);
+    k.setAccessibilityLabel(Some(&ns(name)));
+    breite(&k, 16.0);
+    hoehe(&k, 16.0);
+    // SAFETY: Der Absender ist frei.
+    unsafe { k.startAnimation(None) };
     k
 }
 
