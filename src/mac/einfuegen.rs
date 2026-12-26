@@ -267,6 +267,8 @@ pub struct FremdesFeld {
     pub web: bool,
     /// Suchfelder und Formularzeilen: Dort schickt ein Umbruch ab oder geht verloren.
     einzeilig: bool,
+    /// Nennt sich selbst Terminal, etwa in VS Code. Dort schickte auch Umschalt mit dem Zeilenschalter den Befehl ab.
+    terminal: bool,
     /// Ein geschriebener Text war schon einmal zurückzulesen.
     antwortet: bool,
 }
@@ -349,7 +351,19 @@ impl FremdesFeld {
         if !web && !setzbar(&feld, "AXSelectedText") {
             return Err(KeinFeld::KeinTextfeld);
         }
-        Ok(Self { pid, app, anwendung, feld, fenster, web, einzeilig: rolle != "AXTextArea", antwortet: false })
+        let terminal = web && ["AXDescription", "AXTitle"].iter().any(|n| text(&feld, n).is_some_and(|t| t.to_lowercase().contains("terminal")));
+        Ok(Self { pid, app, anwendung, feld, fenster, web, einzeilig: rolle != "AXTextArea", terminal, antwortet: false })
+    }
+
+    fn warten_bis(&mut self, ms: u64, gut: impl Fn(&Stand) -> bool) -> Result<(), String> {
+        let bis = Instant::now() + Duration::from_millis(ms);
+        while Instant::now() < bis {
+            if gut(&self.lesen().ok_or("Fokus gewechselt")?) {
+                return Ok(());
+            }
+            warten(4);
+        }
+        Err("nicht bestätigt".into())
     }
 
     fn noch_da(&self) -> bool {
@@ -458,11 +472,32 @@ impl Zielfeld for FremdesFeld {
     }
 
     fn umbruch(&self) -> Umbruch {
-        match (self.einzeilig, self.web) {
+        match (self.einzeilig || self.terminal, self.web) {
             (true, _) => Umbruch::Nie,
             (_, true) => Umbruch::Taste,
             _ => Umbruch::Frei,
         }
+    }
+
+    fn umbrechen(&mut self, mal: usize, vorher: &Stand) -> Result<(), String> {
+        for _ in 0..mal {
+            if !self.noch_da() {
+                return Err("Fokus gewechselt".into());
+            }
+            taste(self.pid, ZEILENSCHALTER, CGEventFlags::MaskShift)?;
+        }
+        // Mancher Editor meldet einen Umbruch am Ende gar nicht, darum nicht lange.
+        self.warten_bis(200, |da| da != vorher)
+    }
+
+    fn umbruch_loeschen(&mut self, mal: usize, soll: &Stand) -> Result<(), String> {
+        for _ in 0..mal {
+            if !self.noch_da() {
+                return Err("Fokus gewechselt".into());
+            }
+            taste(self.pid, RUECKSCHRITT, CGEventFlags(0))?;
+        }
+        self.warten_bis(1000, |da| da == soll)
     }
 
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {

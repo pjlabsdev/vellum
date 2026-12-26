@@ -17,7 +17,7 @@ pub enum Umbruch {
     /// Er ist ein Zeichen wie jedes andere.
     Frei,
     /// Er geht nur als Taste. Dafür muss das Feld schon einmal bestätigt haben, dass Text ankommt: Ein Terminal im Browser, das sich als
-    /// Textfeld ausgibt, schickte sonst den Befehl ab. Am Rand des Texts melden ihn Webeditoren verschieden, dort entfällt er.
+    /// Textfeld ausgibt, schickte sonst den Befehl ab. Am Ende des Texts gilt `Sitzung::rand`.
     Taste,
     /// Das Feld kennt keine oder könnte dabei etwas abschicken. Stattdessen steht ein Leerzeichen.
     Nie,
@@ -45,6 +45,14 @@ pub trait Zielfeld {
     /// Das Zeichen vor der Schreibmarke, wenn `stand` es nicht enthält.
     fn davor(&mut self, stand: &Stand) -> Option<char> {
         zeichen_davor(stand)
+    }
+    /// Setzt Umbrüche hinter alles Geschriebene, wo sie nur als Taste gehen. Wartet kurz, bis das Feld etwas anderes meldet als `vorher`.
+    fn umbrechen(&mut self, mal: usize, vorher: &Stand) -> Result<(), String> {
+        self.schreiben(&"\n".repeat(mal), vorher)
+    }
+    /// Nimmt sie wieder weg, bis dort `soll` steht.
+    fn umbruch_loeschen(&mut self, _mal: usize, _soll: &Stand) -> Result<(), String> {
+        Err("geht hier nicht".into())
     }
     /// Ersetzt die Auswahl. Ob es angekommen ist, zeigt erst das Zurücklesen; `soll` ist der erwartete Stand.
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String>;
@@ -77,6 +85,12 @@ impl<F: Zielfeld + ?Sized> Zielfeld for Box<F> {
     fn davor(&mut self, stand: &Stand) -> Option<char> {
         (**self).davor(stand)
     }
+    fn umbrechen(&mut self, mal: usize, vorher: &Stand) -> Result<(), String> {
+        (**self).umbrechen(mal, vorher)
+    }
+    fn umbruch_loeschen(&mut self, mal: usize, soll: &Stand) -> Result<(), String> {
+        (**self).umbruch_loeschen(mal, soll)
+    }
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
         (**self).schreiben(text, soll)
     }
@@ -103,6 +117,11 @@ pub struct Sitzung<F> {
     unberuehrt: Vec<u16>,
     erwartet: Stand,
     eigenes: String,
+    /// So viele Umbrüche stehen hinter `eigenes`, wo sie nur als Taste gehen (`Umbruch::Taste`). Ein Umbruch ganz am Ende sieht in jedem
+    /// Webeditor anders aus: Mal meldet er ihn doppelt, mal gar nicht. Bestätigt ist er darum erst mit dem Text danach.
+    rand: usize,
+    /// Wo das Feld die Schreibmarke gleich nach diesen Umbrüchen meldete.
+    rand_marke: Option<usize>,
     /// Vor der Schreibmarke stand schon Text, der eigene beginnt deshalb mit einem Leerzeichen.
     luecke: bool,
     /// Es wurde schon etwas geschrieben, auch wenn davon nichts mehr dasteht.
@@ -141,7 +160,7 @@ fn braucht_luecke(davor: char) -> bool {
 fn passend(text: &str, umbruch: Umbruch) -> Cow<'_, str> {
     match umbruch {
         Umbruch::Frei => text.into(),
-        Umbruch::Taste => text.trim_matches('\n').into(),
+        Umbruch::Taste => text.trim_end_matches('\n').into(),
         Umbruch::Nie if text.contains('\n') => text.split('\n').filter(|z| !z.is_empty()).collect::<Vec<_>>().join(" ").into(),
         Umbruch::Nie => text.into(),
     }
@@ -164,7 +183,7 @@ impl<F: Zielfeld> Sitzung<F> {
             return Err(Ende::AuswahlUnklar);
         }
         let luecke = feld.davor(&anfang).is_some_and(braucht_luecke);
-        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
+        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), rand: 0, rand_marke: None, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     pub fn hat_text(&self) -> bool {
@@ -178,9 +197,17 @@ impl<F: Zielfeld> Sitzung<F> {
 
     /// `text`, wie er in dieses Feld gehört. Satzzeichen und Umbrüche schließen ohne Leerzeichen an.
     fn gestalten(&self, text: &str) -> String {
-        let text = passend(text, self.feld.umbruch());
+        let umbruch = self.feld.umbruch();
+        let text = passend(text, umbruch);
+        let text = if umbruch == Umbruch::Taste && !self.umbruch_vorn() { text.trim_start_matches('\n') } else { &text };
         let luecke = self.luecke && text.starts_with(|c: char| !c.is_whitespace() && !matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '…' | ')'));
-        if luecke { format!(" {text}") } else { text.into_owned() }
+        if luecke { format!(" {text}") } else { text.into() }
+    }
+
+    /// Darf das Diktat mit einem Umbruch beginnen? Nur hinter vorhandenem Text, denn der zeigt, dass es ein richtiges Feld ist. Steht die
+    /// Schreibmarke ganz vorn, könnte es ein Platzhalter sein.
+    fn umbruch_vorn(&self) -> bool {
+        self.anfang.laenge == 0 && self.anfang.text[..self.anfang.ab].iter().any(|u| *u > 0x20)
     }
 
     pub fn unbestaetigt(&self) -> bool {
@@ -196,7 +223,7 @@ impl<F: Zielfeld> Sitzung<F> {
     pub fn fortsetzen(mut feld: F, text: &str) -> Option<Self> {
         let erwartet = feld.lesen()?;
         let anfang = Stand { text: Vec::new(), ab: 0, laenge: 0 };
-        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
+        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), rand: 0, rand_marke: None, luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
@@ -221,6 +248,7 @@ impl<F: Zielfeld> Sitzung<F> {
         if !self.geschrieben {
             return Ok(());
         }
+        self.umbruch_weg()?;
         let vorher = &self.anfang.text[self.anfang.ab..][..self.anfang.laenge];
         let vorher = String::from_utf16(vorher).map_err(|_| Ende::AuswahlUnklar)?;
         let e = self.versuchen(&vorher);
@@ -229,6 +257,106 @@ impl<F: Zielfeld> Sitzung<F> {
     }
 
     pub fn setzen(&mut self, text: &str) -> Result<(), Ende> {
+        self.setzen_bis(text, true)
+    }
+
+    /// Ein Zwischenstand, der sich gleich noch ändern kann. Ein Umbruch am Ende, der nur als Taste geht, wartet dann.
+    pub fn vorlaeufig(&mut self, text: &str) -> Result<(), Ende> {
+        self.setzen_bis(text, false)
+    }
+
+    fn setzen_bis(&mut self, text: &str, fest: bool) -> Result<(), Ende> {
+        let n = if self.feld.umbruch() == Umbruch::Taste { text.len() - text.trim_end_matches('\n').len() } else { 0 };
+        let da = self.rand;
+        if da == 0 {
+            self.ohne_rand(text)?;
+        } else {
+            self.rand_pruefen()?;
+            let neu = self.gestalten(text);
+            if neu == self.eigenes {
+                if n < da && fest {
+                    self.umbruch_weg()?;
+                }
+            } else if let Some(rest) = neu.strip_prefix(&self.eigenes).filter(|r| r.starts_with(&"\n".repeat(da))) {
+                return self.weiter(&neu, &rest[da..]);
+            } else {
+                self.umbruch_weg()?;
+                self.ohne_rand(text)?;
+            }
+        }
+        if n > self.rand && (fest || da > 0) && (self.hat_text() || self.umbruch_vorn()) {
+            self.geschrieben = true;
+            // Ob er ankam, zeigt erst der Text danach.
+            let _ = self.feld.umbrechen(n - self.rand, &self.erwartet);
+            self.rand = n;
+            self.rand_marke = self.feld.lesen().filter(|s| s.laenge == 0 && self.dazwischen(s).is_some()).map(|s| s.ab);
+        }
+        Ok(())
+    }
+
+    /// So viele Umbrüche meldet das Feld hinter dem Eigenen. `None`, wenn sonst noch etwas anders ist.
+    fn dazwischen(&self, s: &Stand) -> Option<usize> {
+        let (vor, nach) = self.erwartet.text.split_at(self.erwartet.ab);
+        let mitte = s.text.strip_prefix(vor)?.strip_suffix(nach)?;
+        mitte.iter().all(|u| *u == 10).then_some(mitte.len())
+    }
+
+    /// Steht im Feld noch genau das Eigene, dahinter höchstens Umbrüche und dort die Schreibmarke?
+    fn rand_pruefen(&mut self) -> Result<(), Ende> {
+        if self.beendet {
+            return Err(Ende::Beendet);
+        }
+        let ende = self.erwartet.ab;
+        let e = match self.feld.lesen() {
+            None => Err(Ende::FokusFehlt),
+            Some(s) => match self.dazwischen(&s) {
+                Some(n) if s.laenge == 0 && ((ende..=ende + n).contains(&s.ab) || self.rand_marke == Some(s.ab)) => Ok(()),
+                Some(_) => Err(Ende::CursorFremd),
+                None => Err(Ende::TextFremd),
+            },
+        };
+        self.beendet = e.is_err();
+        e
+    }
+
+    /// Schreibt hinter den Umbrüchen am Ende weiter. Danach ist wieder alles genau zu lesen.
+    fn weiter(&mut self, ganz: &str, rest: &str) -> Result<(), Ende> {
+        let dazu = &ganz[self.eigenes.len()..];
+        let mut soll = self.erwartet.text.clone();
+        soll.splice(self.erwartet.ab..self.erwartet.ab, dazu.encode_utf16());
+        let soll = Stand { text: soll, ab: self.erwartet.ab + einheiten(dazu), laenge: 0 };
+        self.unbestaetigt = true;
+        let _ = self.feld.schreiben(rest, &soll);
+        if self.feld.lesen().as_ref() != Some(&soll) {
+            self.beendet = true;
+            return Err(Ende::Unbestaetigt);
+        }
+        (self.unbestaetigt, self.rand, self.eigenes, self.erwartet) = (false, 0, ganz.into(), soll);
+        Ok(())
+    }
+
+    /// Nimmt die Umbrüche am Ende wieder weg, damit sich davor etwas ändern lässt.
+    fn umbruch_weg(&mut self) -> Result<(), Ende> {
+        if self.rand == 0 {
+            return Ok(());
+        }
+        self.rand_pruefen()?;
+        let vorher = self.feld.lesen().and_then(|s| self.dazwischen(&s));
+        let _ = self.feld.umbruch_loeschen(self.rand, &self.erwartet);
+        self.rand = 0;
+        if let Some(s) = self.feld.lesen() {
+            // Ein frei gestalteter Editor behält einen Umbruch hinter der Schreibmarke zurück. Er gehört dann zum Feld.
+            let weniger = self.dazwischen(&s).zip(vorher).is_some_and(|(n, v)| n < v);
+            if s == self.erwartet || weniger && (s.ab, s.laenge) == (self.erwartet.ab, 0) {
+                self.erwartet = s;
+                return Ok(());
+            }
+        }
+        (self.beendet, self.unbestaetigt) = (true, true);
+        Err(Ende::Unbestaetigt)
+    }
+
+    fn ohne_rand(&mut self, text: &str) -> Result<(), Ende> {
         let umbruch = self.feld.umbruch();
         let text = self.gestalten(text);
         let e = match text.split_once('\n') {
@@ -493,6 +621,78 @@ mod tests {
         fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
             self.0.schreiben(text, soll)
         }
+        fn umbruch_loeschen(&mut self, mal: usize, _: &Stand) -> Result<(), String> {
+            let mut p = self.0.0.borrow_mut();
+            let ab = p.0.ab;
+            p.0.text.drain(ab - mal..ab);
+            p.0.ab -= mal;
+            Ok(())
+        }
+    }
+
+    fn web(vor: &str) -> (Probe, Sitzung<Web>) {
+        let p = feld(vor, einheiten(vor), 0);
+        (p.clone(), Sitzung::beginnen(Web(p, Umbruch::Taste)).unwrap())
+    }
+
+    #[test]
+    fn umbruch_am_ende_steht_sofort_da() {
+        let (p, mut s) = web("");
+        // Solange sich der Stand noch ändern kann, wartet der Umbruch.
+        s.vorlaeufig("Eins\n").unwrap();
+        assert_eq!(inhalt(&p), "Eins");
+        s.setzen("Eins.\n").unwrap();
+        assert_eq!(inhalt(&p), "Eins.\n");
+        s.vorlaeufig("Eins.").unwrap();
+        s.setzen("Eins.\n\n").unwrap();
+        assert_eq!(inhalt(&p), "Eins.\n\n");
+        s.vorlaeufig("Eins.\n\nZwei").unwrap();
+        assert_eq!((inhalt(&p).as_str(), p.0.borrow().2.join("|").as_str()), ("Eins.\n\nZwei", "Eins|.|\n|\n|Zwei"));
+        // „Lösch das“ nach einem Umbruch, eine Änderung davor und das Zurücknehmen.
+        s.setzen("Eins.\n\nZwei\n").unwrap();
+        s.setzen("Eins.\n\nZwei").unwrap();
+        assert_eq!(inhalt(&p), "Eins.\n\nZwei");
+        s.setzen("Eins.\n\nZwei\n").unwrap();
+        s.setzen("Eins.\n\nDrei\n").unwrap();
+        assert_eq!(inhalt(&p), "Eins.\n\nDrei\n");
+        s.zuruecknehmen().unwrap();
+        assert_eq!(inhalt(&p), "");
+    }
+
+    #[test]
+    fn uebriger_umbruch_haelt_nicht_an() {
+        let (p, mut s) = web("");
+        s.setzen("Eins\n").unwrap();
+        // So meldet Chrome ein bloßes contenteditable: hinter dem Umbruch steht noch einer, und er bleibt beim Löschen stehen.
+        p.0.borrow_mut().0.text.push(10);
+        s.setzen("Eins").unwrap();
+        assert_eq!(inhalt(&p), "Eins\n");
+        s.setzen("Eins Zwei").unwrap();
+        assert_eq!(inhalt(&p), "Eins Zwei\n");
+    }
+
+    #[test]
+    fn umbruch_am_anfang_nur_hinter_text() {
+        let (p, mut s) = web("Schon da.");
+        s.setzen("\n").unwrap();
+        assert_eq!(inhalt(&p), "Schon da.\n");
+        s.setzen("\nNeu").unwrap();
+        assert_eq!(inhalt(&p), "Schon da.\nNeu");
+        let (p, mut s) = web("");
+        s.setzen("\n").unwrap();
+        assert_eq!(inhalt(&p), "");
+    }
+
+    #[test]
+    fn nach_dem_umbruch_haelt_fremdes_an() {
+        let (p, mut s) = web("");
+        s.setzen("Eins\n").unwrap();
+        // Doppelt gemeldet ist noch keine fremde Änderung.
+        p.0.borrow_mut().0.text.push(10);
+        s.setzen("Eins\n").unwrap();
+        p.0.borrow_mut().0.text = "fremd".encode_utf16().collect();
+        assert_eq!(s.setzen("Eins\nZwei"), Err(Ende::TextFremd));
+        assert_eq!((s.setzen("Eins\nZwei"), inhalt(&p).as_str()), (Err(Ende::Beendet), "fremd"));
     }
 
     #[test]
@@ -507,7 +707,7 @@ mod tests {
         let p = feld("", 0, 0);
         let mut s = Sitzung::beginnen(Web(p.clone(), Umbruch::Taste)).unwrap();
         s.setzen("\na\nb\n").unwrap();
-        assert_eq!((inhalt(&p).as_str(), p.0.borrow().2.join("|").as_str()), ("a\nb", "a|\nb"));
+        assert_eq!((inhalt(&p).as_str(), p.0.borrow().2.join("|").as_str()), ("a\nb\n", "a|\nb|\n"));
         // Antwortet das Feld nicht, geht nie ein Umbruch hin.
         let p = feld("", 0, 0);
         p.0.borrow_mut().1 = true;
