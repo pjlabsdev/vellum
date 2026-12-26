@@ -360,7 +360,7 @@ fn laufen(kommt: &Receiver<Auftrag>, ordner: &Path, richtet_ein: &AtomicBool, ar
         let uhr = Instant::now();
         let geladen = match modell.as_mut() {
             Some(m) => Ok(m),
-            None => CohereGross::laden(ordner).map(|m| {
+            None => CohereGross::laden(ordner, match &a { Auftrag::Bereit(laengen) => laengen[0], Auftrag::Hoeren(s) => s.ton.len() }).map(|m| {
                 // Beim Auspacken der Gewichte fällt viel an, das niemand mehr braucht.
                 crate::speicher::zurueckgeben();
                 modell.insert(m)

@@ -11,6 +11,7 @@ use half::slice::HalfFloatSliceExt;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::ScopedJoinHandle;
 use std::time::Instant;
 
 /// Längen der Fenster in Sekunden. Wie lang jemand spricht, ist dem Klangteil gleich, es zählt nur das Fenster. Die Neural Engine hat
@@ -26,16 +27,39 @@ const KOPF: usize = 128;
 /// Dahinter folgt die Sprache.
 const VORSPANN: [u32; 5] = [13764, 7, 4, 5, 222];
 
+/// Kleinstes Fenster, in das `laenge` Werte passen und das auf der Platte liegt. Das längste gibt es immer.
+fn fenster(ordner: &Path, laenge: usize) -> usize {
+    (0..GANZ).find(|&i| laenge <= FENSTER[i] && ordner_fuer(ordner, SEKUNDEN[i]).exists()).unwrap_or(GANZ)
+}
+
+fn ordner_des(ordner: &Path, fenster: usize) -> PathBuf {
+    if fenster == GANZ { ordner.into() } else { ordner_fuer(ordner, SEKUNDEN[fenster]) }
+}
+
 struct Hoerer {
     klang: Modell,
     quer: Modell,
 }
 
 impl Hoerer {
+    /// Beide Teile zugleich, das Warten auf die Platte und auf macOS überschneidet sich dann.
+    fn laden(ordner: &Path) -> Result<Self, String> {
+        let laden = |n: &str| Modell::laden(&ordner.join(n), Einheit::CpuUndNeuralEngine);
+        std::thread::scope(|s| {
+            let quer = s.spawn(|| laden("CohereCrossKV.mlmodelc"));
+            Ok(Self { klang: laden("CohereEncoder.mlmodelc")?, quer: fertig(quer)? })
+        })
+    }
+
     fn rechnen(&self, ein: &Feld, maske: &Feld) -> Result<[Feld; 2], String> {
         let [gehoert] = self.klang.rechnen(&[("features", ein), ("feature_mask", maske)], ["encoder_hidden"])?;
         self.quer.rechnen(&[("encoder_hidden", &gehoert)], ["cross_keys", "cross_values"])
     }
+}
+
+/// Wartet auf einen Teil, der nebenher lädt.
+fn fertig<T>(faden: ScopedJoinHandle<Result<T, String>>) -> Result<T, String> {
+    faden.join().unwrap_or_else(|_| Err("Modell nicht geladen".into()))
 }
 
 pub struct CohereGross {
@@ -52,7 +76,8 @@ pub struct CohereGross {
 }
 
 impl CohereGross {
-    pub fn laden(ordner: &Path) -> Result<Self, String> {
+    /// Lädt alles zugleich, das Fenster gleich passend für eine Aufnahme mit `laenge` Werten.
+    pub fn laden(ordner: &Path, laenge: usize) -> Result<Self, String> {
         let ordner = &crate::packen::eng(ordner).unwrap_or_else(|_| ordner.into());
         // Auf 559 Aufnahmen bis 15 s schreibt das kurze Fenster denselben Text wie das lange, in einem Drittel der Zeit. Gelingt das
         // Zuschneiden nicht, geht es mit dem langen.
@@ -60,21 +85,24 @@ impl CohereGross {
             let _ = zuschneiden(ordner, *s);
         }
         let liste = ordner.join("tokenizer.json");
-        Ok(Self {
-            ordner: ordner.into(),
-            mel: Mel::default(),
-            hoerer: None,
-            schreiber: Schreiber::laden(&ordner.join("CohereDecoderStep.mlmodelc"))?,
-            worte: Wortschatz::cohere(&liste)?,
-            zerleger: Zerleger::laden(&liste)?,
-            dauer: Dauer::default(),
-            hinfaellig: None,
+        let i = fenster(ordner, laenge);
+        std::thread::scope(|s| {
+            let schreiber = s.spawn(|| Schreiber::laden(&ordner.join("CohereDecoderStep.mlmodelc")));
+            let (worte, zerleger) = (s.spawn(|| Wortschatz::cohere(&liste)), s.spawn(|| Zerleger::laden(&liste)));
+            let hoerer = Hoerer::laden(&ordner_des(ordner, i))?;
+            let mut m = Self {
+                ordner: ordner.into(),
+                mel: Mel::default(),
+                hoerer: None,
+                schreiber: fertig(schreiber)?,
+                worte: fertig(worte)?,
+                zerleger: fertig(zerleger)?,
+                dauer: Dauer::default(),
+                hinfaellig: None,
+            };
+            m.aufwaermen(i, hoerer)?;
+            Ok(m)
         })
-    }
-
-    /// Kleinstes Fenster, in das `laenge` Werte passen und das auf der Platte liegt. Das längste gibt es immer.
-    fn fenster(&self, laenge: usize) -> usize {
-        (0..GANZ).find(|&i| laenge <= FENSTER[i] && ordner_fuer(&self.ordner, SEKUNDEN[i]).exists()).unwrap_or(GANZ)
     }
 
     /// Länge des geladenen Fensters in Sekunden.
@@ -84,15 +112,17 @@ impl CohereGross {
 
     /// Lädt das Fenster, das für eine Aufnahme dieser Länge am schnellsten ist.
     pub fn bereithalten(&mut self, laenge: usize) -> Result<(), String> {
-        let i = self.fenster(laenge);
+        let i = fenster(&self.ordner, laenge);
         if self.hoerer.as_ref().is_some_and(|h| h.0 == i) {
             return Ok(());
         }
         // Erst freigeben, dann laden, damit nie zwei zugleich im Speicher liegen.
         self.hoerer = None;
-        let o = if i == GANZ { self.ordner.clone() } else { ordner_fuer(&self.ordner, SEKUNDEN[i]) };
-        let laden = |n: &str| Modell::laden(&o.join(n), Einheit::CpuUndNeuralEngine);
-        let h = Hoerer { klang: laden("CohereEncoder.mlmodelc")?, quer: laden("CohereCrossKV.mlmodelc")? };
+        let h = Hoerer::laden(&ordner_des(&self.ordner, i))?;
+        self.aufwaermen(i, h)
+    }
+
+    fn aufwaermen(&mut self, i: usize, h: Hoerer) -> Result<(), String> {
         // Einmal mit Stille, damit nicht das erste Diktat das Einrichten bezahlt.
         let [mel_rahmen, .., klang_rahmen] = rahmen(SEKUNDEN[i]);
         let (ein, maske, _) = eingabe(&mut self.mel, &[0.0; 16_000], mel_rahmen, klang_rahmen)?;
