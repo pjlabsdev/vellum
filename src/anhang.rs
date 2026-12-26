@@ -55,7 +55,13 @@ fn fehlt<'a>(da: &str, neu: &'a str) -> &'a str {
 
 /// `da` samt dem, was hinter ihm bis zum Ende von `text` noch fehlt.
 pub fn ergaenzt(da: &str, text: &str) -> String {
-    format!("{da}{}", fehlt(da, text))
+    // Umbrüche am Ende stehen schon da und kommen nicht noch einmal.
+    let worte = da.trim_end_matches('\n');
+    let (mut rest, da_schon) = (fehlt(worte, text), da.len() - worte.len());
+    for _ in 0..da_schon {
+        rest = rest.strip_prefix('\n').unwrap_or(rest);
+    }
+    format!("{da}{rest}")
 }
 
 impl<F: Zielfeld> Anhang<F> {
@@ -69,6 +75,10 @@ impl<F: Zielfeld> Anhang<F> {
 
     /// Ein Zwischenstand. Die letzten `offen` Wörter warten noch; 0 heißt, dass eine Pause ihn bestätigt hat.
     pub fn mitschreiben(&mut self, text: &str, offen: usize) -> Result<(), Ende> {
+        if offen == 0 && text.ends_with('\n') {
+            // Nach „neue Zeile“ ist auch der Satz davor zu Ende.
+            return self.fertig(text);
+        }
         let w = woerter(text);
         let n = w.len().saturating_sub(offen);
         let Some((ort, wort)) = n.checked_sub(1).map(|i| w[i]) else { return Ok(()) };
@@ -123,6 +133,18 @@ mod tests {
         let lang = (0..300).map(|i| format!("wort{i}")).collect::<Vec<_>>();
         let da = lang[..250].join(" ").replace("wort240", "Ort");
         assert_eq!(fehlt(&da, &lang.join(" ")), format!(" {}", lang[250..].join(" ")));
+    }
+
+    #[test]
+    fn umbruch_am_ende_kommt_einmal() {
+        let f = Blind::default();
+        let mut a = Anhang::neu(Sitzung::beginnen(f.clone()).unwrap());
+        a.mitschreiben("Eins ist da.\n", 0).unwrap();
+        assert_eq!(*f.0.borrow(), "Eins ist da.\n");
+        a.fertig("Eins ist da.\nZwei").unwrap();
+        assert_eq!(*f.0.borrow(), "Eins ist da.\nZwei");
+        assert_eq!(ergaenzt("Eins ist Darm.\n", "Eins ist Damm.\nZwei"), "Eins ist Darm.\nZwei");
+        assert_eq!(ergaenzt("Eins\n", "Eins\n\nZwei"), "Eins\n\nZwei");
     }
 
     #[test]

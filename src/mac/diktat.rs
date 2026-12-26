@@ -460,8 +460,8 @@ impl Arbeiter {
                 if self.e.live && n(&genau) <= 2 * n(&m.text()) + UEBERSCHUSS + m.ungehoert(laenge)
                     && let Some(t) = m.mitgehoert(bis, genau, !web)
                 {
-                    wartet = true;
-                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, true), VORLAEUFIG_GENAU);
+                    wartet = pause.is_none();
+                    self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet), VORLAEUFIG_GENAU);
                     gezeigt = t;
                 }
             }
@@ -518,6 +518,13 @@ impl Arbeiter {
                 wartet = false;
                 self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &gezeigt, false), if zuhoeren.is_none() { 0 } else { VORLAEUFIG });
             }
+            // Kommt vom genauen Modell nichts, etwa weil es noch lädt, gilt nach einer Weile auch so, was dasteht.
+            if pause.is_some_and(|p| p.2 == GENUG + 1 && m.bis() < p.0) && !gezeigt.is_empty() && let Some(s) = sitzung.as_mut() {
+                let t = ausfuehren(&self.e, &gezeigt, false);
+                if t.ends_with('\n') && !(web && s.aufwand(&t) > ZURUECK_IM_WEB) {
+                    let _ = s.setzen(&t);
+                }
+            }
             // Nach dem Zwischenstand, damit der nicht auf das genaue Modell wartet.
             if let Some(z) = zuhoeren.as_mut().filter(|_| !samples.is_empty()) {
                 let schnell = m.text();
@@ -547,7 +554,7 @@ impl Arbeiter {
         }
         // Im Web nie so weit zurück, dass es auffällt; der Rest kommt am Ende.
         let Some(s) = sitzung.as_mut().filter(|s| !(web && s.aufwand(t) > ZURUECK_IM_WEB)) else { return };
-        if let Err(e) = s.setzen(t) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) && sitzung.as_ref().is_none_or(Sitzung::beendet) {
+        if let Err(e) = (if offen == 0 { s.setzen(t) } else { s.vorlaeufig(t) }) && e != Ende::Beendet && !self.weitertippen(sitzung, web, t) && sitzung.as_ref().is_none_or(Sitzung::beendet) {
             self.zeigen(|l| l.hinweis = Some("Live-Eingabe angehalten. Der Text bleibt in der Vorschau.".into()));
         }
     }

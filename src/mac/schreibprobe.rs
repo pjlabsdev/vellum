@@ -8,12 +8,16 @@ use objc2_core_graphics::CGEventFlags;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 
-const SCHRITTE: [&str; 6] = [
+const SCHRITTE: [&str; 9] = [
     "Heute prüfen wir",
     "Heute prüfen wir die Größe von zwölf Übungen",
     "Heute prüfen wir die Größe von zwölf Übungen und",
     "Heute prüfen wir die Größe von zwei Übungen und schreiben",
     "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.",
+    // Nach „neue Zeile“ steht der Umbruch gleich da, auch ohne Text danach, und lässt sich wieder wegnehmen.
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\n",
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.",
+    "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\n",
     "Heute prüfen wir die Größe von zwei Übungen und schreiben sie auf.\nZweite Zeile\n\nNeuer Absatz",
 ];
 
@@ -54,13 +58,13 @@ fn proben(kennung: &str, b: &mut String) -> Result<(), String> {
         let mut zeiten = Vec::new();
         if z.nur_anhaengen {
             let mut a = Anhang::neu(s);
-            for t in SCHRITTE.into_iter().filter(|t| SCHRITTE[5].starts_with(t)) {
+            for t in SCHRITTE.into_iter().filter(|t| SCHRITTE[8].starts_with(t)) {
                 let uhr = Instant::now();
                 a.mitschreiben(t, 0).map_err(|e| format!("„{t}“ {e:?}, {}", einfuegen::befund()))?;
                 zeiten.push(format!("{:.1}", uhr.elapsed().as_secs_f64() * 1000.0));
                 std::thread::sleep(Duration::from_millis(80));
             }
-            a.fertig(SCHRITTE[5]).map_err(|e| format!("Schluss {e:?}"))?;
+            a.fertig(SCHRITTE[8]).map_err(|e| format!("Schluss {e:?}"))?;
             // Ohne Rücktaste lässt sich nichts zurücknehmen, darum nur diese eine Runde.
             let _ = writeln!(b, "{kennung}: nur anhängend, ms je Schritt {}", zeiten.join(" "));
             break;
