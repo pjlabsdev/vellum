@@ -407,3 +407,46 @@ pub fn holen(ziel: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Was kosten Stichworte je Durchgang des genauen Modells? Jeder Ausschnitt wird abwechselnd ohne, mit 20 fremden und mit 20 ähnlich klingenden Wörtern gehört.
+pub fn stichworte(ordner: &str, wavs: &[String]) -> Result<(), String> {
+    const FREMD: [&str; 20] = ["Mindfrei", "Vellum", "TorBar", "Hautcheck", "Novotny", "Kubernetes", "Ghidra", "Anthropic", "Leitgeb", "Hollabrunn", "Zenodo", "Parakeet", "Tailscale", "Mistelbach", "Grafana", "Obsidian", "Wrangler", "Schwechat", "Pospisil", "Cloudflare"];
+    let mut c = CohereGross::laden(Path::new(ordner), 560_000)?;
+    let toene = wavs.iter().map(|w| vellum::wav::lesen(Path::new(w))).collect::<Result<Vec<_>, _>>()?;
+    for s in [3, 6, 9, 18, 30] {
+        c.bereithalten(16_000 * s)?;
+        let mut ms = [const { Vec::new() }; 3];
+        let (mut anders, mut n) = ([0; 3], 0);
+        for ton in &toene {
+            let ton = &ton[..ton.len().min(16_000 * s)];
+            let ohne = c.erkennen(ton, "", sprache(), &[])?;
+            // Ein Buchstabe in der Mitte anders: So viele Stellen zum Nachfragen gibt es sonst nie.
+            let mut woerter: Vec<String> = ohne.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphabetic())).filter(|w| w.chars().count() >= 5).map(|w| {
+                let m = w.chars().count() / 2;
+                w.chars().enumerate().map(|(i, c)| if i == m { if c == 'n' { 'm' } else { 'n' } } else { c }).collect()
+            }).collect();
+            woerter.sort();
+            woerter.dedup();
+            woerter.truncate(20);
+            let listen = [vec![], vellum::stichworte::sammeln(FREMD, "", ""), vellum::stichworte::sammeln(woerter.iter().map(String::as_str), "", "")];
+            for runde in 0..11 {
+                for (i, l) in listen.iter().enumerate() {
+                    let uhr = Instant::now();
+                    let t = c.erkennen(ton, &ohne, sprache(), l)?;
+                    if runde > 0 {
+                        ms[i].push(uhr.elapsed().as_secs_f64() * 1000.0);
+                    }
+                    anders[i] += usize::from(t != ohne);
+                }
+                n += 1;
+            }
+            print!("{} ", listen[2].len());
+        }
+        let m = ms.map(|mut v| {
+            v.sort_by(f64::total_cmp);
+            (v[v.len() / 2], v[v.len() * 9 / 10])
+        });
+        println!("ähnliche Einträge | {s} s: ohne {:.1} (9 von 10 unter {:.1}), 20 fremde {:.1} ({:.1}), ähnliche {:.1} ({:.1}) ms; Text anders {anders:?} von {n}", m[0].0, m[0].1, m[1].0, m[1].1, m[2].0, m[2].1);
+    }
+    Ok(())
+}
