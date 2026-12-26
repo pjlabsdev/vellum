@@ -186,6 +186,12 @@ impl<F: Zielfeld> Sitzung<F> {
         Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), rand: 0, rand_marke: None, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
+    /// Was zu Beginn vor und nach der Schreibmarke stand.
+    pub fn umfeld(&self) -> (String, String) {
+        let a = &self.anfang;
+        (String::from_utf16_lossy(&a.text[..a.ab]), String::from_utf16_lossy(&a.text[a.ab + a.laenge..]))
+    }
+
     pub fn hat_text(&self) -> bool {
         !self.eigenes.is_empty()
     }

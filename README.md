@@ -10,7 +10,7 @@ Text appears while you speak. In Microsoft Word, Vellum uses Word's own scriptin
 
 Spoken commands work when you pause briefly before and after them: "neue Zeile" and "neuer Absatz" break the line, "lösch das" removes the last sentence of the same dictation. In terminals and single-line fields a break becomes a space, so nothing is ever sent. Fillers ("äh", "ähm") are left out. Both can be switched off.
 
-The dictionary page replaces words after recognition, such as names. It exports to a CSV table (UTF-8, semicolons) that Numbers and Excel can edit, and imports one with two columns: what Vellum hears and how it should be written. Importing only adds entries; existing ones stay as they are.
+The dictionary page takes names and technical terms. Where the accurate model writes something that sounds like one of them, Vellum asks the model how well the entry fits the audio and uses it if it is likely enough. Add what Vellum hears instead, and that text is always replaced. Capitalized words already in the text field are treated the same way, with a stricter limit; they stay in memory and are only used for that dictation. The dictionary exports to a CSV table (UTF-8, semicolons) that Numbers and Excel can edit, and imports one with two columns: what Vellum hears and how it should be written. Importing only adds entries; existing ones stay as they are.
 
 Text shows up while you speak and is then replaced by the more accurate version:
 

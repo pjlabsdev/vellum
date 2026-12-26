@@ -5,6 +5,7 @@ use crate::coreml::{Einheit, Feld, Modell};
 use crate::mel::Mel;
 use crate::schreiber::{Klang, Schreiber};
 use crate::sprache::Sprache;
+use crate::stichworte::{Stichwort, einsetzen};
 use crate::wortschatz::{Wortschatz, Zerleger};
 use crate::zuschneiden::{ordner_fuer, rahmen, zuschneiden};
 use half::slice::HalfFloatSliceExt;
@@ -132,17 +133,18 @@ impl CohereGross {
     }
 
     /// `entwurf` ist der Text eines schnelleren Modells, auch wenn er früher beginnt oder weiter reicht. Er ändert nur die Dauer.
-    pub fn erkennen(&mut self, samples: &[f32], entwurf: &str, sprache: Sprache) -> Result<String, String> {
+    /// `stichworte` sind Wörter, die vorkommen könnten.
+    pub fn erkennen(&mut self, samples: &[f32], entwurf: &str, sprache: Sprache, stichworte: &[Stichwort]) -> Result<String, String> {
         let entwurf = self.zerleger.zerlegen(entwurf);
         let mut texte = Vec::new();
         for teil in crate::schnitt::teilen(samples, STUECK) {
-            texte.push(self.stueck(&samples[teil], &entwurf, sprache)?);
+            texte.push(self.stueck(&samples[teil], &entwurf, sprache, stichworte)?);
         }
         texte.retain(|t| !t.is_empty());
         Ok(texte.join(" "))
     }
 
-    fn stueck(&mut self, samples: &[f32], entwurf: &[u32], sprache: Sprache) -> Result<String, String> {
+    fn stueck(&mut self, samples: &[f32], entwurf: &[u32], sprache: Sprache, stichworte: &[Stichwort]) -> Result<String, String> {
         // Ein größeres, schon geladenes Fenster ist schneller als eines, das erst geladen werden muss.
         if self.hoerer.as_ref().is_none_or(|h| FENSTER[h.0] < samples.len()) {
             self.bereithalten(samples.len())?;
@@ -162,9 +164,12 @@ impl CohereGross {
         let klang = auspacken(&k, &v, gueltig);
         self.dauer.quer = ms(uhr);
         let uhr = Instant::now();
-        let (ids, durchgaenge) = self.schreiber.schreiben(&klang, &[&VORSPANN[..], &[sprache.cohere()]].concat(), entwurf, ENDE)?;
-        (self.dauer.wort, self.dauer.schritte) = (ms(uhr), durchgaenge);
-        Ok(self.worte.text(ids))
+        let schrift = self.schreiber.schrift(&klang, &[&VORSPANN[..], &[sprache.cohere()]].concat(), entwurf, ENDE)?;
+        self.dauer.schritte = schrift.durchgaenge();
+        let text = self.worte.text(schrift.ids.iter().copied());
+        let text = einsetzen(text, stichworte, |f| schrift.vergleichen(&f.iter().map(|t| self.zerleger.zerlegen(t)).collect::<Vec<_>>()))?;
+        self.dauer.wort = ms(uhr);
+        Ok(text)
     }
 }
 

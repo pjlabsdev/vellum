@@ -32,7 +32,7 @@ static FUNDE: [Fund; 42] = [
     fund("Diktat", Seite::Diktat, None, "diktieren sprechen aufnahme"),
     fund("Anzeige", Seite::Pille, None, "pille vorschau"),
     fund("Verlauf", Seite::Verlauf, None, ""),
-    fund("Wörterbuch", Seite::Woerterbuch, None, "ersetzen korrektur"),
+    fund("Wörterbuch", Seite::Woerterbuch, None, "ersetzen korrektur namen fachwörter eigennamen"),
     fund("Modelle", Seite::Modelle, None, "sprachmodell"),
     fund("Allgemein", Seite::Allgemein, None, "einstellungen"),
     fund("Leistung", Seite::Leistung, None, "verbrauch entwickler"),

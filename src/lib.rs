@@ -34,6 +34,7 @@ pub mod schreiber;
 pub mod speicher;
 pub mod sprache;
 pub mod stabil;
+pub mod stichworte;
 pub mod stille;
 pub mod tafel;
 pub mod takt;

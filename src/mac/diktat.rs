@@ -16,6 +16,7 @@ use crate::live::{Ende, Sitzung, Zielfeld};
 use crate::parakeet::{FENSTER, Gehoert, Parakeet};
 use crate::sprache::Sprache;
 use crate::stabil::frisch;
+use crate::stichworte::Stichwort;
 use crate::stille;
 use crate::takt::STAND;
 use std::path::{Path, PathBuf};
@@ -111,7 +112,7 @@ impl Diktat {
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
-        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, davor: None }.laufen();
+        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, stichworte: Arc::new([]), davor: None }.laufen();
         std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
@@ -219,8 +220,16 @@ struct Arbeiter {
     ziel_pid: i32,
     /// Statt einer Sitzung, wo sich nichts zurücknehmen lässt.
     anhang: Option<Anhang<Box<dyn Zielfeld>>>,
+    /// Wörter, die im laufenden Diktat vorkommen könnten.
+    stichworte: Arc<[Stichwort]>,
     /// Verbrauch, als das laufende Diktat begann.
     davor: Option<Verbrauch>,
+}
+
+/// Das Wörterbuch und, was im Feld schon steht. Es bleibt im Speicher und nur für dieses Diktat.
+fn stichworte(e: &Einstellungen, sitzung: Option<&Sitzung<Box<dyn Zielfeld>>>) -> Arc<[Stichwort]> {
+    let (davor, danach) = sitzung.map(Sitzung::umfeld).unwrap_or_default();
+    crate::stichworte::sammeln(e.korrekturen.iter().map(|k| k.nach.as_str()), &davor, &danach).into()
 }
 
 /// Was das Modell hört, so wie es im Text stehen soll. Das eigene Wörterbuch hat das letzte Wort. Die Zahlwörter sind deutsche, „elf“ hieße
@@ -368,6 +377,10 @@ impl Arbeiter {
         Ok(neu)
     }
 
+    fn zuhoeren(&self) -> Option<Zuhoeren> {
+        self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache, self.stichworte.clone())).flatten()
+    }
+
     fn diktieren(&mut self) {
         match aufnahme::freigabe() {
             Freigabe::Erteilt => {}
@@ -390,13 +403,15 @@ impl Arbeiter {
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
-        let mut zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
+        self.stichworte = stichworte(&self.e, None);
+        let mut zuhoeren = self.zuhoeren();
         let (mut sitzung, mut web) = (None, false);
         self.anhang = None;
         match vorspiel::ziel().map_or_else(einfuegen::ziel, Ok) {
             Ok(z) => {
                 (web, self.ziel_pid) = (z.nur_hinten, z.pid);
                 sitzung = Sitzung::beginnen(z.feld).ok();
+                self.stichworte = stichworte(&self.e, sitzung.as_ref());
                 if z.nur_anhaengen {
                     self.anhang = sitzung.take().map(Anhang::neu);
                 }
@@ -409,6 +424,9 @@ impl Arbeiter {
             Err(KeinFeld::KeinTextfeld) => self.zeigen(|l| l.hinweis = Some("Kein Textfeld ausgewählt. Der Text bleibt hier und lässt sich kopieren.".into())),
             Err(KeinFeld::OhneFreigabe) => self.zeigen(|l| l.hinweis = Some("Zum Einfügen fehlt die Freigabe. Klick im Vellum-Menü auf „Schreiben in Apps“. Der Text bleibt hier.".into())),
         }
+        if let Some(z) = zuhoeren.as_mut() {
+            z.stichworte = self.stichworte.clone();
+        }
         let mut mitschrift = Mitschrift::default();
         if self.mitschreiben(&mut aufnahme, &mut mitschrift, &mut sitzung, web, &mut zuhoeren) {
             self.abschliessen(aufnahme.stoppen(), mitschrift, sitzung, web, zuhoeren);
@@ -420,6 +438,8 @@ impl Arbeiter {
                 l.hinweis = steht.then(|| "Abgebrochen. Der bisherige Text steht noch im Zielfeld.".into());
             });
         }
+        // Was im Feld stand, bleibt nicht länger im Speicher als nötig.
+        self.stichworte = Arc::new([]);
     }
 
     /// Zeigt Zwischenstände, bis die Aufnahme endet. `false` heißt abgebrochen.
@@ -471,7 +491,7 @@ impl Arbeiter {
             }
             if kommt_noch && !self.genau.richtet_ein() {
                 kommt_noch = false;
-                *zuhoeren = self.e.genau.then(|| self.genau.zuhoeren(self.e.sprache)).flatten();
+                *zuhoeren = self.zuhoeren();
             }
             if laenge != zuletzt.0 {
                 zuletzt = (laenge, beginn);
