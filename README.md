@@ -45,7 +45,7 @@ scripts/paket.sh NAME     # the same as a .dmg, signed with the certificate NAME
 
 `scripts/hole_daten.sh` fetches the models and the FLEURS German test set into `daten.nosync/` for development. Create that folder first.
 
-GitHub Actions tests every change and builds the app (`.github/workflows/paket.yml`). Publishing a release attaches `Vellum.dmg` to it. Releases are signed with a fixed self-signed certificate, so macOS keeps the permissions across updates.
+GitHub Actions tests every change and builds the app (`.github/workflows/paket.yml`). A tag `v1.2.3`, or a release published with one, builds that version and attaches `Vellum.dmg` and `SHA256SUMS.txt` to the release. Releases are signed with a fixed self-signed certificate, so macOS keeps the permissions across updates.
 
 ## Layout
 
