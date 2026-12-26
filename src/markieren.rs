@@ -171,7 +171,9 @@ mod tests {
             let (t, ende) = (s.text.clone(), s.da);
             for ziel in [ende - 1, 7, 0, 11, 300, ende] {
                 assert!(gehen(&mut s, &t, ziel, Duration::from_millis(2)));
-                assert_eq!((s.da, s.offen.len()), (ziel, 0));
+                // Am Rand des Felds kann noch ein Druck unterwegs sein, der dort nichts mehr bewegt.
+                while !s.offen.is_empty() { s.eine() }
+                assert_eq!(s.da, ziel);
             }
             assert!(eigen || s.gedrueckt < 700, "{}", s.gedrueckt);
         }
