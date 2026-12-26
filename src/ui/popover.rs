@@ -40,7 +40,7 @@ pub fn kurz(s: &Stand) -> String {
 fn unterzeile(s: &Stand) -> String {
     match (s.lage.zustand, &s.lage.ziel) {
         (Zustand::Aufnahme | Zustand::Erkennt, Some(app)) => format!("Text geht an {app}"),
-        (Zustand::OhneModell, _) => s.laedt_modell.map_or("Einmalig laden, dann offline".into(), |a| format!("{:.0} % von 632 MB", a * 100.0)),
+        (Zustand::OhneModell, _) => if s.laedt_modell.is_some() { "Danach arbeitet Vellum offline".into() } else { "Einmalig laden, dann offline".into() },
         (Zustand::Bereit | Zustand::Aufnahme, _) if s.aktiv => match s.e.modus {
             Modus::Halten => format!("{} halten und sprechen", s.kombination),
             Modus::Umschalten => format!("{} drücken und sprechen", s.kombination),

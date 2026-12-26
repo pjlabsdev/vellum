@@ -376,6 +376,8 @@ fn update(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<N
         rechts.push(Retained::into_super(kreisel(mtm, &titel)));
     }
     for r in &rechts {
+        // Sonst zieht die Reihe den ersten Knopf in die Breite.
+        r.setContentHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
         r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
     }
     let rechts = (!rechts.is_empty()).then(|| {

@@ -373,6 +373,48 @@ pub(super) fn als_waere_es_vorn() {
     }
 }
 
+/// Spielt ein Update im echten Fenster durch, neben dem Bildschirm und ohne Netz: Zu jedem Schritt muss der passende Satz auf der Seite stehen.
+pub fn updates() -> Result<(), String> {
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    let app = NSApplication::sharedApplication(mtm);
+    app.setActivationPolicy(NSApplicationActivationPolicy::Prohibited);
+    app.finishLaunching();
+    let tun: Tun = Rc::new(|_| {});
+    let f = Fenster::neu(mtm, &tun, || {});
+    let v = || String::from("3.0.0");
+    let schritte = [
+        (Update::Ruhe, "Nach Updates suchen"),
+        (Update::Sucht, "Vellum sucht nach Updates …"),
+        (Update::Aktuell, "Vellum ist aktuell"),
+        (Update::Sucht, "Vellum sucht nach Updates …"),
+        (Update::OhneAntwort(v()), "Die Suche hat nicht geklappt"),
+        (Update::Kommt(v()), "Vellum 3.0.0 kommt gleich"),
+        (Update::Neu(v(), v()), "Vellum 3.0.0 ist da"),
+        (Update::Laedt(v(), 0.0), "0 %"),
+        (Update::Laedt(v(), 0.5), "50 %"),
+        (Update::Laedt(v(), 1.0), "Vellum 3.0.0 wird geprüft"),
+        (Update::Bereit(v()), "Vellum 3.0.0 ist bereit"),
+        (Update::Erneuert, "Vellum wurde aktualisiert"),
+        (Update::Fehler(v()), "Das Update hat nicht geklappt"),
+    ];
+    let mut s = bilder::stand(Zustand::Bereit);
+    s.seite = Seite::Allgemein;
+    let mut falsch = 0;
+    for (u, soll) in schritte {
+        s.update = u;
+        f.zeigen(&s, &tun);
+        let mut teile = Vec::new();
+        let inhalt = f.fenster.contentView().ok_or("Fenster leer")?;
+        alle(&inhalt, &mut teile);
+        let da = teile.iter().filter_map(|t| t.downcast_ref::<NSTextField>()).any(|t| t.stringValue().to_string() == soll);
+        // Ein Knopf, der sich in die Breite zieht, drückt den Text daneben zusammen.
+        let breit = teile.iter().filter_map(|t| t.downcast_ref::<NSButton>()).map(|k| k.frame().size.width - k.fittingSize().width).fold(0.0, f64::max);
+        println!("{} „{soll}“, breitester Überstand eines Knopfs {breit:.0}", if da { "GUT    " } else { "FALSCH " });
+        falsch += usize::from(!da || breit > 2.0);
+    }
+    if falsch > 0 { Err(format!("{falsch} Schritte sind nicht richtig zu sehen")) } else { Ok(()) }
+}
+
 /// Bedient die Seitenleiste mit gedachter Maus und Tastatur, in einem Fenster neben dem Bildschirm: Kopf, Hinweis, Seite, Suche mit
 /// Eingabetaste und Klick auf einen Fund. Jeder Schritt muss auf der richtigen Seite landen, der Fund auch am richtigen Abschnitt.
 pub fn leiste() -> Result<(), String> {
