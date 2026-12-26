@@ -65,6 +65,7 @@ impl Mitschrift {
         if self.bis == 0 || rest.len() >= ZU_KURZ {
             self.rest = korrigieren(&self.schnell.text(rest, fenster, stueck)?);
         }
+        println!("@H\t{}\t{:?}", self.gehoert, self.rest);
         Ok(())
     }
 
@@ -94,6 +95,7 @@ impl Mitschrift {
     pub fn anzeige(&mut self, frisch: usize, vorn: bool) -> Option<String> {
         let n = self.rest.split_whitespace().count();
         self.haengt = n > 1 && frisch >= n;
+        println!("@A\t{frisch}\t{vorn}");
         let neu = match (&self.mitgehoert, &mut self.genau) {
             (Some((_, t)), Some(s)) => {
                 let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
@@ -108,6 +110,7 @@ impl Mitschrift {
 
     /// Das genaue Modell hat mitten im Satz alles bis `bis` gehört.
     pub fn mitgehoert(&mut self, bis: usize, text: String, vorn: bool) -> Option<String> {
+        println!("@M\t{bis}\t{text:?}");
         if bis <= self.bis {
             return None;
         }
@@ -136,6 +139,7 @@ impl Mitschrift {
 
     /// Das genaue Modell hat alles bis `bis` gehört.
     pub fn festlegen(&mut self, bis: usize, text: String) {
+        println!("@F\t{bis}\t{text:?}");
         *self = Self { bis, gehoert: self.gehoert, gezeigt: text.clone(), genau: Some(Stabil::genau(&text)), fest: text, ..Self::default() };
     }
 
