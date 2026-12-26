@@ -3,7 +3,8 @@
 //! werden weiter Wort für Wort verglichen.
 //!
 //! Ein Befehl steht für sich: davor und dahinter ein Satzzeichen, das Ende des Diktats oder ein weiterer Befehl. Die Modelle setzen die
-//! Zeichen dort, wo der Sprecher absetzt. „Ich habe eine neue Zeile eingefügt“ bleibt deshalb stehen.
+//! Zeichen dort, wo der Sprecher absetzt. „Ich habe eine neue Zeile eingefügt“ bleibt deshalb stehen. „Neue Zeile“ und „neuer Absatz“ gelten
+//! auch in fließender Rede, wenn sie nicht zum Satz gehören können, siehe `fliessend`.
 use crate::satzzeichen::{self, Zeichen};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -379,6 +380,54 @@ impl Satz {
     }
 }
 
+/// Danach gehört „neue Zeile“ auch ohne Artikel davor zum Satz: „Text und neue Zeile“, „eine ganz neue Zeile“.
+const VERBINDET: [&str; 24] = ["ganz", "völlig", "komplett", "weitere", "weiterer", "andere", "anderer", "zusätzliche", "zusätzlicher", "leere", "und", "oder", "sowie", "pro", "je", "ohne", "statt", "per", "weder", "noch", "bis", "heißt", "bedeutet", "befehl"];
+
+/// Hier wird über den Befehl gesprochen: „Wenn ich sage neue Zeile, passiert nichts“.
+const NENNT: [&str; 30] = [
+    "sag", "sage", "sagst", "sagt", "sagen", "sagte", "gesagt", "schreib", "schreibe", "schreibst", "schreibt", "schreiben", "diktiere", "diktiert", "sprich", "spreche", "spricht", "meine",
+    "meint", "damit", "einfach", "nicht", "nur", "welche", "welcher", "befehle", "sprachbefehl", "sprachbefehle", "kommando", "wort",
+];
+
+/// Davor gehört „neue Zeile“ auch nach einem Satzzeichen noch zum Satz, ebenso vor Wörtern auf „-en“ („neue Zeile einfügen“).
+const GEHOERT_DAZU: [&str; 16] = ["im", "in", "mit", "und", "oder", "beginnt", "kommt", "folgt", "fehlt", "ist", "für", "am", "vor", "nach", "zu", "bei"];
+
+/// Beginnt hinter dem Befehl etwas Neues? Ohne Satzzeichen dazwischen zeigen das nur große Buchstaben und typische erste Wörter.
+fn beginnt_neu(w: Option<&String>) -> bool {
+    w.is_none_or(|w| ist_gross(w) || satzzeichen::SATZANFANG.contains(&kern(w).as_str()) || ["zweitens", "drittens", "viertens", "fünftens"].contains(&kern(w).as_str()))
+}
+
+/// Ein Umbruch ohne Pause davor oder danach, dazu wie viele Wörter er umfasst. Ein Hauptwort in der Einzahl steht im Deutschen fast nie ohne
+/// Artikel im Satz. Mit Artikel gilt es nur als eigener Einschub: „Das ist ein Satz, ein neuer Absatz. Wie geht es weiter?“
+fn fliessend(w: &[String], i: usize) -> Option<(Befehl, usize)> {
+    let an = |i: usize| w.get(i).zip(w.get(i + 1)).and_then(|(a, b)| befehl(a, b).filter(|b| *b != Befehl::Loeschen)).filter(|_| kern(&w[i + 1]) != "aufsatz");
+    if let Some(b) = an(i) {
+        let davor = i.checked_sub(1).map(|v| &w[v]);
+        let frei = davor.is_none_or(|v| {
+            let k = kern(v);
+            // „Ein schöner neuer Absatz“, „eine kurze neue Zeile“.
+            let beschrieben = i > 1 && ARTIKEL.contains(&kern(&w[i - 2]).as_str()) && !ist_gross(v) && (k.ends_with('e') || k.ends_with("er"));
+            if !v.ends_with(ZEICHEN) && (beschrieben || NENNT.contains(&k.as_str())) {
+                return false;
+            }
+            !ARTIKEL.contains(&k.as_str()) && !VERBINDET.contains(&k.as_str()) && !satzzeichen::eigenschaft(v, false)
+        });
+        // Nach einer Pause davor darf danach fast alles kommen: „Ich komme, neue Zeile bring Milch mit“, aber nicht „neue Zeile einfügen“.
+        let gehoert_dazu = |d: &String| trennen(d).0.ends_with("en") || GEHOERT_DAZU.contains(&trennen(d).0);
+        let nach_pause = davor.is_some_and(|v| v.ends_with(ZEICHEN)) && !w.get(i + 2).is_some_and(gehoert_dazu);
+        return (frei && (w[i + 1].ends_with(ZEICHEN) || nach_pause || beginnt_neu(w.get(i + 2)))).then_some((b, 2));
+    }
+    if i == 0 || !["ein", "eine"].contains(&w[i].to_lowercase().as_str()) || !w[i - 1].ends_with([',', '.', '!', ';']) {
+        return None;
+    }
+    let (b, danach) = (an(i + 1)?, w.get(i + 3));
+    // In einer Aufzählung geht es klein weiter: „eine Überschrift, ein neuer Absatz, ein Bild“.
+    let aufzaehlung = danach.is_some_and(|d| ["ein", "eine", "und", "der", "die", "das", "den", "dem"].contains(&kern(d).as_str()) && !ist_gross(d));
+    // Als letzte Worte oder Frage ist es Teil des Satzes: „Es gibt eine Änderung, ein neuer Absatz.“
+    let zu_ende = danach.is_some() && !w[i + 2].ends_with('?') && (satzende(&w[i + 2]) || w[i + 2].ends_with(ZEICHEN) && beginnt_neu(danach));
+    (zu_ende && !aufzaehlung).then_some((b, 3))
+}
+
 fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
     let mut aus: Vec<Teil> = Vec::with_capacity(w.len());
     let mut satz = Satz::default();
@@ -407,6 +456,17 @@ fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
                 (i, nach_befehl, nach_zeichen) = (i + 2, true, false);
                 continue;
             }
+        }
+        // Auch hier wartet beim Mitschreiben, was am Ende steht und noch weitergehen kann.
+        if let Some((b, n)) = fliessend(w, i) {
+            if offen && i + n == w.len() && !w[i + n - 1].ends_with(ZEICHEN) {
+                break;
+            }
+            satz.ablegen(&mut aus);
+            umbrechen(&mut aus, if b == Befehl::Zeile { 1 } else { 2 });
+            satz = Satz::default();
+            (i, nach_befehl, nach_zeichen) = (i + n, true, false);
+            continue;
         }
         if offen && satzzeichen::unfertig(w, i) {
             break;
@@ -488,6 +548,26 @@ mod tests {
             ],
             false,
         );
+    }
+
+    #[test]
+    fn umbrueche_in_fliessender_rede() {
+        alle(
+            &[
+                // So kam es bei einem echten Diktat an.
+                ("Das ist ein neuer Satz, ein neuer Absatz. Wie könnten wir das noch verbessern?", "Das ist ein neuer Satz\n\nWie könnten wir das noch verbessern?"),
+                // So schrieben die Modelle gesprochene Proben ohne Pause.
+                ("Das ist ein neuer Satz, ein neuer Absatz, wie könnten wir das noch verbessern?", "Das ist ein neuer Satz\n\nWie könnten wir das noch verbessern?"),
+                ("Wir sehen uns am Montag neuer Absatz Liebe Grüße neue Zeile Peter.", "Wir sehen uns am Montag\n\nLiebe Grüße\nPeter."),
+                ("Vielen Dank für die Hilfe.neuer Absatz bis bald.", "Vielen Dank für die Hilfe.\n\nBis bald."),
+                ("Vielen Dank für die Hilfe.neuer Absatz Bis bald.", "Vielen Dank für die Hilfe.\n\nBis bald."),
+                ("Erstens Milch neue Zeile, zweitens Eierneue Zeile, drittens Butter.", "Erstens Milch\nZweitens Eier\nDrittens Butter."),
+                ("Ich komme morgen neue Zeile", "Ich komme morgen\n"),
+                ("Ich komme morgen vorbei, neue Zeile bring bitte Milch mit.", "Ich komme morgen vorbei\nBring bitte Milch mit."),
+            ],
+            false,
+        );
+        alle(&[("Ich komme morgen neue Zeile", "Ich komme morgen"), ("Ich komme morgen neue Zeile Bring", "Ich komme morgen\nBring")], true);
     }
 
     #[test]
@@ -621,6 +701,26 @@ mod tests {
             "Bitte lösch das nicht, ich brauche es noch.",
             "Dann, neue Zeile einfügen und speichern.",
             "Neue Zeilen sind gut. Neue Autos auch.",
+            "Hier beginnt ein neuer Absatz im Text.",
+            "Nach der Überschrift folgt eine neue Zeile.",
+            "Füge bitte eine neue Zeile ein und speichere.",
+            "Das ist kein neuer Satz, sondern ein neuer Absatz.",
+            "Mit der Eingabetaste entsteht ein neuer Absatz.",
+            "Eine Überschrift, ein neuer Absatz, ein Bild.",
+            "Eine Überschrift, ein neuer Absatz und ein Bild.",
+            "Was ist das? Ein neuer Absatz.",
+            "Hier neue Zeile einfügen und speichern.",
+            "Text und neue Zeile.",
+            "Das geht so: neue Zeile einfügen, dann speichern.",
+            "Das ist eine ganz neue Zeile.",
+            "Das ist eine brandneue Zeile.",
+            "Das ist ein weiterer neuer Absatz.",
+            "Ein neuer Absatz.",
+            "Im Gesetz gibt es eine Änderung, ein neuer Absatz.",
+            "Was brauchst du, eine neue Zeile? Ja.",
+            "Beispielsweise, wenn ich sage neue Zeile, dann sehe ich es nicht gleich.",
+            "Die Befehle neue Zeile und neuer Absatz gehen nicht.",
+            "Ein schöner neuer Absatz. Eine kurze neue Zeile.",
             "Hallo Anna. Wenn dir das Bild nicht gefällt, lösch es.",
             "Sobald du fertig bist, lösche das.",
             "Ist gut. Ja, lösch das.",
