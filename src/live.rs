@@ -1,6 +1,8 @@
 //! Live-Text im Zielfeld: hält fest, welches Stück im Zielfeld dieser Aufnahme gehört.
 //! Jede fremde Änderung an Text, Cursor oder Fokus beendet das endgültig.
+use crate::markieren::einfach;
 use std::borrow::Cow;
+use std::ops::Range;
 use unicode_normalization::char::is_combining_mark;
 
 /// Inhalt und Auswahl eines Textfelds, gezählt in UTF-16 wie bei den Bedienungshilfen.
@@ -42,6 +44,10 @@ pub trait Zielfeld {
     fn mitten(&self) -> bool {
         false
     }
+    /// Kommt die Schreibmarke mit Tasten zu einer Stelle mitten im Text? Das kostet weniger, als alles dahinter neu zu schreiben.
+    fn springt(&self) -> bool {
+        false
+    }
     /// Das Zeichen vor der Schreibmarke, wenn `stand` es nicht enthält.
     fn davor(&mut self, stand: &Stand) -> Option<char> {
         zeichen_davor(stand)
@@ -73,6 +79,9 @@ impl<F: Zielfeld + ?Sized> Zielfeld for Box<F> {
     }
     fn mitten(&self) -> bool {
         (**self).mitten()
+    }
+    fn springt(&self) -> bool {
+        (**self).springt()
     }
     fn davor(&mut self, stand: &Stand) -> Option<char> {
         (**self).davor(stand)
@@ -129,6 +138,68 @@ fn gemeinsam_hinten(a: &str, b: &str) -> usize {
     let gleich = |((_, x), y): &((usize, char), char)| x == y;
     let paare = a.char_indices().rev().zip(b.chars().rev()).take_while(gleich);
     paare.filter(|((_, c), _)| *c == ' ').last().map_or(0, |((i, _), _)| a.len() - i)
+}
+
+/// Ein Stück des eigenen Texts und was an seine Stelle kommt, beides in Bytes.
+#[derive(Clone, Debug, PartialEq)]
+struct Tausch {
+    alt: Range<usize>,
+    neu: Range<usize>,
+}
+
+/// Liegt zwischen zwei geänderten Stellen weniger, wird es mitgeschrieben. Jede eigene Stelle kostet mehrere Rückfragen an die App.
+const NAH: usize = 30;
+/// Mehr Wörter vergleicht `unterschiede` nicht miteinander, das dauerte zu lange.
+const WOERTER: usize = 1500;
+
+/// Alles, worin sich `b` von `a` unterscheidet, wortweise und von vorn nach hinten.
+fn unterschiede(a: &str, b: &str) -> Vec<Tausch> {
+    let vorn = gemeinsam(a, b);
+    // Am Anfang eines Worts beginnen, sonst passte der angebrochene Rest zu keinem.
+    let vorn = a[..vorn].rfind(' ').map_or(0, |i| i + 1);
+    let hinten = gemeinsam_hinten(&a[vorn..], &b[vorn..]);
+    let teile = |t: &str| -> Vec<Range<usize>> {
+        let mut ab = vorn;
+        t[vorn..t.len() - hinten].split_inclusive(' ').map(|w| (ab, ab += w.len()).0..ab).collect()
+    };
+    let (wa, wb) = (teile(a), teile(b));
+    let mut aus = Vec::<Tausch>::new();
+    if wa.len().max(wb.len()) > WOERTER {
+        aus.push(Tausch { alt: vorn..a.len() - hinten, neu: vorn..b.len() - hinten });
+    } else {
+        // Längste gemeinsame Wortfolge, von hinten aufgebaut.
+        let breit = wb.len() + 1;
+        let mut lang = vec![0u16; (wa.len() + 1) * breit];
+        for i in (0..wa.len()).rev() {
+            for j in (0..wb.len()).rev() {
+                lang[i * breit + j] = if a[wa[i].clone()] == b[wb[j].clone()] { lang[(i + 1) * breit + j + 1] + 1 } else { lang[(i + 1) * breit + j].max(lang[i * breit + j + 1]) };
+            }
+        }
+        let (mut i, mut j) = (0, 0);
+        let anfang = |w: &[Range<usize>], i: usize, ende: usize| w.get(i).map_or(ende, |w| w.start);
+        while i < wa.len() || j < wb.len() {
+            if i < wa.len() && j < wb.len() && a[wa[i].clone()] == b[wb[j].clone()] {
+                (i, j) = (i + 1, j + 1);
+                continue;
+            }
+            let (x, y) = (anfang(&wa, i, a.len() - hinten), anfang(&wb, j, b.len() - hinten));
+            if j == wb.len() || i < wa.len() && lang[(i + 1) * breit + j] >= lang[i * breit + j + 1] { i += 1 } else { j += 1 }
+            let (bis_a, bis_b) = (anfang(&wa, i, a.len() - hinten), anfang(&wb, j, b.len() - hinten));
+            match aus.last_mut().filter(|t| x - t.alt.end < NAH) {
+                Some(t) => (t.alt.end, t.neu.end) = (bis_a, bis_b),
+                None => aus.push(Tausch { alt: x..bis_a, neu: y..bis_b }),
+            }
+        }
+    }
+    // Von jedem Stück nur, was wirklich anders ist.
+    for t in &mut aus {
+        let n = gemeinsam(&a[t.alt.clone()], &b[t.neu.clone()]);
+        (t.alt.start, t.neu.start) = (t.alt.start + n, t.neu.start + n);
+        let n = gemeinsam_hinten(&a[t.alt.clone()], &b[t.neu.clone()]);
+        (t.alt.end, t.neu.end) = (t.alt.end - n, t.neu.end - n);
+    }
+    aus.retain(|t| !t.alt.is_empty() || !t.neu.is_empty());
+    aus
 }
 
 /// Braucht ein neuer Satz hinter diesem Zeichen ein Leerzeichen? Nicht nach öffnenden Klammern, Schrägstrichen und dergleichen. Gerade
@@ -199,9 +270,47 @@ impl<F: Zielfeld> Sitzung<F> {
         Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
-    /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
+    /// Wie viele Zeichen des eigenen Texts für `text` weichen müssten.
     pub fn aufwand(&self, text: &str) -> usize {
-        einheiten(&self.eigenes[gemeinsam(&self.eigenes, &self.gestalten(text))..])
+        let text = self.gestalten(text);
+        match self.stellen(&text) {
+            Some(s) => s.iter().map(|t| einheiten(&self.eigenes[t.alt.clone()])).sum(),
+            None => einheiten(&self.eigenes[gemeinsam(&self.eigenes, &text)..]),
+        }
+    }
+
+    /// Die einzelnen Stellen, an denen sich `text` unterscheidet, wenn es sich lohnt, nur sie auszutauschen.
+    fn stellen(&self, text: &str) -> Option<Vec<Tausch>> {
+        if !self.feld.springt() || self.eigenes.is_empty() || text.is_empty() {
+            return None;
+        }
+        let gleich = gemeinsam(&self.eigenes, text);
+        let hinten = &self.eigenes[gleich..];
+        // Nur dort, wo jeder Druck auf eine Pfeiltaste genau ein Zeichen zählt.
+        if hinten.is_empty() || !einfach(&hinten.encode_utf16().collect::<Vec<_>>()) {
+            return None;
+        }
+        let s = unterschiede(&self.eigenes, text);
+        // Grob in geschriebenen Zeichen: Eine Stelle kostet so viel wie 40, der Weg dorthin und zurück ein Drittel seiner Länge.
+        let einzeln: usize = s.iter().map(|t| t.alt.len() + t.neu.len() + 40).sum::<usize>() + hinten.len() / 3;
+        (einzeln < hinten.len() + text.len() - gleich).then_some(s)
+    }
+
+    /// Wie `setzen`, lässt aber stehen, was weiter als `weit` Zeichen vor dem Ende liegt. Es fällt mitten im Diktat mehr auf, als es nützt.
+    pub fn nachziehen(&mut self, text: &str, weit: usize) -> Result<(), Ende> {
+        let neu = self.gestalten(text);
+        let gleich = gemeinsam(&self.eigenes, &neu);
+        if einheiten(&self.eigenes[gleich..]) <= weit {
+            return self.setzen(text);
+        }
+        if !self.feld.springt() {
+            return Ok(());
+        }
+        let mut ziel = self.eigenes.clone();
+        for t in unterschiede(&self.eigenes, &neu).iter().rev().take_while(|t| einheiten(&self.eigenes[t.alt.start..]) <= weit) {
+            ziel.replace_range(t.alt.clone(), &neu[t.neu.clone()]);
+        }
+        self.schreiben(&ziel)
     }
 
     pub fn beendet(&self) -> bool {
@@ -229,12 +338,15 @@ impl<F: Zielfeld> Sitzung<F> {
     }
 
     pub fn setzen(&mut self, text: &str) -> Result<(), Ende> {
+        self.schreiben(&self.gestalten(text))
+    }
+
+    fn schreiben(&mut self, text: &str) -> Result<(), Ende> {
         let umbruch = self.feld.umbruch();
-        let text = self.gestalten(text);
         let e = match text.split_once('\n') {
             // Die erste Zeile allein zeigt, ob das Feld wirklich eines ist.
-            Some((erste, _)) if umbruch == Umbruch::Taste && !self.hat_text() => self.versuchen(erste).and_then(|()| self.versuchen(&text)),
-            _ => self.versuchen(&text),
+            Some((erste, _)) if umbruch == Umbruch::Taste && !self.hat_text() => self.versuchen(erste).and_then(|()| self.versuchen(text)),
+            _ => self.versuchen(text),
         };
         // Kam nur die Auswahl nicht zustande und steht alles noch wie zuvor, darf der nächste Stand es wieder versuchen.
         self.verfehlt = if e == Err(Ende::AuswahlUnklar) { self.verfehlt + 1 } else { 0 };
@@ -244,6 +356,42 @@ impl<F: Zielfeld> Sitzung<F> {
     }
 
     fn versuchen(&mut self, text: &str) -> Result<(), Ende> {
+        let Some(stellen) = self.stellen(text).filter(|_| !self.beendet) else {
+            // Beim ersten Mal wird die Auswahl des Nutzers ersetzt, danach nur der geänderte Schluss des eigenen Texts.
+            let gleich = gemeinsam(&self.eigenes, text);
+            let hinten = if self.eigenes.is_empty() || !self.feld.mitten() { 0 } else { gemeinsam_hinten(&self.eigenes[gleich..], &text[gleich..]) };
+            self.tauschen(text, gleich, hinten)?;
+            return self.ans_ende(false);
+        };
+        // Von hinten nach vorn, so bleiben die Stellen davor, wo sie sind.
+        let r = stellen.iter().rev().try_for_each(|t| {
+            let mut ziel = self.eigenes.clone();
+            ziel.replace_range(t.alt.clone(), &text[t.neu.clone()]);
+            self.tauschen(&ziel, t.alt.start, self.eigenes.len() - t.alt.end)
+        });
+        match r {
+            // Der Text steht noch, nur die Schreibmarke kam nicht hin. Sie soll nicht mitten darin stehen bleiben.
+            Err(Ende::AuswahlUnklar) => self.ans_ende(true).and(r),
+            r => r.and_then(|()| self.ans_ende(false)),
+        }
+    }
+
+    /// Der Cursor gehört hinter den ganzen Text. `unklar`: Vielleicht steht er nicht mehr, wo er zuletzt stand.
+    fn ans_ende(&mut self, unklar: bool) -> Result<(), Ende> {
+        let ende = self.anfang.ab + einheiten(&self.eigenes);
+        if self.erwartet.ab == ende && !unklar {
+            return Ok(());
+        }
+        let da = Stand { ab: ende, laenge: 0, text: self.erwartet.text.clone() };
+        if !self.feld.waehlen(ende, 0) || self.feld.lesen().as_ref() != Some(&da) {
+            return Err(Ende::AuswahlUnklar);
+        }
+        self.erwartet = da;
+        Ok(())
+    }
+
+    /// Macht aus dem eigenen Text `text`; die ersten `gleich` und die letzten `hinten` Bytes stimmen schon.
+    fn tauschen(&mut self, text: &str, gleich: usize, hinten: usize) -> Result<(), Ende> {
         if self.beendet {
             return Err(Ende::Beendet);
         }
@@ -257,10 +405,7 @@ impl<F: Zielfeld> Sitzung<F> {
         if text == self.eigenes {
             return Ok(());
         }
-        // Beim ersten Mal wird die Auswahl des Nutzers ersetzt, danach nur der geänderte Schluss des eigenen Texts.
         let erstes = self.eigenes.is_empty();
-        let gleich = gemeinsam(&self.eigenes, text);
-        let hinten = if erstes || !self.feld.mitten() { 0 } else { gemeinsam_hinten(&self.eigenes[gleich..], &text[gleich..]) };
         let neu = &text[gleich..text.len() - hinten];
         let (ab, laenge) = if erstes {
             (self.erwartet.ab, self.erwartet.laenge)
@@ -302,13 +447,6 @@ impl<F: Zielfeld> Sitzung<F> {
         }
         self.unbestaetigt = false;
         self.eigenes = text.into();
-        if hinten > 0 {
-            // Der Cursor gehört wieder hinter den ganzen Text.
-            soll.ab = self.anfang.ab + einheiten(text);
-            if !self.feld.waehlen(soll.ab, 0) || self.feld.lesen().as_ref() != Some(&soll) {
-                return Err(Ende::AuswahlUnklar);
-            }
-        }
         self.erwartet = soll;
         Ok(())
     }
@@ -492,6 +630,83 @@ mod tests {
         }
         fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
             self.0.schreiben(text, soll)
+        }
+    }
+
+    /// Ein Webeditor, in dem die Schreibmarke mit Tasten wandert.
+    struct Springt(Probe);
+
+    impl Zielfeld for Springt {
+        fn springt(&self) -> bool {
+            true
+        }
+        fn lesen(&mut self) -> Option<Stand> {
+            self.0.lesen()
+        }
+        fn waehlen(&mut self, ab: usize, laenge: usize) -> bool {
+            self.0.waehlen(ab, laenge)
+        }
+        fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
+            self.0.schreiben(text, soll)
+        }
+    }
+
+    #[test]
+    fn tauscht_im_web_nur_die_geaenderten_woerter() {
+        let p = feld("A  Z", 2, 0);
+        let mut s = Sitzung::beginnen(Springt(p.clone())).unwrap();
+        let lang = |a: &str, b: &str| format!("Wir {a} einen ziemlich langen Text über Übungen, Größen und Straßen, wie er beim Reden entsteht, und {b} ihn danach noch einmal genau durch.");
+        s.setzen(&lang("schreiben", "lesen")).unwrap();
+        assert_eq!(s.aufwand(&lang("schrieben", "sehen")), 10);
+        s.setzen(&lang("schrieben", "sehen")).unwrap();
+        assert_eq!((inhalt(&p), p.0.borrow().2[1..].join("|")), (format!("A {} Z", lang("schrieben", "sehen")), "sehen|ieben".into()));
+        assert_eq!(p.0.borrow().0.ab, 2 + einheiten(&lang("schrieben", "sehen")));
+        // Nah beieinander lohnt sich der Weg nicht, ein Emoji macht ihn unsicher.
+        s.setzen("eins zwei 👋 drei vier").unwrap();
+        s.setzen("acht zwei 👋 drei vier").unwrap();
+        assert_eq!(p.0.borrow().2.last().unwrap(), "acht zwei 👋 drei vier");
+        s.zuruecknehmen().unwrap();
+        assert_eq!(inhalt(&p), "A  Z");
+    }
+
+    #[test]
+    fn laesst_weit_vorn_stehen_was_dort_steht() {
+        let p = feld("", 0, 0);
+        let mut s = Sitzung::beginnen(Springt(p.clone())).unwrap();
+        let rest = " und so weiter".repeat(30);
+        s.setzen(&format!("Ein Satz{rest} bis hier")).unwrap();
+        s.nachziehen(&format!("Kein Satz{rest} bis dort und weiter"), 300).unwrap();
+        assert_eq!(inhalt(&p), format!("Ein Satz{rest} bis dort und weiter"));
+        s.setzen(&format!("Kein Satz{rest} bis dort und weiter")).unwrap();
+        assert_eq!((inhalt(&p), p.0.borrow().2.last().unwrap().as_str()), (format!("Kein Satz{rest} bis dort und weiter"), "Kein"));
+    }
+
+    #[test]
+    fn unterschiede_fuehren_immer_zum_neuen_text() {
+        let worte = ["der", "Text", "über", "0,190", "ja.", "Größe,", "👋", "", "a\nb"];
+        let mut z = 7u64;
+        let mut wuerfel = |n: usize| {
+            z = z.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (z >> 33) as usize % n
+        };
+        for _ in 0..3000 {
+            let a: Vec<&str> = (0..wuerfel(40)).map(|_| worte[wuerfel(9)]).collect();
+            let mut b = a.clone();
+            for _ in 0..wuerfel(6) {
+                let i = wuerfel(b.len() + 1);
+                if wuerfel(2) == 0 { b.insert(i, worte[wuerfel(9)]) } else if i < b.len() { b.remove(i); }
+            }
+            let (a, b) = (a.join(" "), b.join(" "));
+            let mut t = a.clone();
+            for x in unterschiede(&a, &b).iter().rev() {
+                t.replace_range(x.alt.clone(), &b[x.neu.clone()]);
+            }
+            assert_eq!(t, b, "aus „{a}“");
+            let p = feld("", 0, 0);
+            let mut s = Sitzung::beginnen(Springt(p.clone())).unwrap();
+            s.setzen(&a).unwrap();
+            s.setzen(&b).unwrap();
+            assert_eq!((inhalt(&p), p.0.borrow().0.ab), (b.clone(), einheiten(&b)));
         }
     }
 

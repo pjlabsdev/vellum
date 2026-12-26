@@ -5,7 +5,7 @@ pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
 use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
-use crate::markieren::{Tastatur, markieren};
+use crate::markieren::{Marke, Tastatur, einfach, gehen, markieren};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSWorkspace;
@@ -22,6 +22,8 @@ const LINKS: u16 = 123;
 const RECHTS: u16 = 124;
 /// So lange darf ein Webeditor beim Markieren stillstehen.
 const STOCKEN: Duration = Duration::from_millis(600);
+/// Steht die Schreibmarke so lange still, ist sie angekommen.
+const SPRINGEN: Duration = Duration::from_millis(250);
 pub(super) const RUECKSCHRITT: u16 = 51;
 pub(super) const ZEILENSCHALTER: u16 = 36;
 /// Mehr Einheiten nimmt ein einzelnes Tastenereignis nicht zuverlässig mit.
@@ -381,6 +383,24 @@ impl Tastatur for Rueckwaerts<'_> {
     }
 }
 
+/// Die Schreibmarke eines Webfelds.
+struct Pfeile<'a>(&'a FremdesFeld);
+
+impl Marke for Pfeile<'_> {
+    fn ruecken(&mut self, links: bool, wort: bool, mal: usize) -> bool {
+        let (code, zusatz) = (if links { LINKS } else { RECHTS }, if wort { CGEventFlags::MaskAlternate } else { CGEventFlags(0) });
+        self.0.noch_da() && (0..mal).all(|_| taste(self.0.pid, code, zusatz).is_ok())
+    }
+
+    fn stelle(&mut self) -> Option<usize> {
+        self.0.noch_da().then(|| auswahl(&self.0.feld)).flatten().filter(|(_, l)| *l == 0).map(|(ab, _)| ab)
+    }
+
+    fn warten(&mut self) {
+        warten(1);
+    }
+}
+
 /// Kennung des Webfelds, in dem das vorige Diktat begann.
 static VORIGES: AtomicUsize = AtomicUsize::new(0);
 
@@ -404,13 +424,15 @@ impl Zielfeld for FremdesFeld {
         if self.web {
             // Webeditoren bestätigen eine gesetzte Auswahl, ohne sie zu übernehmen. Umschalt und Pfeil links wirken.
             // Ein Druck kann mehrere Einheiten überspringen (Emoji), deshalb wird nach jedem gelesen.
-            let Some((da, 0)) = auswahl(&self.feld) else { return false };
-            if da != ab + laenge {
+            let (da, Some(t)) = (ab + laenge, inhalt(&self.feld)) else { return false };
+            if !gehen(&mut Pfeile(self), &t, da, SPRINGEN) {
                 return false;
             }
+            if laenge == 0 {
+                return true;
+            }
             // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, gehen viele auf einmal.
-            let einfach = |u: &u16| matches!(*u, 0x20..0x7F | 0xA1..0x300 | 0x2010..0x2028 | 0x20AC);
-            let einfach = inhalt(&self.feld).is_some_and(|t| t.get(ab..da).is_some_and(|t| t.iter().all(einfach)));
+            let einfach = t.get(ab..da).is_some_and(einfach);
             let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, laenge, einfach, STOCKEN);
             // Bliebe etwas markiert, löschte die nächste Taste es. Pfeil rechts setzt die Schreibmarke wieder ans Ende.
             if !gut && self.noch_da() && auswahl(&self.feld).is_some_and(|(a, l)| l > 0 && a + l == da) {
@@ -435,9 +457,13 @@ impl Zielfeld for FremdesFeld {
         self.web
     }
 
-    /// In Webeditoren wandert der Cursor nur Taste für Taste.
     fn mitten(&self) -> bool {
         !self.web
+    }
+
+    /// In Webeditoren wandert der Cursor nur mit Tasten.
+    fn springt(&self) -> bool {
+        self.web
     }
 
     /// Als Taste gesendet schickt ein Umbruch in manchem Webeditor die Nachricht ab.
