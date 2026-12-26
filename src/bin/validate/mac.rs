@@ -107,7 +107,7 @@ pub fn gross(a: &[String]) -> Result<(), String> {
     }
     let uhr = Instant::now();
     vellum::vorrang::nehmen();
-    let mut c = CohereGross::laden(Path::new(ordner))?;
+    let mut c = CohereGross::laden(Path::new(ordner), 160_000)?;
     eprintln!("Wortteil geladen in {:.2} s", uhr.elapsed().as_secs_f64());
     for s in [10, 20, 35] {
         let uhr = Instant::now();
@@ -222,7 +222,7 @@ pub fn echtzeit(modell: &str, wavs: &str, zahlen: &[String]) -> Result<(), Strin
 pub fn mithoeren(cohere: &str, parakeet: &str, wavs: &str, zahlen: &[String]) -> Result<(), String> {
     let z = zahlen.iter().take(3).map(|z| z.parse::<usize>().map_err(|e| e.to_string())).collect::<Result<Vec<_>, _>>()?;
     let ziel = Path::new(zahlen.get(3).ok_or("Ordner fehlt")?);
-    let (mut c, mut p) = (CohereGross::laden(Path::new(cohere))?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);
+    let (mut c, mut p) = (CohereGross::laden(Path::new(cohere), 160_000)?, Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?);
     p.sprache_setzen(sprache());
     vellum::vorrang::nehmen();
     let mut dateien: Vec<_> = std::fs::read_dir(wavs).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
@@ -365,7 +365,7 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
     vellum::speicher::zurueckgeben();
     zeigen("  zurückgegeben")?;
     for runde in 1..=2 {
-        let mut c = CohereGross::laden(Path::new(cohere))?;
+        let mut c = CohereGross::laden(Path::new(cohere), 160_000)?;
         for (t, e) in toene.iter().zip(&texte) {
             c.erkennen(t, e, sprache())?;
         }

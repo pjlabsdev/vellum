@@ -109,7 +109,7 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
     vellum::vorrang::nehmen();
     let mut schnell = Parakeet::laden(Path::new(parakeet), Einheit::CpuUndNeuralEngine)?;
     let entwuerfe = proben.iter().map(|p| schnell.erkennen(&p.1)).collect::<Result<Vec<_>, _>>()?;
-    let mut genau = CohereGross::laden(Path::new(cohere))?;
+    let mut genau = CohereGross::laden(Path::new(cohere), 160_000)?;
     let mut reihe: Vec<usize> = (0..proben.len()).collect();
     reihe.sort_by_key(|&i| proben[i].1.len());
     let mut texte = vec![String::new(); proben.len()];
