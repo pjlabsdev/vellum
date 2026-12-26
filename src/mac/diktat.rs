@@ -17,7 +17,7 @@ use crate::parakeet::{FENSTER, Gehoert, Parakeet};
 use crate::sprache::Sprache;
 use crate::stabil::frisch;
 use crate::stille;
-use crate::takt::UEBERBRUECKEN;
+use crate::takt::STAND;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -41,6 +41,8 @@ const VERSTUMMT: Duration = Duration::from_secs(3);
 const ANGEHALTEN: Duration = Duration::from_millis(300);
 /// So viele Wörter mehr als das Doppelte des schnellen Textes darf das genaue Modell mitten im Satz schreiben. Das schnelle hinkt etwas nach.
 const UEBERSCHUSS: usize = 6;
+/// Ab dieser Gewissheit steht ein Wort sofort da, auch wenn es eben erst zu Ende ist.
+const GEWISS: f32 = 0.9;
 const MIKROFON_WEG: &str = "Das Mikrofon ist weg, was du jetzt sagst, fehlt.";
 /// Kürzere Aufnahmen sind ein versehentlicher Druck, kein Diktat.
 const MINDESTENS: usize = 16_000 * 3 / 10;
@@ -355,8 +357,10 @@ impl Arbeiter {
         p.sprache_setzen(self.e.sprache);
         let (mut neu, uhr) = (0, Instant::now());
         m.hoeren(samples, FENSTER, |s| {
-            let Gehoert { text, enden, sicher } = p.mit_zeiten(s)?;
-            neu = frisch(&enden, s.len() as f64 / 16_000.0).max(enden.len().saturating_sub(sicher));
+            let Gehoert { text, enden, sicher, gewiss } = p.mit_zeiten(s)?;
+            // Frische Wörter sind oft geraten. Ist sich das Modell gewiss, warten sie nicht.
+            let geraten = gewiss.iter().rev().take_while(|g| **g < GEWISS).count();
+            neu = frisch(&enden, s.len() as f64 / 16_000.0).min(geraten).max(enden.len().saturating_sub(sicher));
             Ok(text)
         }, |t| aufbereiten(&self.e, t))?;
         SCHNELL.gehoert(uhr);
@@ -493,14 +497,14 @@ impl Arbeiter {
             let ruht = pause.is_some_and(|p| p.2 > GENUG || m.bis() >= p.0);
             // Das genaue Modell zuerst, denn beide teilen sich die Neural Engine.
             if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
-                z.mitten(samples, &m.text());
+                z.mitten(samples, &m.text(), m.haengt());
             }
-            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + UEBERBRUECKEN) {
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + STAND) {
                 match self.erkennen(m, samples) {
                     Ok(frisch) => {
                         (gehoert, fehler) = (laenge, 0);
                         // Webeditoren und Terminals müssen für eine Änderung weiter vorn Zeichen für Zeichen zurück; das geht nur in einer Pause unbemerkt.
-                        if let Some(t) = m.anzeige(laenge, frisch, !web || pause.is_some()) {
+                        if let Some(t) = m.anzeige(frisch, !web || pause.is_some()) {
                             wartet = pause.is_none();
                             self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &t, wartet), if pause.is_some() && zuhoeren.is_none() { 0 } else { VORLAEUFIG });
                             gezeigt = t;

@@ -8,7 +8,7 @@ use crate::leistung::GENAU;
 use crate::schnitt::teilen;
 use crate::sprache::Sprache;
 use crate::stille;
-use crate::takt::{ANFANG, LUFT, MITTEN};
+use crate::takt::{ANFANG, ATEMPAUSE, EILIG, LUFT, MITTEN, MUSSE, STEHT};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -110,9 +110,14 @@ impl Genau {
     pub fn zuhoeren(&self, sprache: Sprache) -> Option<Zuhoeren> {
         (da(&self.ordner) && !self.richtet_ein()).then(|| {
             let _ = self.los.send(Auftrag::Bereit(&FENSTER[..1]));
-            Zuhoeren { los: self.los.clone(), arbeit: self.arbeit.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, naechstes: 0, eigener: String::new(), alles: false }
+            Zuhoeren { los: self.los.clone(), arbeit: self.arbeit.clone(), sprache, ab: 0, fenster: 0, offen: Vec::new(), texte: RefCell::default(), vorgehoert: None, mitten: None, zuletzt: 0, eigener: String::new(), staende: 0, alles: false }
         })
     }
+}
+
+/// Wie lange das genaue Modell zuletzt rechnete, in Werten zu 16 kHz. Musste es dabei erst laden, zählt das nicht mit.
+fn dauer() -> usize {
+    (GENAU.lage().ms.unwrap_or(0.0).min(400.0) * 16.0) as usize
 }
 
 /// Wofür macOS die Fenster eingerichtet hat: Es fängt bei einem neuen Programm und einem neuen System von vorn an.
@@ -140,10 +145,12 @@ pub struct Zuhoeren {
     texte: RefCell<Vec<String>>,
     vorgehoert: Option<Vorgehoert>,
     mitten: Option<Mitten>,
-    /// Ab dieser Länge der Aufnahme lohnt der nächste Stand mitten im Satz.
-    naechstes: usize,
+    /// Bis wohin das genaue Modell zuletzt gehört hat.
+    zuletzt: usize,
     /// Der letzte Stand dieses Stücks, Entwurf für den nächsten.
     eigener: String,
+    /// So viele Stände mitten im Satz gab es schon.
+    staende: usize,
     /// Der Rest nach dem Ende ist schon bestellt.
     alles: bool,
 }
@@ -161,7 +168,6 @@ struct Vorgehoert {
 /// Ein Stand mitten im Satz.
 struct Mitten {
     bis: usize,
-    seit: Instant,
     offen: Offen,
 }
 
@@ -193,20 +199,24 @@ impl Zuhoeren {
         if self.vorgehoert.as_ref().is_some_and(|v| !v.gilt(samples)) {
             self.vorgehoert = None;
         }
-        if self.vorgehoert.is_none() && let Some(pegel) = stille::pause(&samples[self.ab..], stille::VERDACHT) {
+        // Bei schnellem Reden mit vielen kleinen Pausen genügt jede zweite oder dritte, sonst hörte es ständig alles von vorn.
+        let pause = if samples.len() >= self.zuletzt + dauer() * ATEMPAUSE { stille::VERDACHT } else { STEHT };
+        if self.vorgehoert.is_none() && let Some(pegel) = stille::pause(&samples[self.ab..], pause) {
             self.mitten = None;
+            self.zuletzt = samples.len();
             self.vorgehoert = Some(Vorgehoert { bis: samples.len(), pegel, offen: self.schicken(&stille::verlaengert(&samples[self.ab..]), entwurf), text: None, gemeldet: false });
         }
     }
 
     /// Hört mitten im Satz mit, sobald genug dazukam und nichts Wichtigeres ansteht.
-    pub fn mitten(&mut self, samples: &[f32], entwurf: &str) {
+    /// `eilig`: Der schnelle Text passt nicht mehr an den genauen, bis zum nächsten Stand steht die Anzeige still.
+    pub fn mitten(&mut self, samples: &[f32], entwurf: &str, eilig: bool) {
         let ton = &samples[self.ab..];
-        let frei = self.vorgehoert.is_none() && self.mitten.is_none() && samples.len() >= self.naechstes;
+        let frei = self.vorgehoert.is_none() && self.mitten.is_none() && samples.len() >= self.zuletzt + self.abstand(eilig);
         // Beginnt gerade eine Pause, hört `vorab` gleich alles bis dahin.
         if frei && stille::gesprochen(ton) && stille::pause(ton, stille::VERDACHT).is_none() {
             let entwurf = if self.eigener.is_empty() { entwurf } else { &self.eigener };
-            self.mitten = Some(Mitten { bis: samples.len(), seit: Instant::now(), offen: self.schicken(ton, entwurf) });
+            self.mitten = Some(Mitten { bis: samples.len(), offen: self.schicken(ton, entwurf) });
         }
     }
 
@@ -221,13 +231,24 @@ impl Zuhoeren {
             Err(TryRecvError::Empty) => return None,
             a => a.ok().and_then(Result::ok),
         };
-        let (bis, dauer) = (m.bis, (m.seit.elapsed().as_secs_f64() * 16_000.0 * LUFT) as usize);
+        let bis = m.bis;
+        self.zuletzt = bis;
         self.mitten = None;
-        // Zwei Stände braucht `Stabil::genau`, bis die ersten Wörter dastehen.
-        let abstand = if self.eigener.is_empty() { ANFANG } else { MITTEN };
-        self.naechstes = bis + dauer.max(abstand);
+        self.staende += 1;
         self.eigener = antwort?;
         Some((bis, self.samt_davor(&self.eigener)?))
+    }
+
+    /// Wie weit der nächste Stand mitten im Satz vom vorigen entfernt ist.
+    fn abstand(&self, eilig: bool) -> usize {
+        // Zwei Stände braucht `Stabil::genau`, bis die ersten Wörter dastehen.
+        if self.staende < 2 || self.eigener.is_empty() {
+            ANFANG.max(dauer() * LUFT)
+        } else if eilig {
+            EILIG.max(dauer() * LUFT)
+        } else {
+            MITTEN.max(dauer() * MUSSE)
+        }
     }
 
     /// Steht ein Stand mitten im Satz noch aus?

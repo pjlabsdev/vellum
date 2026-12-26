@@ -52,10 +52,23 @@ pub struct Tdt {
     sperre: Vec<f32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug)]
 pub struct Stueck {
     pub id: u32,
     pub rahmen: u32,
+    /// Wie wahrscheinlich das Modell selbst dieses Stück fand, 0 bis 1.
+    pub gewiss: f32,
+}
+
+impl PartialEq for Stueck {
+    fn eq(&self, o: &Self) -> bool {
+        (self.id, self.rahmen) == (o.id, o.rahmen)
+    }
+}
+
+/// Anteil des gewählten Stücks an allen.
+fn gewiss(wahl: &[f32], id: usize) -> f32 {
+    1.0 / wahl[..STUECKE].iter().map(|w| (w - wahl[id]).exp()).sum::<f32>()
 }
 
 fn sigmoid(x: f32) -> f32 {
@@ -178,7 +191,7 @@ impl Tdt {
             mal_vektor(&self.ausgang.0, &innen, &mut wahl);
             let (id, dauer) = self.waehlen(&mut wahl);
             if id != LEER {
-                stuecke.push(Stueck { id: id as u32, rahmen: ort.t as u32 });
+                stuecke.push(Stueck { id: id as u32, rahmen: ort.t as u32, gewiss: gewiss(&wahl, id) });
                 self.merken(z, id);
             }
             ort.weiter(id == LEER, dauer);
@@ -222,7 +235,7 @@ impl Tdt {
                 if id == LEER {
                     continue;
                 }
-                stuecke.push(Stueck { id: id as u32, rahmen: s.1 as u32 });
+                stuecke.push(Stueck { id: id as u32, rahmen: s.1 as u32, gewiss: gewiss(wahl, id) });
                 if spur.da.get(s.0).is_none_or(|d| d.0 != id as u32) {
                     // Ab hier ist alles auf Verdacht Gerechnete hinfällig.
                     let mut z = spur.gedaechtnis(s.0).clone();

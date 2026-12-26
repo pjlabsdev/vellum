@@ -1,9 +1,9 @@
 //! Der Text eines laufenden Diktats: vorn, was das genaue Modell in einer Sprechpause schon festgelegt hat, dahinter, was das schnelle
-//! seitdem mitschreibt. Ist das genaue Modell geladen, hört es auch mitten im Satz mit; dann gilt sein Text, und das schnelle hängt nur an,
-//! was seit dem letzten genauen Stand dazukam. Am Ende hört das genaue Modell trotzdem alles im Zusammenhang; hier geht es nur darum, wann der Text dasteht.
+//! seitdem mitschreibt. Ab und zu hört das genaue Modell auch mitten im Satz mit; so weit gilt dann sein Text, und das schnelle hängt an,
+//! was seitdem dazukam. Am Ende hört das genaue Modell trotzdem alles im Zusammenhang; hier geht es nur darum, wann der Text dasteht.
 use crate::fortlaufend::Fortlaufend;
-use crate::stabil::{Stabil, kern};
-use crate::takt::{NEBENBEI, UEBERBRUECKEN, VERALTET};
+use crate::stabil::{Stabil, einig, kern};
+use crate::takt::{ANFANG, STAND};
 
 /// Kürzer ist nach der Pause noch nichts zu verstehen.
 const ZU_KURZ: usize = 4800;
@@ -26,6 +26,8 @@ pub struct Mitschrift {
     /// Bis wohin das genaue Modell mitten im Satz mitgehört hat, und der ganze Text bis dahin.
     mitgehoert: Option<(usize, String)>,
     genau: Option<Stabil>,
+    /// Das schnelle Modell hört etwas so anderes, dass sich nichts anhängen lässt, oder ist sich nach einer Pause noch zu unsicher.
+    haengt: bool,
     /// Was gerade angezeigt wird.
     gezeigt: String,
 }
@@ -74,7 +76,13 @@ impl Mitschrift {
     /// die steht bereits im Feld. Mit `text` würde dort alles ab dem ersten abweichenden Wort neu geschrieben.
     pub fn am_ende(&self) -> String {
         let davor = self.fest.split_whitespace().count();
-        self.mitgehoert.as_ref().and_then(|(_, t)| anstuecken(t, &self.rest, davor)).unwrap_or_else(|| self.text())
+        let text = self.mitgehoert.as_ref().and_then(|(_, t)| anstuecken(t, &self.rest, davor)).unwrap_or_else(|| self.text());
+        // Wo nur Schreibung oder Satzzeichen abweichen, gilt, was dasteht.
+        let teilen = |t: &str| t.split_whitespace().map(String::from).collect::<Vec<_>>();
+        let (da, mut neu) = (teilen(&self.gezeigt), teilen(&text));
+        let bis = einig(&da, &neu).min(da.len().saturating_sub(1));
+        neu[..bis].clone_from_slice(&da[..bis]);
+        neu.join(" ")
     }
 
     /// So viele Wörter können in `text` noch fehlen, wenn die Aufnahme inzwischen `laenge` Werte lang ist.
@@ -83,10 +91,16 @@ impl Mitschrift {
     }
 
     /// Neuer Text zum Anzeigen, siehe `Stabil::neu`.
-    pub fn anzeige(&mut self, laenge: usize, frisch: usize, vorn: bool) -> Option<String> {
+    pub fn anzeige(&mut self, frisch: usize, vorn: bool) -> Option<String> {
+        let n = self.rest.split_whitespace().count();
+        self.haengt = n > 1 && frisch >= n;
         let neu = match (&self.mitgehoert, &mut self.genau) {
-            (Some((bis, _)), _) if laenge < bis + VERALTET => None,
-            (Some((_, t)), Some(s)) => anstuecken(t, &self.rest, self.fest.split_whitespace().count()).and_then(|t| s.neu(&t, frisch, false)),
+            (Some((_, t)), Some(s)) => {
+                let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
+                self.haengt = t.is_none();
+                t.and_then(|t| s.bestaetigen(2).neu(&t, frisch, vorn))
+            }
+            (None, Some(s)) => s.bestaetigen(2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
         self.zeigen(neu)
@@ -97,20 +111,20 @@ impl Mitschrift {
         if bis <= self.bis {
             return None;
         }
-        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).neu(&text, 0, vorn);
+        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1).neu(&text, 0, vorn);
+        self.haengt = false;
         self.mitgehoert = Some((bis, text));
         self.zeigen(neu)
     }
 
-    /// Schreibt das genaue Modell gerade selbst mit?
-    pub fn genau_dabei(&self, laenge: usize) -> bool {
-        self.mitgehoert.as_ref().is_some_and(|m| laenge < m.0 + VERALTET)
+    /// Steht die Anzeige still, bis das genaue Modell wieder hört?
+    pub fn haengt(&self) -> bool {
+        self.haengt
     }
 
-    /// Lohnt es, mit dem schnellen Modell weiterzuhören? Schreibt das genaue mit, genügt das ab und zu.
+    /// Lohnt es, mit dem schnellen Modell weiterzuhören?
     pub fn schnell_faellig(&self, laenge: usize) -> bool {
-        let abstand = if self.genau_dabei(laenge) { NEBENBEI } else if self.bis > 0 || self.mitgehoert.is_some() { UEBERBRUECKEN } else { 0 };
-        laenge >= self.gehoert + abstand
+        laenge >= self.gehoert + if self.gezeigt.is_empty() { ANFANG } else { STAND }
     }
 
     fn zeigen(&mut self, neu: Option<String>) -> Option<String> {
@@ -122,7 +136,7 @@ impl Mitschrift {
 
     /// Das genaue Modell hat alles bis `bis` gehört.
     pub fn festlegen(&mut self, bis: usize, text: String) {
-        *self = Self { bis, gehoert: self.gehoert, gezeigt: text.clone(), fest: text, ..Self::default() };
+        *self = Self { bis, gehoert: self.gehoert, gezeigt: text.clone(), genau: Some(Stabil::genau(&text)), fest: text, ..Self::default() };
     }
 
     pub fn bis(&self) -> usize {
@@ -139,36 +153,39 @@ mod tests {
         let mut m = Mitschrift::default();
         let gleich = |t: &str| t.to_string();
         m.hoeren(&[0.0; 9000], 48_000, |s| Ok(format!("Wasser über den Darm {}", s.len())), gleich).unwrap();
-        assert_eq!(m.anzeige(9000, 0, true), None);
-        assert_eq!(m.anzeige(9000, 0, true).as_deref(), Some("Wasser über den Darm 9000"));
+        assert_eq!(m.anzeige(0, true), None);
+        assert_eq!(m.anzeige(0, true).as_deref(), Some("Wasser über den Darm 9000"));
         m.festlegen(9000, "Wasser über den Damm.".into());
         // Gleich nach der Pause gibt es noch nichts zu hören.
         m.hoeren(&[0.0; 9100], 48_000, |_| panic!("zu früh"), gleich).unwrap();
-        assert_eq!((m.text().as_str(), m.anzeige(9000, 0, true)), ("Wasser über den Damm.", None));
+        assert_eq!((m.text().as_str(), m.anzeige(0, true)), ("Wasser über den Damm.", None));
         m.hoeren(&[0.0; 15_000], 48_000, |s| Ok(format!(" Und {}", s.len())), gleich).unwrap();
-        assert_eq!(m.anzeige(9000, 0, true), None);
-        assert_eq!(m.anzeige(9000, 0, true).as_deref(), Some("Wasser über den Damm. Und 6000"));
+        assert_eq!(m.anzeige(0, true).as_deref(), Some("Wasser über den Damm. Und 6000"));
         assert_eq!(m.text(), "Wasser über den Damm. Und 6000");
     }
 
     #[test]
-    fn genaues_schreibt_mit_und_schnelles_ueberbrueckt() {
+    fn schnelles_schreibt_und_genaues_bessert_nach() {
         let mut m = Mitschrift::default();
         let gleich = |t: &str| t.to_string();
+        assert!(m.schnell_faellig(ANFANG) && !m.schnell_faellig(ANFANG - 1));
         (0..2).for_each(|_| drop(m.mitgehoert(12_000, "Wasser läuft über.".into(), true)));
-        assert_eq!(m.mitgehoert(14_000, "Wasser läuft über den".into(), true).as_deref(), Some("Wasser läuft über den"));
         assert_eq!(m.mitgehoert(16_000, "Wasser läuft über den Damm.".into(), true).as_deref(), Some("Wasser läuft über den Damm"));
-        m.hoeren(&[0.0; 20_000], 48_000, |_| Ok("Wasser lauft über den Darm und dann".into()), gleich).unwrap();
-        assert!(m.genau_dabei(20_000));
-        assert_eq!(m.anzeige(20_000, 0, true), None);
-        assert!(!m.schnell_faellig(23_000) && m.schnell_faellig(25_000));
-        assert_eq!((m.ungehoert(20_000), m.ungehoert(24_000)), (0, 2));
-        assert!(!m.genau_dabei(23_400));
-        assert_eq!(m.anzeige(23_400, 0, true).as_deref(), Some("Wasser läuft über den Damm und dann"));
+        let hoeren = |m: &mut Mitschrift, n: usize, t: &str| {
+            m.hoeren(&vec![0.0; n], 48_000, |_| Ok(t.into()), gleich).unwrap();
+            m.anzeige(0, true)
+        };
+        // Was das genaue Modell gehört hat, gilt; das schnelle hängt nur an.
+        assert_eq!(hoeren(&mut m, 20_000, "Was er laut unter dem Darm und dann"), None);
+        assert!(m.haengt());
+        assert_eq!(hoeren(&mut m, 21_000, "Wasser lauft über den Darm und dann").as_deref(), Some("Wasser läuft über den Damm und dann"));
+        assert!(!m.haengt() && !m.schnell_faellig(22_000) && m.schnell_faellig(21_000 + STAND));
+        assert_eq!((m.ungehoert(21_000), m.ungehoert(25_000)), (0, 2));
         m.festlegen(24_000, "Wasser läuft über den Damm und dann.".into());
         // Was vor der Pause gehört wurde, kommt zu spät.
         assert_eq!(m.mitgehoert(22_000, "Wasser".into(), true), None);
-        assert_eq!(m.mitgehoert(30_000, "Wasser läuft über den Damm und dann ab.".into(), true).as_deref(), Some("Wasser läuft über den Damm und dann ab"));
+        assert_eq!(hoeren(&mut m, 30_000, "ab").as_deref(), Some("Wasser läuft über den Damm und dann. ab"));
+        assert_eq!(m.mitgehoert(31_000, "Wasser läuft über den Damm und dann ab.".into(), true).as_deref(), Some("Wasser läuft über den Damm und dann ab"));
     }
 
     #[test]
@@ -197,5 +214,8 @@ mod tests {
         m.hoeren(&[0.0; 40_000], 48_000, |_| Ok("Wasser lauft über den Darm und dann".into()), |t| t.into()).unwrap();
         assert_eq!(m.am_ende(), "Wasser läuft über den Darm und dann");
         assert_eq!(m.text(), "Wasser lauft über den Darm und dann");
+        // Ein Satzzeichen, das schon anders dasteht, lohnt am Ende kein Neuschreiben.
+        m.gezeigt = "Wasser, läuft über den Darm und".into();
+        assert_eq!(m.am_ende(), "Wasser, läuft über den Darm und dann");
     }
 }
