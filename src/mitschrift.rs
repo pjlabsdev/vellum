@@ -65,7 +65,6 @@ impl Mitschrift {
         if self.bis == 0 || rest.len() >= ZU_KURZ {
             self.rest = korrigieren(&self.schnell.text(rest, fenster, stueck)?);
         }
-        println!("@H\t{}\t{:?}", self.gehoert, self.rest);
         Ok(())
     }
 
@@ -95,14 +94,13 @@ impl Mitschrift {
     pub fn anzeige(&mut self, frisch: usize, vorn: bool) -> Option<String> {
         let n = self.rest.split_whitespace().count();
         self.haengt = n > 1 && frisch >= n;
-        println!("@A\t{frisch}\t{vorn}");
         let neu = match (&self.mitgehoert, &mut self.genau) {
             (Some((_, t)), Some(s)) => {
                 let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
                 self.haengt = t.is_none();
                 t.and_then(|t| s.bestaetigen(2, 0).neu(&t, frisch, vorn))
             }
-            (None, Some(s)) => s.bestaetigen(2, 2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
+            (None, Some(s)) => s.bestaetigen(2, crate::stabil::wert("T", 2)).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
         self.zeigen(neu)
@@ -110,11 +108,10 @@ impl Mitschrift {
 
     /// Das genaue Modell hat mitten im Satz alles bis `bis` gehört.
     pub fn mitgehoert(&mut self, bis: usize, text: String, vorn: bool) -> Option<String> {
-        println!("@M\t{bis}\t{text:?}");
         if bis <= self.bis {
             return None;
         }
-        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1, 2).neu(&text, 0, vorn);
+        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(crate::stabil::wert("B", 1), crate::stabil::wert("S", 2)).neu(&text, 0, vorn);
         self.haengt = false;
         self.mitgehoert = Some((bis, text));
         self.zeigen(neu)
@@ -138,9 +135,17 @@ impl Mitschrift {
     }
 
     /// Das genaue Modell hat alles bis `bis` gehört.
-    pub fn festlegen(&mut self, bis: usize, text: String) {
-        println!("@F\t{bis}\t{text:?}");
+    pub fn spielen(&mut self, n: usize, rest: String) { self.gehoert = n; self.rest = rest; }
+
+    pub fn festlegen(&mut self, bis: usize, text: String) -> String {
+        let mut w: Vec<String> = text.split_whitespace().map(String::from).collect();
+        if crate::stabil::wert("F", 0) > 0 {
+            Stabil::genau(&self.gezeigt).bestaetigen(1, 0).schreibung_halten(&mut w, true);
+        }
+        let text = w.join(" ");
+        let aus = text.clone();
         *self = Self { bis, gehoert: self.gehoert, gezeigt: text.clone(), genau: Some(Stabil::genau(&text)), fest: text, ..Self::default() };
+        aus
     }
 
     pub fn bis(&self) -> usize {

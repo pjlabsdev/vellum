@@ -8,6 +8,7 @@
 pub const FRISCH: f64 = 0.16;
 
 /// Bei so vielen Wörtern am Ende darf sich die Schreibung ohne eigene Bestätigung ändern.
+pub fn wert(n: &str, sonst: usize) -> usize { std::env::var(n).ok().and_then(|w| w.parse().ok()).unwrap_or(sonst) }
 const NAH: usize = 3;
 /// Ein einzelnes anderes Wort, hinter dem noch so viele stehen, wartet ebenso auf Bestätigung.
 const WEIT: usize = 12;
@@ -73,11 +74,11 @@ impl Stabil {
     /// Lässt vorn stehen, was sich nur in Schreibung oder Satzzeichen unterscheidet, weit vorn auch einzelne Wörter, bis genug Stände
     /// dasselbe wollen. Sonst schriebe sich für einen Doppelpunkt, der kommt und geht, alles dahinter jedes Mal neu. `true`: bestätigt,
     /// `neu` gilt ganz.
-    fn schreibung_halten(&mut self, neu: &mut [String], vorn: bool) -> bool {
+    pub fn schreibung_halten(&mut self, neu: &mut [String], vorn: bool) -> bool {
         let (da, n) = (&self.da, self.da.len().min(neu.len()));
         let gleich = |i: usize| kern(&da[i]) == kern(&neu[i]);
         // Bei den letzten Wörtern lohnt das Warten nicht, dahinter steht kaum etwas.
-        let bis = (0..n).take_while(|&i| gleich(i) || i + 1 < n && i + WEIT < da.len() && gleich(i + 1)).count().min(da.len().saturating_sub(NAH));
+        let bis = (0..n).take_while(|&i| gleich(i) || i + 1 < n && i + wert("WEIT", WEIT) < da.len() && gleich(i + 1)).count().min(da.len().saturating_sub(wert("NAH", NAH)));
         let erste = vorn_gleich(&self.da[..bis], &neu[..bis], |a, b| a == b);
         if erste == bis {
             if self.schreibung > 0 {

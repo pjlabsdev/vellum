@@ -528,7 +528,7 @@ impl Arbeiter {
                     wartet = false;
                     self.mitschrift_setzen(sitzung, web, &ausfuehren(&self.e, &genau, false), 0);
                     gezeigt.clone_from(&genau);
-                    m.festlegen(bis, genau);
+                    let _ = m.festlegen(bis, genau);
                 }
             }
             let takt = if ruht && zuhoeren.as_ref().is_some_and(Zuhoeren::wartet) { ATEM } else { TAKT };
