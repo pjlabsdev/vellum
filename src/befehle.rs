@@ -4,6 +4,7 @@
 //!
 //! Ein Befehl steht für sich: davor und dahinter ein Satzzeichen, das Ende des Diktats oder ein weiterer Befehl. Die Modelle setzen die
 //! Zeichen dort, wo der Sprecher absetzt. „Ich habe eine neue Zeile eingefügt“ bleibt deshalb stehen.
+use crate::satzzeichen::{self, Zeichen};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Befehl {
@@ -40,17 +41,22 @@ const ANREDE: [&str; 13] = ["liebe", "lieber", "liebes", "hallo", "hi", "hey", "
 const IN_DER_ANREDE: [&str; 9] = ["geehrte", "geehrter", "geehrtes", "liebe", "lieber", "und", "zusammen", "alle", "ihr"];
 /// Nach der Anrede geht es klein weiter. Bei anderen Wörtern ist offen, ob sie auch dann groß sind.
 const KLEIN: [&str; 20] = ["ich", "wir", "vielen", "danke", "anbei", "hiermit", "wie", "es", "mit", "für", "das", "der", "die", "ein", "eine", "heute", "hier", "bitte", "kannst", "könnten"];
+/// Diese Wörter sind nach einem angesagten Komma oder Gedankenstrich klein, auch wenn das Modell dort einen neuen Satz hörte.
+const KLEIN_WEITER: [&str; 40] = [
+    "ich", "wir", "er", "es", "das", "der", "die", "den", "dem", "ein", "eine", "und", "oder", "aber", "denn", "wenn", "weil", "dass", "ob", "wie", "was", "wer", "wo", "wann", "warum", "mit", "für", "vielen", "danke", "bitte", "heute", "morgen", "dann",
+    "also", "ja", "nein", "kannst", "können", "glaube", "sondern",
+];
 const KURZ: [&str; 18] = ["dr", "prof", "nr", "ca", "bzw", "str", "st", "mio", "mrd", "evtl", "inkl", "exkl", "ggf", "vgl", "abs", "art", "min", "max"];
 const ORDNUNG: [&str; 14] = ["der", "die", "das", "den", "dem", "des", "am", "im", "vom", "zum", "zur", "beim", "ein", "bis"];
 
-const ZEICHEN: [char; 7] = ['.', ',', ';', ':', '?', '!', '…'];
+pub(crate) const ZEICHEN: [char; 7] = ['.', ',', ';', ':', '?', '!', '…'];
 
 /// Das Wort und die Satzzeichen dahinter.
-fn trennen(w: &str) -> (&str, &str) {
+pub(crate) fn trennen(w: &str) -> (&str, &str) {
     w.split_at(w.trim_end_matches(ZEICHEN).len())
 }
 
-fn kern(w: &str) -> String {
+pub(crate) fn kern(w: &str) -> String {
     trennen(w).0.to_lowercase()
 }
 
@@ -73,7 +79,7 @@ fn fuellwort(w: &str) -> bool {
     rest.len() < k.len() && !rest.is_empty() && rest.trim_start_matches('h').trim_start_matches('m').is_empty()
 }
 
-fn satzende(w: &str) -> bool {
+pub(crate) fn satzende(w: &str) -> bool {
     w.trim_end_matches(['“', '”', '"', '»', '«', ')']).ends_with(['.', '?', '!', '…'])
 }
 
@@ -156,8 +162,13 @@ fn befehl(a: &str, b: &str) -> Option<Befehl> {
     BEFEHLE.iter().find(|x| x.0 == a && x.1 == b).map(|x| x.2)
 }
 
+pub(crate) fn ist_befehl(a: &str, b: &str) -> bool {
+    befehl(a, b).is_some()
+}
+
 enum Teil {
-    Wort(String),
+    /// Mit `true` ist das Satzzeichen dahinter angesagt, dann ändert es niemand mehr.
+    Wort(String, bool),
     Umbruch(usize),
 }
 
@@ -170,7 +181,7 @@ fn trennt(vorher: Option<&Teil>, w: &str) -> bool {
     if !w.ends_with('.') {
         return true;
     }
-    let ordnung = k.len() <= 2 && k.bytes().all(|b| b.is_ascii_digit()) && matches!(vorher, Some(Teil::Wort(v)) if ORDNUNG.contains(&v.to_lowercase().as_str()));
+    let ordnung = k.len() <= 2 && k.bytes().all(|b| b.is_ascii_digit()) && matches!(vorher, Some(Teil::Wort(v, _)) if ORDNUNG.contains(&v.to_lowercase().as_str()));
     !(ordnung || k.chars().count() == 1 && k.chars().all(char::is_alphabetic) || k.contains('.') || KURZ.contains(&k.as_str()))
 }
 
@@ -179,10 +190,10 @@ fn trennt(vorher: Option<&Teil>, w: &str) -> bool {
 fn bitte(aus: &[Teil]) -> bool {
     let ab = (0..aus.len()).rev().find(|&i| match &aus[i] {
         Teil::Umbruch(_) => true,
-        Teil::Wort(w) => trennt(i.checked_sub(1).map(|v| &aus[v]), w),
+        Teil::Wort(w, _) => trennt(i.checked_sub(1).map(|v| &aus[v]), w),
     });
     let satz = &aus[ab.map_or(0, |i| i + 1)..];
-    let (Some(Teil::Wort(erstes)), Some(Teil::Wort(letztes))) = (satz.first(), satz.last()) else { return false };
+    let (Some(Teil::Wort(erstes, _)), Some(Teil::Wort(letztes, _))) = (satz.first(), satz.last()) else { return false };
     letztes.ends_with(',') && (BEDINGUNG.contains(&kern(erstes).as_str()) || satz.len() == 1 && AUFTAKT.contains(&kern(erstes).as_str()))
 }
 
@@ -191,7 +202,7 @@ fn loeschen(aus: &mut Vec<Teil>) {
     if matches!(aus.pop(), None | Some(Teil::Umbruch(_))) {
         return;
     }
-    while let Some(Teil::Wort(w)) = aus.last() {
+    while let Some(Teil::Wort(w, _)) = aus.last() {
         if trennt(aus.len().checked_sub(2).map(|i| &aus[i]), w) {
             break;
         }
@@ -200,7 +211,7 @@ fn loeschen(aus: &mut Vec<Teil>) {
 }
 
 fn anrede(zeile: &[Teil]) -> bool {
-    let w: Vec<&str> = zeile.iter().filter_map(|t| if let Teil::Wort(w) = t { Some(w.as_str()) } else { None }).collect();
+    let w: Vec<&str> = zeile.iter().filter_map(|t| if let Teil::Wort(w, _) = t { Some(w.as_str()) } else { None }).collect();
     let Some((erstes, rest)) = w.split_first().filter(|w| w.1.len() < 8) else { return false };
     ANREDE.contains(&kern(erstes).as_str()) && rest.iter().all(|w| ist_gross(w) || IN_DER_ANREDE.contains(&kern(w).as_str()))
 }
@@ -215,7 +226,7 @@ fn glaetten(aus: &mut [Teil]) {
             continue;
         }
         let anrede = anrede(&aus[ab..i]);
-        if let Some(Teil::Wort(w)) = aus[ab..i].last_mut() {
+        if let Some(Teil::Wort(w, false)) = aus[ab..i].last_mut() {
             if anrede && w.ends_with('.') {
                 w.pop();
                 w.push(',');
@@ -223,7 +234,7 @@ fn glaetten(aus: &mut [Teil]) {
                 w.truncate(w.trim_end_matches(',').len());
             }
         }
-        if let Some(Teil::Wort(w)) = aus.get_mut(i + 1) {
+        if let Some(Teil::Wort(w, _)) = aus.get_mut(i + 1) {
             if !anrede {
                 *w = gross(w);
             } else if KLEIN.contains(&kern(w).as_str()) {
@@ -241,11 +252,139 @@ fn umbrechen(aus: &mut Vec<Teil>, n: usize) {
     }
 }
 
+/// Setzt gesprochene Satzzeichen in den Text dahinter und davor ein.
+#[derive(Default)]
+struct Satz {
+    /// Hängt am nächsten Wort: „(“ oder „Müller-“.
+    vorn: String,
+    gross: bool,
+    /// Nach einem Komma geht es klein weiter, auch wenn das Modell dort einen neuen Satz hörte.
+    klein: bool,
+    /// Ist ein Anführungszeichen offen?
+    zitat: bool,
+}
+
+impl Satz {
+    fn wort(&mut self, w: &str, aus: &mut Vec<Teil>) {
+        let w = if std::mem::take(&mut self.gross) {
+            gross(w)
+        } else if self.klein && KLEIN_WEITER.contains(&kern(w).as_str()) {
+            w.to_lowercase()
+        } else {
+            w.into()
+        };
+        self.klein = false;
+        aus.push(Teil::Wort(std::mem::take(&mut self.vorn) + &w, false));
+    }
+
+    /// Was noch auf ein Wort wartet, steht dann allein.
+    fn ablegen(&mut self, aus: &mut Vec<Teil>) {
+        if !self.vorn.is_empty() {
+            aus.push(Teil::Wort(std::mem::take(&mut self.vorn), true));
+        }
+    }
+
+    /// Nimmt die Zeichen weg, die das Modell selbst hinter das letzte Wort gesetzt hat, aber nie den Punkt einer Abkürzung.
+    fn kappen(aus: &mut [Teil], was: &[char]) {
+        let n = aus.len();
+        let abkuerzung = matches!(aus.last(), Some(Teil::Wort(w, _)) if w.ends_with('.') && (["usw", "etc"].contains(&kern(w).as_str()) || !trennt(n.checked_sub(2).map(|i| &aus[i]), w)));
+        if let Some(Teil::Wort(w, false)) = aus.last_mut()
+            && !abkuerzung
+        {
+            w.truncate(w.trim_end_matches(was).len());
+        }
+    }
+
+    /// `eigenes` ist, was das Modell hinter den Namen des Zeichens schrieb.
+    fn zeichen(&mut self, z: Zeichen, eigenes: &str, weiter: bool, aus: &mut Vec<Teil>) {
+        let z = match z {
+            Zeichen::Mitte if self.zitat => Zeichen::Zu("“"),
+            Zeichen::Mitte => Zeichen::Auf("„"),
+            z => z,
+        };
+        match z {
+            Zeichen::Schluss(s) => {
+                self.ablegen(aus);
+                // „Hallo? Fragezeichen.“ ist eines, „Fragezeichen Ausrufezeichen“ sind zwei.
+                let angesagt = matches!(aus.last(), Some(Teil::Wort(w, true)) if w.ends_with(ZEICHEN));
+                if angesagt {
+                    if let Some(Teil::Wort(w, _)) = aus.last_mut() {
+                        if !"?!".contains(s) {
+                            w.truncate(trennen(w).0.len());
+                        }
+                        w.push_str(s);
+                    }
+                } else {
+                    Self::kappen(aus, &ZEICHEN);
+                    match aus.last_mut() {
+                        Some(Teil::Wort(w, fest)) => {
+                            if !(s == "." && w.ends_with('.')) {
+                                w.push_str(s);
+                            }
+                            *fest = true;
+                        }
+                        _ => aus.push(Teil::Wort(s.into(), true)),
+                    }
+                }
+                self.gross = matches!(s, "." | "?" | "!");
+                self.klein = matches!(s, "," | ";");
+            }
+            Zeichen::Zu(s) => {
+                self.ablegen(aus);
+                Self::kappen(aus, if s == "“" { &[',', ';'] } else { &[',', ';', '.'] });
+                // Den Punkt am Satzende setzt das Modell oft selbst.
+                let ende = if satzende(eigenes) && !weiter { eigenes } else { "" };
+                match aus.last_mut() {
+                    Some(Teil::Wort(w, fest)) => {
+                        // Zwischen Zahl und Prozentzeichen steht auch dann nichts, wenn das Wort davor schon ein Satzzeichen trägt.
+                        w.push_str(s);
+                        w.push_str(ende);
+                        *fest = !ende.is_empty();
+                    }
+                    _ => aus.push(Teil::Wort(format!("{s}{ende}"), false)),
+                }
+                self.gross = !ende.is_empty();
+                self.zitat = false;
+            }
+            Zeichen::Auf(s) => {
+                Self::kappen(aus, &[',']);
+                // Die wörtliche Rede nach dem Doppelpunkt beginnt groß.
+                self.gross |= s == "„" && matches!(aus.last(), Some(Teil::Wort(w, _)) if w.ends_with(':'));
+                self.vorn.push_str(s);
+                self.zitat |= s == "„";
+            }
+            Zeichen::Verbindend(s) => {
+                Self::kappen(aus, &ZEICHEN);
+                if self.vorn.is_empty()
+                    && let Some(Teil::Wort(..)) = aus.last()
+                    && let Some(Teil::Wort(w, _)) = aus.pop()
+                {
+                    self.vorn = w;
+                }
+                self.vorn.push_str(s);
+            }
+            Zeichen::Strich => {
+                self.ablegen(aus);
+                Self::kappen(aus, &[',', ';', '.']);
+                aus.push(Teil::Wort("–".into(), true));
+                self.klein = true;
+            }
+            Zeichen::Wort(s) => {
+                self.ablegen(aus);
+                Self::kappen(aus, &[',']);
+                aus.push(Teil::Wort(format!("{s}{eigenes}"), false));
+            }
+            Zeichen::Mitte => {}
+        }
+    }
+}
+
 fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
     let mut aus: Vec<Teil> = Vec::with_capacity(w.len());
-    let (mut i, mut nach_befehl) = (0, false);
+    let mut satz = Satz::default();
+    let (mut i, mut nach_befehl, mut nach_zeichen) = (0, false, false);
     while i < w.len() {
-        let frei = nach_befehl || i == 0 || w[i - 1].ends_with(ZEICHEN) && !w[i - 1].strip_suffix(',').is_some_and(|v| ARTIKEL.contains(&v.to_lowercase().as_str()));
+        let frei = nach_befehl || nach_zeichen || i == 0 || w[i - 1].ends_with(ZEICHEN) && !w[i - 1].strip_suffix(',').is_some_and(|v| ARTIKEL.contains(&v.to_lowercase().as_str()));
         if frei {
             let letztes = i + 1 == w.len() && BEFEHLE.iter().any(|b| b.0 == w[i].to_lowercase());
             let b = w.get(i + 1).and_then(|n| befehl(&w[i], n));
@@ -254,23 +393,38 @@ fn befehle(w: &[String], offen: bool) -> Vec<Teil> {
             if offen && (letztes || b.is_some() && ende && !w[i + 1].ends_with(ZEICHEN)) {
                 break;
             }
-            let weiterer = || w.get(i + 2).zip(w.get(i + 3)).is_some_and(|(a, b)| befehl(a, b).is_some());
+            let weiterer = || w.get(i + 2).zip(w.get(i + 3)).is_some_and(|(a, b)| befehl(a, b).is_some()) || satzzeichen::lesen(w, i + 2).is_some();
             let b = b.filter(|b| *b != Befehl::Loeschen || nach_befehl || !bitte(&aus));
-            if let Some(b) = b.filter(|_| ende || w[i + 1].ends_with(ZEICHEN) || weiterer()) {
+            if let Some(b) = b.filter(|b| ende || w[i + 1].ends_with(ZEICHEN) || weiterer() || nach_zeichen && *b != Befehl::Loeschen) {
+                satz.ablegen(&mut aus);
                 match b {
                     Befehl::Zeile => umbrechen(&mut aus, 1),
                     Befehl::Absatz => umbrechen(&mut aus, 2),
                     Befehl::Loeschen => loeschen(&mut aus),
                 }
-                (i, nach_befehl) = (i + 2, true);
+                // Nach „lösch das“ beginnt ein neuer Satz.
+                satz = Satz { gross: !matches!(aus.last(), Some(Teil::Umbruch(_))), ..Satz::default() };
+                (i, nach_befehl, nach_zeichen) = (i + 2, true, false);
                 continue;
             }
         }
-        // Nach „lösch das“ beginnt ein neuer Satz.
-        let satz = nach_befehl && !matches!(aus.last(), Some(Teil::Umbruch(_)));
-        aus.push(Teil::Wort(if satz { gross(&w[i]) } else { w[i].clone() }));
-        (i, nach_befehl) = (i + 1, false);
+        if offen && satzzeichen::unfertig(w, i) {
+            break;
+        }
+        if let Some((z, n)) = satzzeichen::lesen(w, i) {
+            // „Lösch das Punkt“: Der Punkt gehört zum Befehl.
+            if !(nach_befehl && z == Zeichen::Schluss(".")) {
+                let weiter = w.get(i + n).is_some_and(|d| !d.starts_with(char::is_uppercase)) || satzzeichen::lesen(w, i + n).is_some();
+                satz.zeichen(z, trennen(&w[i + n - 1]).1, weiter, &mut aus);
+                nach_zeichen = true;
+            }
+            i += n;
+            continue;
+        }
+        satz.wort(&w[i], &mut aus);
+        (i, nach_befehl, nach_zeichen) = (i + 1, false, false);
     }
+    satz.ablegen(&mut aus);
     glaetten(&mut aus);
     aus
 }
@@ -287,10 +441,11 @@ pub fn ausfuehren(text: &str, sprachbefehle: bool, fuellwoerter_weg: bool, offen
     if !sprachbefehle {
         return w.join(" ");
     }
+    w = satzzeichen::zerlegen(w);
     let (mut aus, mut wort) = (String::with_capacity(text.len()), false);
     for t in befehle(&w, offen) {
         match t {
-            Teil::Wort(w) => {
+            Teil::Wort(w, _) => {
                 if std::mem::replace(&mut wort, true) {
                     aus.push(' ');
                 }
@@ -352,6 +507,107 @@ mod tests {
             ],
             false,
         );
+    }
+
+    #[test]
+    fn satzzeichen_nach_ansage() {
+        alle(
+            &[
+                // So schrieben die Modelle gesprochene Proben.
+                ("Hallo Anna Komma, wie geht es dir? Fragezeichen.", "Hallo Anna, wie geht es dir?"),
+                ("Hallo Anna. Komma. Wie geht es dir? Fragezeichen.", "Hallo Anna, wie geht es dir?"),
+                ("Das ist gut. Punkt, wir sehen uns morgen aus Rufezeichen.", "Das ist gut. Wir sehen uns morgen!"),
+                ("Das ist gut Punkt. Wir sehen uns morgen Ausrufezeichen.", "Das ist gut. Wir sehen uns morgen!"),
+                ("Wir brauchen Doppelpunkt, Milchkomma, Butterkomma und Brot.", "Wir brauchen: Milch, Butter, und Brot."),
+                ("Wir brauchen Doppelpunkt, Milch, Komma, Butter, Komma, und Brot, Punkt.", "Wir brauchen: Milch, Butter, und Brot."),
+                ("Er sagte Doppelpunkt Anführungszeichen unten ich komme Anführungszeichen oben Punkt.", "Er sagte: „Ich komme“."),
+                ("Er sagte, Doppelpunkt, Anführungszeichen unten, ich komme, Anführungszeichen oben, Punkt.", "Er sagte: „Ich komme“."),
+                ("Das Haus, Klammer auf, ein Neubau, Klammer zu, ist groß, Punkt.", "Das Haus (ein Neubau) ist groß."),
+                ("Das Haus Klammer auf ein Neubauklammer zu ist Großpunkt.", "Das Haus (ein Neubau) ist groß."),
+                ("Ich komme später. Semikolon. Er bleibt hier. Punkt.", "Ich komme später; er bleibt hier."),
+                ("Das ist wahr, Gedankenstrich, glaube ich, Punkt.", "Das ist wahr – glaube ich."),
+                ("Das ist wahrgedankenstrich, glaube ich. Punkt,punkt, punkt.", "Das ist wahr – glaube ich…"),
+                ("Müller Schrägstrich Meyer Binde Strich Schulze.", "Müller/Meyer-Schulze."),
+                ("Kommst du morgen? Fragezeichen, neue Zeile, ich freue mich, Ausrufezeichen.", "Kommst du morgen?\nIch freue mich!"),
+                ("Kommst du morgen? Fragezeichen? Neue Zeile? Ich freue mich! Ausrufezeichen.", "Kommst du morgen?\nIch freue mich!"),
+                ("Liebe Anna komma neuer Absatz, vielen Dank für deine Nachricht.", "Liebe Anna,\n\nvielen Dank für deine Nachricht."),
+                ("Das kostet 5 Euro Zeichen und 10% Zeichenpunkt.", "Das kostet 5 € und 10%."),
+                ("Ja, Komma, das stimmt. Punkt. Nein, Komma, das stimmt nicht. Punkt.", "Ja, das stimmt. Nein, das stimmt nicht."),
+                ("Ja, das stimmt. Punkt nein, das stimmt nicht. Punkt.", "Ja, das stimmt. Nein, das stimmt nicht."),
+                ("Der Termin ist um drei Punkt löscht das. Der Termin ist um vier Punkt.", "Der Termin ist um vier."),
+                // Mehrere hintereinander, am Rand und neben anderen Befehlen.
+                ("Wirklich Fragezeichen Ausrufezeichen", "Wirklich?!"),
+                ("Fragezeichen.", "?"),
+                ("Milch Komma neue Zeile Eier", "Milch,\nEier"),
+                ("Milch Komma neue Zeile, Eier", "Milch,\nEier"),
+                ("Eins. Zwei. Lösch das Punkt. Drei", "Eins. Drei"),
+                ("Er kommt Klammer auf vielleicht Klammer zu.", "Er kommt (vielleicht)."),
+                ("Er kommt um 9 usw. Komma dann geht er.", "Er kommt um 9 usw., dann geht er."),
+                ("Das Wort Anführungszeichen Haus Anführungszeichen ist kurz.", "Das Wort „Haus“ ist kurz."),
+                ("Äh, gut, äh, Komma, ähm, danke Punkt", "Gut, danke."),
+                ("Klammer auf", "("),
+                ("Ich habe einen Termin morgen Punkt.", "Ich habe einen Termin morgen."),
+            ],
+            false,
+        );
+        assert_eq!(ausfuehren("Gut Punkt. Kommst du Fragezeichen", false, true, false), "Gut Punkt. Kommst du Fragezeichen");
+    }
+
+    #[test]
+    fn satzzeichen_warten_beim_mitschreiben() {
+        alle(
+            &[
+                ("Das ist gut Punkt", "Das ist gut"),
+                ("Das ist gut Komma", "Das ist gut"),
+                ("Das ist gut Punkt.", "Das ist gut."),
+                ("Das Haus Klammer", "Das Haus"),
+                ("Er sagte Anführungszeichen", "Er sagte"),
+                ("Kommst du Fragezeichen", "Kommst du?"),
+                ("Das ist der Punkt", "Das ist der Punkt"),
+                ("Das ist die Klammer", "Das ist die Klammer"),
+            ],
+            true,
+        );
+    }
+
+    #[test]
+    fn satzzeichen_im_satz_bleiben_woerter() {
+        for t in [
+            "Das ist der wichtigste Punkt in der Liste.",
+            "Der Punkt ist, dass wir keine Zeit haben.",
+            "Setze hier bitte ein Komma.",
+            "Am Ende fehlt ein Punkt.",
+            "Wir treffen uns Punkt 8 Uhr am Bahnhof.",
+            "Hinter dem Satz steht ein großes Fragezeichen.",
+            "Punkt für Punkt gehen wir die Liste durch.",
+            "Gut. Punkt für Punkt gehen wir die Liste durch.",
+            "Zu diesem Punkt habe ich noch eine Frage.",
+            "Nächster Punkt. Das Budget.",
+            "Guter Punkt!",
+            "Das ist ein sehr interessanter Punkt.",
+            "Das ist der springende Punkt.",
+            "Er hat da einen wunden Punkt.",
+            "Er redet ohne Punkt und Komma.",
+            "Bitte Komma setzen.",
+            "Mach die Klammer auf.",
+            "Die drei Fragezeichen ermitteln.",
+            "Schreib das in Anführungszeichen.",
+            "Von Punkt A nach Punkt B.",
+            "Der Standpunkt ist klar, der Zeitpunkt auch.",
+            "Die Büroklammer auf dem Tisch.",
+            "Das war sein Punkt.",
+            "Sie unterstrich die Bedeutung der Praxis.",
+            "Er unterstrich, dass er kommt.",
+            "Das mache ich in null Komma nichts.",
+            "Er erklärte es mir Punkt für Punkt.",
+            "Jetzt kommt der entscheidende und interessante Punkt.",
+            "Schreibt man das mit Bindestrich?",
+            "Ausrufezeichen werden im Deutschen oft verwendet.",
+            "Bitte französische Anführungszeichen verwenden.",
+        ] {
+            assert_eq!(ausfuehren(t, true, true, false), t);
+            assert_eq!(ausfuehren(t, true, true, true), t);
+        }
     }
 
     #[test]

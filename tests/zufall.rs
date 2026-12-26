@@ -153,6 +153,22 @@ fn text_uebersteht_jede_aufbereitung() {
     });
 }
 
+/// Angesagte Satzzeichen in jeder Reihenfolge, auch mit Umbrüchen und „lösch das“ dazwischen.
+#[test]
+fn satzzeichen_in_jeder_reihenfolge() {
+    const W: &[&str] = &[
+        "Punkt", "Punkt.", "Komma", "Komma,", "Milchkomma", "Fragezeichen", "Ausrufezeichen!", "Klammer", "auf", "zu", "zu.", "Anführungszeichen", "unten", "oben,", "Bindestrich", "Gedankenstrich", "neue", "Zeile", "Zeile.", "Lösch", "das.", "Zeichen", "5",
+        "10%", "Euro", "Haus", "gut,", "der", "ä", "ẞ", "İklammer", "„Komma“",
+    ];
+    viele(|z| {
+        let t = (0..z.zahl(16)).map(|_| z.aus(W)).collect::<Vec<_>>().join(" ");
+        for offen in [true, false] {
+            let a = vellum::befehle::ausfuehren(&t, true, true, offen);
+            assert!(a.chars().count() <= t.chars().count() + 1, "{t} -> {a}");
+        }
+    });
+}
+
 /// Export und Import heben sich auf, und keine Datei bringt den Import zum Absturz.
 #[test]
 fn woerterbuch_uebersteht_die_tabelle() {
