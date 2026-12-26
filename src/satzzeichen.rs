@@ -105,7 +105,7 @@ const EIGENSCHAFT: [&str; 30] = [
 /// Und danach: „Komma setzen“.
 const DANACH: [&str; 9] = ["setzen", "setzt", "gesetzt", "fehlt", "fehlen", "vergessen", "weglassen", "entfernen", "machen"];
 /// Beginnt danach ein Satz so, war „Punkt“ das Zeichen, auch wenn das Modell keines setzt.
-const SATZANFANG: [&str; 38] = [
+pub(crate) const SATZANFANG: [&str; 38] = [
     "ich", "du", "er", "sie", "es", "wir", "ihr", "das", "der", "die", "den", "dem", "ein", "eine", "dann", "danach", "und", "aber", "ja", "nein", "wenn", "bitte", "danke", "heute", "morgen", "jetzt", "hier", "wie", "was", "wer", "wo", "kannst",
     "können", "außerdem", "vielen", "mein", "unser", "liebe",
 ];
@@ -118,7 +118,7 @@ fn zahl(w: &str) -> bool {
 }
 
 /// Gebeugt und klein geschrieben oder am Satzanfang: „nächster“, aber nicht „richtig“.
-fn eigenschaft(w: &str, anfang: bool) -> bool {
+pub(crate) fn eigenschaft(w: &str, anfang: bool) -> bool {
     if !anfang && !w.starts_with(char::is_lowercase) {
         return false;
     }
@@ -245,6 +245,20 @@ pub fn zerlegen(w: Vec<String>) -> Vec<String> {
         }
         let (wort, satz) = trennen(&x);
         let k = wort.to_lowercase();
+        // „Hilfe.neuer Absatz“, „Milchneue Zeile“.
+        let neu = w.peek().and_then(|n| match kern(n).as_str() {
+            "zeile" => Some("neue"),
+            "absatz" => Some("neuer"),
+            _ => None,
+        });
+        if let Some(n) = neu.filter(|n| satz.is_empty() && k.len() == wort.len() && k.ends_with(n)).map(|n| wort.len() - n.len())
+            && wort[..n].chars().count() > 2
+            && !["brand", "nagel", "funkelnagel", "ganz"].contains(&&k[..n])
+        {
+            aus.push(wort[..n].into());
+            aus.push(wort[n..].into());
+            continue;
+        }
         if ["zeichen", "zeichenpunkt"].contains(&k.as_str()) && let Some(v) = aus.last_mut() {
             if v.ends_with('%') {
                 if k == "zeichen" {
