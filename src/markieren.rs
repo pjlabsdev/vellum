@@ -17,12 +17,12 @@ pub trait Tastatur {
     fn warten(&mut self);
 }
 
-/// `einfach`: Jedes Zeichen zählt genau einen Druck. Sonst wird nach jedem nachgesehen, denn ein Emoji belegt mehrere Einheiten.
+/// Markiert `text` vom Ende her. Wo nicht jedes Zeichen genau einen Druck zählt, wird nach jedem nachgesehen: Ein Emoji belegt mehrere Einheiten.
 /// `geduld`: So lange darf die Auswahl höchstens stillstehen.
-pub fn markieren(t: &mut impl Tastatur, laenge: usize, einfach: bool, geduld: Duration) -> bool {
-    let (mut da, mut stoss) = (0, if einfach { STOSS } else { 1 });
+pub fn markieren(t: &mut impl Tastatur, text: &[u16], geduld: Duration) -> bool {
+    let (laenge, mut da, mut stoss) = (text.len(), 0, STOSS);
     while da < laenge {
-        let (vorher, mal) = (da, stoss.min(laenge - da));
+        let (vorher, mal) = (da, text[..laenge - da].iter().rev().take(stoss).take_while(|u| einfach(&[**u])).count().max(1));
         if !t.druecken(mal) {
             return false;
         }
@@ -226,20 +226,20 @@ mod tests {
     #[test]
     fn trifft_auch_bei_stockendem_editor_genau() {
         let mut t = Traege { offen: 0, da: 0, stockt: 90, pause: 0, breite: 1 };
-        assert!(markieren(&mut t, 1156, true, Duration::from_millis(500)));
+        assert!(markieren(&mut t, &[97; 1156], Duration::from_millis(500)));
         assert_eq!((t.da, t.offen), (1156, 0));
     }
 
     #[test]
     fn sieht_bei_emojis_nach_jeder_taste_nach() {
         let mut t = Traege { offen: 0, da: 0, stockt: 1000, pause: 0, breite: 2 };
-        assert!(markieren(&mut t, 12, false, Duration::from_millis(500)));
+        assert!(markieren(&mut t, &[0xD83D; 12], Duration::from_millis(500)));
         assert_eq!((t.da, t.offen), (12, 0));
     }
 
     #[test]
     fn gibt_auf_wenn_nichts_ankommt() {
         let mut t = Traege { offen: 0, da: 0, stockt: 90, pause: usize::MAX, breite: 1 };
-        assert!(!markieren(&mut t, 5, true, Duration::from_millis(5)));
+        assert!(!markieren(&mut t, &[97; 5], Duration::from_millis(5)));
     }
 }

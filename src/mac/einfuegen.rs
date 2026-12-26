@@ -5,7 +5,7 @@ pub(super) use ziel::befund;
 pub use ziel::{Ziel, ziel};
 
 use crate::live::{Stand, Umbruch, Zielfeld, nur_text, zeichen_davor};
-use crate::markieren::{Marke, Tastatur, einfach, gehen, markieren};
+use crate::markieren::{Marke, Tastatur, gehen, markieren};
 use block2::RcBlock;
 use objc2::MainThreadMarker;
 use objc2_app_kit::NSWorkspace;
@@ -432,8 +432,7 @@ impl Zielfeld for FremdesFeld {
                 return true;
             }
             // Taste für Taste mit Rückfrage kostet mehrere Millisekunden je Zeichen. Zählt jedes Zeichen genau einen Druck, gehen viele auf einmal.
-            let einfach = t.get(ab..da).is_some_and(einfach);
-            let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, laenge, einfach, STOCKEN);
+            let gut = markieren(&mut Rueckwaerts { feld: self, ende: da }, &t[ab..da], STOCKEN);
             // Bliebe etwas markiert, löschte die nächste Taste es. Pfeil rechts setzt die Schreibmarke wieder ans Ende.
             if !gut && self.noch_da() && auswahl(&self.feld).is_some_and(|(a, l)| l > 0 && a + l == da) {
                 let _ = taste(self.pid, RECHTS, CGEventFlags(0));
