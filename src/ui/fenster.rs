@@ -108,6 +108,8 @@ pub struct Fenster {
     halter: RefCell<Halter>,
     /// Seite und Prüfwert dessen, was gerade zu sehen ist.
     zeigt: Cell<Option<(Seite, u64)>>,
+    /// Ob oben auf der Seite schon eine Meldung steht.
+    meldet: Cell<bool>,
 }
 
 fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
@@ -117,21 +119,24 @@ fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
 
 /// Ändert sich dieser Wert nicht, bleibt die Seite stehen, wie sie ist: samt Auswahl, Rollstand und offenen Menüs.
 /// Es ist nur ein Prüfwert, damit kein diktierter Text liegen bleibt.
+///
+/// Jedes Feld steht einzeln da: Kommt ein neues dazu, übersetzt das hier nicht mehr, bis entschieden ist, ob es zu sehen ist. Einmal
+/// fehlte der Stand des Updates, und die Suche danach lief, ohne dass sich auf der Seite etwas rührte.
 fn pruefwert(s: &Stand) -> u64 {
+    let Stand { seite, fassung, suche, eintraege, lage: l, e, aktiv, kombination, nimmt_kombination_auf, mikrofon, bedienungshilfen, anmeldung, laedt_modell, genaues_modell, laedt_genaues_modell, proben, modelle, update, nachgesehen, geloescht, meldung } = s;
     let mut h = DefaultHasher::new();
     // Den Glasregler stellt die Hand, und die Pille daneben folgt von selbst. Neu gebaut verlöre er Maus und Tastatur.
-    let e = Einstellungen { frost: 0, ..s.e.clone() };
-    format!("{:?}", (&s.fassung, &e, s.aktiv, &s.kombination, s.nimmt_kombination_auf, s.mikrofon, s.bedienungshilfen, s.anmeldung)).hash(&mut h);
-    format!("{:?}", (s.laedt_modell, s.genaues_modell, s.laedt_genaues_modell, &s.meldung)).hash(&mut h);
-    match s.seite {
-        Seite::Uebersicht => {
-            let l = &s.lage;
-            format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms)).hash(&mut h);
-        }
-        Seite::Verlauf => format!("{:?}", (&s.suche, &s.eintraege)).hash(&mut h),
-        Seite::Leistung => format!("{:?}", (&s.proben, s.modelle, s.lage.bilanz)).hash(&mut h),
-        Seite::Modelle => (s.lage.zustand == Zustand::OhneModell).hash(&mut h),
-        _ => {}
+    let e = Einstellungen { frost: 0, ..e.clone() };
+    format!("{:?}", (fassung, &e, aktiv, kombination, nimmt_kombination_auf, mikrofon, bedienungshilfen, anmeldung)).hash(&mut h);
+    format!("{:?}", (laedt_modell, genaues_modell, laedt_genaues_modell, meldung)).hash(&mut h);
+    match seite {
+        Seite::Uebersicht => format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms, update)).hash(&mut h),
+        Seite::Verlauf => format!("{:?}", (suche, eintraege, geloescht)).hash(&mut h),
+        Seite::Leistung => format!("{:?}", (proben, modelle, l.bilanz)).hash(&mut h),
+        Seite::Modelle => (l.zustand == Zustand::OhneModell).hash(&mut h),
+        Seite::Allgemein => format!("{:?}", (update, nachgesehen)).hash(&mut h),
+        Seite::Woerterbuch => format!("{geloescht:?}").hash(&mut h),
+        Seite::Diktat | Seite::Pille => {}
     }
     h.finish()
 }
@@ -228,7 +233,7 @@ impl Fenster {
         fenster.setContentSize(NSSize::new(GROESSE.width, hoch.max(NIEDRIGSTENS)));
         fenster.setInitialFirstResponder(Some(leiste.liste()));
         fenster.setDelegate(Some(ProtocolObject::from_ref(&*waechter)));
-        Self { mtm, fenster, leiste, blaettern, besucht: RefCell::default(), blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None) }
+        Self { mtm, fenster, leiste, blaettern, besucht: RefCell::default(), blatt: rechts, rollen, suche, felder: Felder::neu(mtm), _waechter: waechter, _fest: fest, halter: RefCell::default(), zeigt: Cell::new(None), meldet: Cell::new(false) }
     }
 
     /// Bringt das Fenster auf den Stand `s`. Baut nur neu, was sich geändert hat.
@@ -269,9 +274,13 @@ impl Fenster {
             // Unter der durchsichtigen Titelleiste beginnt der Inhalt um deren Höhe versetzt.
             let oben = self.rollen.contentInsets().top;
             self.rollen.contentView().scrollToPoint(NSPoint::new(0.0, -oben));
+        } else if s.meldung.is_some() && !self.meldet.get() {
+            // Die Meldung steht ganz oben. Wer unten geklickt hat, sähe sie sonst nicht.
+            self.nach_oben();
         } else {
             self.rollen.contentView().scrollToPoint(ort);
         }
+        self.meldet.set(s.meldung.is_some());
         self.rollen.reflectScrolledClipView(&self.rollen.contentView());
         if let Some(f) = tippt.filter(|_| gleiche_seite) {
             self.fenster.makeFirstResponder(Some(f));
@@ -285,13 +294,28 @@ impl Fenster {
 
     /// Rollt zu dem Abschnitt, den die Suche in der Seitenleiste gefunden hat.
     fn springen(&self, seite: Seite) {
-        let Some(name) = self.leiste.sprung(seite) else { return };
+        if let Some(name) = self.leiste.sprung(seite) {
+            self.rollen_zu(name, true);
+        }
+    }
+
+    /// Rollt zu einem Abschnitt, falls er gerade nicht zu sehen ist.
+    pub fn aufdecken(&self, abschnitt: &str) {
+        self.rollen_zu(abschnitt, false);
+    }
+
+    fn rollen_zu(&self, name: &str, immer: bool) {
         let Some(spalte) = self.blatt.subviews().firstObject() else { return };
         let ziel = spalte.subviews().iter().find(|v| v.identifier().is_some_and(|i| *i == *ns(name)));
         let sicht = self.rollen.contentView();
         let oben = self.rollen.contentInsets().top;
         let unten = (self.blatt.frame().size.height - sicht.bounds().size.height).max(-oben);
         let y = ziel.map_or(-oben, |v| (v.convertRect_toView(v.bounds(), Some(&self.blatt)).origin.y - oben).min(unten));
+        // Unter der Überschrift soll auch die erste Zeile Platz haben.
+        let da = sicht.bounds();
+        if !immer && y >= da.origin.y && y + oben + 90.0 <= da.origin.y + da.size.height {
+            return;
+        }
         sicht.scrollToPoint(NSPoint::new(0.0, y));
         self.rollen.reflectScrolledClipView(&sicht);
     }
@@ -362,4 +386,36 @@ fn ersetzen(in_: &NSView, v: &NSView) {
     in_.setSubviews(&NSArray::new());
     v.setTranslatesAutoresizingMaskIntoConstraints(false);
     in_.addSubview(v);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{Geloescht, bilder};
+    use super::*;
+    use crate::update::Update;
+
+    /// Jeder Schritt eines Updates muss die Seite neu zeichnen, auf der er steht.
+    #[test]
+    fn jeder_schritt_des_updates_ist_zu_sehen() {
+        let v = || String::from("3.0.0");
+        let schritte = [Update::Ruhe, Update::Sucht, Update::Aktuell, Update::OhneAntwort(v()), Update::Kommt(v()), Update::Neu(v(), v()), Update::Laedt(v(), 0.1), Update::Laedt(v(), 0.2), Update::Laedt(v(), 1.0), Update::Bereit(v()), Update::Erneuert, Update::Fehler(v())];
+        for seite in [Seite::Allgemein, Seite::Uebersicht] {
+            let mut s = bilder::stand(Zustand::Bereit);
+            s.seite = seite;
+            let werte: std::collections::HashSet<u64> = schritte.iter().map(|u| {
+                s.update = u.clone();
+                pruefwert(&s)
+            }).collect();
+            assert_eq!(werte.len(), schritte.len(), "{seite:?}");
+        }
+    }
+
+    #[test]
+    fn rueckgaengig_ist_zu_sehen() {
+        let mut s = bilder::stand(Zustand::Bereit);
+        s.seite = Seite::Verlauf;
+        let vorher = pruefwert(&s);
+        s.geloescht = Some(Geloescht::Diktat(crate::verlauf::Eintrag { id: "1".into(), text: "a".into(), zeit: 0.0 }));
+        assert_ne!(pruefwert(&s), vorher);
+    }
 }

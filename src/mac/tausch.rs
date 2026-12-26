@@ -52,10 +52,13 @@ fn werkstatt(ordner: &Path) -> Result<PathBuf, String> {
 
 pub fn nachsehen(ordner: &Path) -> Result<Fund, String> {
     let datei = werkstatt(ordner)?.join("auskunft.json");
-    let r = match holen::laden(AUSKUNFT, &datei, |_| {})? {
+    // „Laden fehlgeschlagen“ passt hier nicht, geladen wird noch nichts.
+    let status = holen::laden(AUSKUNFT, &datei, |_| {}).map_err(|f| f.trim_start_matches("Laden fehlgeschlagen: ").to_string())?;
+    let r = match status {
         200 => lesen(&fs::read(&datei).map_err(|e| e.to_string())?, REPO, env!("CARGO_PKG_VERSION")),
         // Es gibt noch kein Release.
         404 => Ok(Fund::Nichts),
+        403 | 429 => Err("GitHub nimmt gerade keine weiteren Anfragen an. Versuch es in einer Stunde wieder.".into()),
         c => Err(format!("GitHub antwortet mit {c}.")),
     };
     let _ = fs::remove_file(&datei);
@@ -113,6 +116,7 @@ pub fn vorbereiten(f: &Fassung, ordner: &Path, fortschritt: impl Fn(f64)) -> Res
 fn bereitlegen(f: &Fassung, werkstatt: &Path, neu: &Path, fortschritt: impl Fn(f64)) -> Result<(), String> {
     let dmg = werkstatt.join("Vellum.dmg");
     let status = holen::laden(&f.adresse, &dmg, |n| fortschritt(n as f64 / f.groesse as f64))?;
+    fortschritt(1.0);
     let geprueft = || -> Result<(), String> {
         if status != 200 {
             return Err(format!("GitHub antwortet mit {status}."));

@@ -74,15 +74,20 @@ pub enum Update {
     #[default]
     Ruhe,
     Sucht,
-    /// Eben gesucht, nichts Neueres gefunden.
+    /// Gesucht, nichts Neueres gefunden.
     Aktuell,
+    /// Die Suche selbst ging schief, etwa ohne Netz.
+    OhneAntwort(String),
     /// Das Release gibt es, die App dazu noch nicht.
     Kommt(String),
     /// Wartet auf den Klick. Dazu ein Satz, was er bewirkt.
     Neu(String, String),
+    /// Anteil von 0 bis 1. Bei 1 ist alles da und wird geprüft.
     Laedt(String, f64),
     /// Geprüft und bereitgelegt, wartet auf eine Pause.
     Bereit(String),
+    /// Diese Fassung läuft seit dem Neustart.
+    Erneuert,
     Fehler(String),
 }
 

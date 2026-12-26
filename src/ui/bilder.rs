@@ -2,12 +2,13 @@
 use super::bausteine::*;
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
-use super::{Seite, Stand, Tun, popover, seiten};
+use super::{Geloescht, Seite, Stand, Tun, popover, seiten};
 use crate::einstellungen::Einstellungen;
 use crate::korrektur::Korrektur;
 use crate::leistung::{Bilanz, Modelllage, PROBEN, Probe, Speicher, Verbrauch};
 use crate::mac::aufnahme::{Freigabe, Ton};
 use crate::mac::diktat::{Lage, Zustand};
+use crate::update::Update;
 use crate::verlauf::{Eintrag, jetzt};
 use objc2::rc::Retained;
 use objc2::MainThreadMarker;
@@ -38,6 +39,8 @@ pub(super) fn stand(zustand: Zustand) -> Stand {
         proben: Vec::new(),
         modelle: Default::default(),
         update: Default::default(),
+        nachgesehen: 0.0,
+        geloescht: None,
         meldung: None,
     }
 }
@@ -80,7 +83,25 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
     dazu("seite-modelle", Seite::Modelle, &|_| {});
     dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
+    dazu("seite-verlauf-geloescht", Seite::Verlauf, &|s| (s.eintraege, s.geloescht) = (Ok(eintraege[1..].to_vec()), Some(Geloescht::Diktat(eintraege[0].clone()))));
+    dazu("seite-woerterbuch-geloescht", Seite::Woerterbuch, &|s| (s.e.korrekturen, s.geloescht) = (vec![wort("1", "welum", "Vellum")], Some(Geloescht::Wort(1, wort("2", "tor bar", "TorBar")))));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
+    let v = || String::from("2.13.0");
+    let schritte = [
+        ("seite-update-1-sucht", Update::Sucht),
+        ("seite-update-2-aktuell", Update::Aktuell),
+        ("seite-update-3-ohne-netz", Update::OhneAntwort("Es besteht anscheinend keine Verbindung zum Internet.".into())),
+        ("seite-update-4-kommt", Update::Kommt(v())),
+        ("seite-update-5-neu-eigener-bau", Update::Neu(v(), super::app::FREIGABEN.into())),
+        ("seite-update-6-laedt", Update::Laedt(v(), 0.42)),
+        ("seite-update-7-prueft", Update::Laedt(v(), 1.0)),
+        ("seite-update-8-bereit", Update::Bereit(v())),
+        ("seite-update-9-erneuert", Update::Erneuert),
+    ];
+    for (name, u) in schritte {
+        dazu(name, Seite::Allgemein, &|s| (s.update, s.nachgesehen) = (u.clone(), j - 60.0));
+    }
+    dazu("seite-uebersicht-laedt", Seite::Uebersicht, &|s| (s.update, s.laedt_genaues_modell, s.genaues_modell) = (Update::Laedt(v(), 0.42), Some(0.3), false));
     dazu("seite-allgemein-update", Seite::Allgemein, &|s| s.update = crate::update::Update::Neu("2.8.0".into(), "Vellum lädt die Version, prüft die Signatur und startet einmal neu.".into()));
     dazu("seite-uebersicht-update", Seite::Uebersicht, &|s| s.update = crate::update::Update::Bereit("2.8.0".into()));
     dazu("seite-allgemein-fehlt", Seite::Allgemein, &|s| (s.bedienungshilfen, s.e.dock, s.meldung) = (false, false, Some("Der Start bei der Anmeldung ließ sich nicht ändern.".into())));

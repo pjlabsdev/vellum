@@ -4,7 +4,7 @@ use super::bausteine::{Halter, ns};
 use super::fenster::Fenster;
 use super::flaeche::Flaeche;
 use super::hud::{Bild, Hud};
-use super::{Aktion, Seite, Stand, Tun, bilder, popover, seiten};
+use super::{Aktion, Geloescht, Seite, Stand, Tun, bilder, popover, seiten};
 use crate::einstellungen::{AUFBEWAHRUNG, Kombination};
 use crate::korrektur;
 use crate::leistung::{Bilanz, Modelllage, Probe, Speicher, Verbrauch};
@@ -69,12 +69,24 @@ fn folgen(s: &mut Stand, a: Aktion) {
         Aktion::Updates(an) => s.e.updates = an,
         Aktion::UpdateSuchen => s.update = Update::Sucht,
         Aktion::UpdateEinsetzen => s.update = Update::Laedt("2.8.0".into(), 0.0),
-        Aktion::EintragLoeschen(id) => _ = s.eintraege.as_mut().map(|e| e.retain(|e| e.id != id)),
+        Aktion::EintragLoeschen(id) => {
+            s.geloescht = s.eintraege.as_ref().ok().and_then(|e| e.iter().find(|e| e.id == id)).cloned().map(Geloescht::Diktat);
+            _ = s.eintraege.as_mut().map(|e| e.retain(|e| e.id != id));
+        }
+        Aktion::Rueckgaengig => match s.geloescht.take() {
+            Some(Geloescht::Diktat(e)) => _ = s.eintraege.as_mut().map(|alle| alle.push(e)),
+            Some(Geloescht::Wort(i, k)) => korrektur::zurueckholen(&mut s.e.korrekturen, i, k),
+            None => {}
+        },
         Aktion::KorrekturNeu(von, nach) => s.meldung = korrektur::anlegen(&mut s.e.korrekturen, &von, &nach).err().map(String::from),
-        Aktion::KorrekturWeg(id) => s.e.korrekturen.retain(|k| k.id != id),
+        Aktion::KorrekturWeg(id) => {
+            if let Some(i) = s.e.korrekturen.iter().position(|k| k.id == id) {
+                s.geloescht = Some(Geloescht::Wort(i, s.e.korrekturen.remove(i)));
+            }
+        }
         Aktion::ModellHolen => s.laedt_modell = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
-        Aktion::Zurueck | Aktion::Vor | Aktion::Suchen | Aktion::Gesucht | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
+        Aktion::Neuigkeiten(_) | Aktion::Zurueck | Aktion::Vor | Aktion::Suchen | Aktion::Gesucht | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
     }
 }
 
@@ -88,7 +100,7 @@ fn geschehen(z: &mut Zufall, s: &mut Stand) {
         4 => s.meldung = z.ja().then(|| z.text()),
         9 => {
             let v = String::from("2.8.0");
-            s.update = [Update::Ruhe, Update::Aktuell, Update::Kommt(v.clone()), Update::Neu(v.clone(), z.text()), Update::Laedt(v.clone(), 0.4), Update::Bereit(v), Update::Fehler(z.text())][z.zahl(7)].clone();
+            s.update = [Update::Ruhe, Update::Aktuell, Update::Kommt(v.clone()), Update::Neu(v.clone(), z.text()), Update::Laedt(v.clone(), 0.4), Update::Bereit(v), Update::Fehler(z.text()), Update::Laedt("2.8.0".into(), 1.0), Update::Erneuert, Update::OhneAntwort(z.text())][z.zahl(10)].clone();
         }
         5 => (s.laedt_modell, s.laedt_genaues_modell) = (z.ja().then(|| z.zahl(101) as f64 / 100.0), z.ja().then(|| z.zahl(101) as f64 / 100.0)),
         6 => (s.mikrofon, s.bedienungshilfen, s.genaues_modell) = ([Freigabe::Offen, Freigabe::Erteilt, Freigabe::Verweigert][z.zahl(3)], z.ja(), z.ja()),

@@ -93,6 +93,13 @@ pub fn anlegen(liste: &mut Vec<Korrektur>, von: &str, nach: &str) -> Result<(), 
     Ok(())
 }
 
+/// Stellt einen entfernten Eintrag an seinen alten Platz, außer er wurde inzwischen neu angelegt oder das Wörterbuch ist voll.
+pub fn zurueckholen(liste: &mut Vec<Korrektur>, ort: usize, k: Korrektur) {
+    if liste.len() < HOECHSTENS && liste.iter().all(|e| !gleich(&e.von, &k.von)) {
+        liste.insert(ort.min(liste.len()), k);
+    }
+}
+
 // ---------------------------------------------------------------- Ausgeben und einlesen
 
 const KOPF: [&str; 2] = ["Erkannt", "Geschrieben"];
@@ -225,6 +232,20 @@ mod tests {
             anlegen(&mut l, a, b).unwrap();
         }
         l
+    }
+
+    #[test]
+    fn entferntes_kommt_an_seinen_platz_zurueck() {
+        let mut l = Vec::new();
+        ["a", "b", "c"].iter().for_each(|w| anlegen(&mut l, w, "x").unwrap());
+        let vorher = l.clone();
+        let b = l.remove(1);
+        zurueckholen(&mut l, 1, b.clone());
+        assert_eq!(l, vorher);
+        l.remove(1);
+        anlegen(&mut l, "B", "neu").unwrap();
+        zurueckholen(&mut l, 1, b);
+        assert_eq!(l.iter().map(|e| e.von.as_str()).collect::<Vec<_>>(), ["a", "c", "B"]);
     }
 
     #[test]

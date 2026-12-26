@@ -147,9 +147,20 @@ impl Haupt {
             Aktion::UpdateSuchen => {
                 // Aus dem Menü gerufen, ist die Seite mit der Antwort noch nicht zu sehen.
                 self.fenster_zeigen(Seite::Allgemein);
+                if let Some(f) = self.fenster.get() {
+                    f.aufdecken("Updates");
+                }
                 self.update_suchen(true);
             }
             Aktion::UpdateEinsetzen => self.update_einsetzen(),
+            Aktion::Neuigkeiten(v) => {
+                let adresse = format!("https://github.com/pjlabsdev/vellum/releases/tag/v{v}");
+                if NSURL::URLWithString(&ns(&adresse)).is_none_or(|u| !NSWorkspace::sharedWorkspace().openURL(&u)) {
+                    self.meldung.replace(Some(format!("Die Seite ließ sich nicht öffnen: {adresse}")));
+                    self.neu_zeichnen();
+                }
+            }
+            Aktion::Rueckgaengig => self.zurueckholen(),
             Aktion::ModellLoeschen(m) => self.modell_loeschen(m),
             Aktion::OrdnerZeigen => {
                 let _ = crate::dateien::ordner(&ordner());
@@ -202,7 +213,11 @@ impl Haupt {
             Aktion::Aufbewahrung(t) => self.aufbewahren(t),
             Aktion::VerlaufLoeschen => self.verlauf_loeschen(),
             Aktion::EintragLoeschen(id) => {
-                self.meldung.replace(self.speicher().loeschen(&id, jetzt()).err());
+                let v = self.speicher();
+                let weg = v.laden(jetzt()).ok().and_then(|e| e.into_iter().find(|e| e.id == id));
+                let r = v.loeschen(&id, jetzt());
+                self.geloescht.replace(weg.filter(|_| r.is_ok()).map(Geloescht::Diktat));
+                self.meldung.replace(r.err());
                 self.neu_zeichnen();
             }
             Aktion::KorrekturNeu(von, nach) => {
@@ -215,9 +230,26 @@ impl Haupt {
                     f.felder_leeren();
                 }
             }
-            Aktion::KorrekturWeg(id) => self.aendern(|e| e.korrekturen.retain(|k| k.id != id)),
+            Aktion::KorrekturWeg(id) => {
+                let ort = self.e.borrow().korrekturen.iter().position(|k| k.id == id);
+                if let Some(i) = ort {
+                    self.geloescht.replace(Some(Geloescht::Wort(i, self.e.borrow().korrekturen[i].clone())));
+                    self.aendern(|e| _ = e.korrekturen.remove(i));
+                }
+            }
             Aktion::WoerterbuchAusgeben => self.woerterbuch_ausgeben(),
             Aktion::WoerterbuchEinlesen => self.woerterbuch_einlesen(),
+        }
+    }
+
+    fn zurueckholen(&'static self) {
+        match self.geloescht.take() {
+            Some(Geloescht::Diktat(e)) => {
+                self.meldung.replace(self.speicher().zurueckholen(e, jetzt()).err());
+                self.neu_zeichnen();
+            }
+            Some(Geloescht::Wort(i, k)) => self.aendern(|e| korrektur::zurueckholen(&mut e.korrekturen, i, k)),
+            None => {}
         }
     }
 
@@ -254,6 +286,7 @@ impl Haupt {
         f.addButtonWithTitle(&ns("Abbrechen"));
         f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
         if f.runModal() == NSAlertSecondButtonReturn {
+            self.geloescht.take();
             self.meldung.replace(self.speicher().alles_loeschen().err());
             self.neu_zeichnen();
         }

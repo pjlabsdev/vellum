@@ -121,8 +121,15 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
         let satz = if let Update::Neu(_, satz) = &s.update { satz } else { "Es ist geladen und geprüft. Vellum startet dafür einmal neu." };
         dazu(&format!("Vellum {v} ist da"), Some(satz), Some(("Aktualisieren", Aktion::UpdateEinsetzen)));
     }
+    if let Update::Laedt(v, a) = &s.update {
+        alle.push(Retained::into_super(if *a < 1.0 { fortschritt(mtm, &format!("Vellum {v} wird geladen"), &format!("{:.0} %", a * 100.0), *a) } else { fortschritt(mtm, &format!("Vellum {v} wird geprüft"), "Geladen", 1.0) }));
+    }
+    for (name, ganz, anteil) in [("Schnelles Modell", "632 MB", s.laedt_modell), ("Genaues Modell", "1,7 GB", s.laedt_genaues_modell)] {
+        alle.extend(anteil.map(|a| Retained::into_super(fortschritt(mtm, name, &format!("{:.0} % von {ganz}", a * 100.0), a))));
+    }
+    let mut dazu = |titel: &str, satz: Option<&str>| alle.push(Retained::into_super(hinweis(mtm, titel, satz, None, breit)));
     for t in [&s.meldung, &s.lage.hinweis].into_iter().flatten() {
-        dazu(t, None, None);
+        dazu(t, None);
     }
     alle
 }
@@ -171,7 +178,12 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, g
         oben.extend(pegel(mtm, s, 96.0, 24.0).filter(|_| !gross).map(Retained::into_super));
     } else if !s.lage.text.is_empty() {
         let (tun, inhalt) = (tun.clone(), s.lage.text.clone());
-        let k = knopf(mtm, h, "Kopieren", move || tun(Aktion::Kopieren(inhalt.clone())));
+        let k = knopf(mtm, h, "Kopieren", || {});
+        let da = k.clone();
+        h.verbinden(&k, move |_| {
+            tun(Aktion::Kopieren(inhalt.clone()));
+            bestaetigen(&da, "Kopiert");
+        });
         k.setControlSize(NSControlSize::Small);
         oben.push(Retained::into_super(Retained::into_super(k)));
     }
@@ -310,6 +322,7 @@ fn uebersicht(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retain
     menue.push(zeile("Vellum öffnen", "macwindow", Aktion::Seite(Seite::Uebersicht)));
     menue.push(zeile("Verlauf …", "clock.arrow.circlepath", Aktion::Seite(Seite::Verlauf)));
     menue.push(zeile("Einstellungen …", "gearshape", Aktion::Seite(Seite::Allgemein)));
+    menue.push(zeile("Nach Updates suchen …", "arrow.triangle.2.circlepath", Aktion::UpdateSuchen));
     menue.push(zeile("Vellum beenden", "power", Aktion::Beenden));
     let menue: Vec<&NSView> = menue.iter().map(|v| &***v).collect();
     let menue = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&volle_spalte(mtm, &menue, 0.0), 5.0, 5.0, 4.0);

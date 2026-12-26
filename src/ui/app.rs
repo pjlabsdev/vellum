@@ -2,7 +2,7 @@
 use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
-use super::{Aktion, Modell, Seite, Stand, Tun, popover};
+use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::leistung::{self, Messer};
@@ -35,6 +35,7 @@ mod update;
 mod woerterbuch;
 
 pub use start::starten;
+pub(super) use update::FREIGABEN;
 
 pub const KENNUNG: &str = "de.pjlabs.vellum2";
 
@@ -110,6 +111,7 @@ pub struct Haupt {
     bereit: RefCell<Option<tausch::Bereit>>,
     /// Wann GitHub zuletzt geantwortet hat.
     nachgesehen: Cell<f64>,
+    geloescht: RefCell<Option<Geloescht>>,
     horcher: RefCell<Option<Retained<AnyObject>>>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
     takt: RefCell<Option<Retained<NSTimer>>>,
@@ -154,6 +156,8 @@ impl Haupt {
             proben: self.messer.borrow().proben.clone(),
             modelle: [&leistung::SCHNELL, &leistung::GENAU].map(leistung::Modellstand::lage),
             update: self.update.borrow().clone(),
+            nachgesehen: self.nachgesehen.get(),
+            geloescht: self.geloescht.borrow().clone(),
             meldung: self.meldung.borrow().clone(),
             e,
         }
@@ -219,6 +223,7 @@ impl Haupt {
         self.popover_schliessen();
         if self.seite.replace(seite) != seite {
             self.meldung.take();
+            self.geloescht.take();
             // Die Zeile dafür ist weg, und der Horcher verschluckte sonst jede Taste, auch in der Suche.
             self.kombination_abbrechen();
         }
@@ -233,6 +238,9 @@ impl Haupt {
         }
         f.fenster.makeKeyAndOrderFront(None);
         app.activate();
+        if seite == Seite::Allgemein {
+            self.updates_gezeigt();
+        }
     }
 
     /// Ein Diktat war gewünscht, aber das schnelle Modell ist nicht da. Die Übersicht sagt es und bietet das Laden an.
@@ -259,6 +267,7 @@ impl Haupt {
         }
         self.suche.take();
         self.gelesen.take();
+        self.geloescht.take();
         self.kombination_abbrechen();
         self.dock_richten();
     }

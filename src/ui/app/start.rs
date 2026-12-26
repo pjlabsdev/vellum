@@ -98,6 +98,7 @@ fn aufbauen(mtm: MainThreadMarker) {
         fund: Default::default(),
         bereit: Default::default(),
         nachgesehen: Cell::new(0.0),
+        geloescht: Default::default(),
         horcher: Default::default(),
         klicks: Default::default(),
         takt: Default::default(),

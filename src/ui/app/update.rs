@@ -10,7 +10,11 @@ const TAKT: f64 = 3_600.0;
 const ANFANG: f64 = 120.0;
 /// So lange müssen Tastatur und Maus ruhen, bevor Vellum sich ungefragt neu startet.
 const PAUSE: f64 = 180.0;
-const FREIGABEN: &str = "Diese App hast du selbst gebaut, GitHub signiert anders. macOS fragt danach einmal neu nach Mikrofon und Schreiben.";
+/// Kürzer wäre die Suche nur ein Flackern, und niemand sähe, dass gesucht wurde.
+const SUCHE_ZEIGEN: Duration = Duration::from_millis(900);
+/// Ist die letzte Antwort älter, sucht Vellum beim Öffnen der Seite mit den Updates gleich selbst.
+const FRISCH: f64 = 3_600.0;
+pub(crate) const FREIGABEN: &str = "Diese App hast du selbst gebaut, GitHub signiert anders. macOS fragt danach einmal neu nach Mikrofon und Schreiben.";
 
 /// Wie die App nach einem Update gestartet wurde.
 #[derive(Clone, Copy, PartialEq)]
@@ -29,7 +33,7 @@ impl Haupt {
             ["--nach-update", art] => {
                 // Erst wenn die neue Fassung ein paar Sekunden läuft, ist die alte entbehrlich.
                 spaeter(5.0, || _ = std::thread::spawn(tausch::aufraeumen));
-                self.update.replace(Update::Aktuell);
+                self.update.replace(Update::Erneuert);
                 Some(if art == "still" { Start::Still } else { Start::Offen })
             }
             ["--update-gescheitert", v] => {
@@ -53,7 +57,7 @@ impl Haupt {
     }
 
     fn update_melden(&'static self, u: Update) {
-        if let Update::Fehler(f) = &u {
+        if let Update::Fehler(f) | Update::OhneAntwort(f) = &u {
             eprintln!("Update: {f}");
         }
         self.update.replace(u);
@@ -67,6 +71,14 @@ impl Haupt {
         }
     }
 
+    /// Die Seite mit den Updates geht auf: Wie in den Systemeinstellungen soll dort ein frischer Stand stehen.
+    pub(super) fn updates_gezeigt(&'static self) {
+        let ruht = matches!(*self.update.borrow(), Update::Ruhe | Update::Aktuell | Update::Kommt(_) | Update::OhneAntwort(_));
+        if ruht && self.e.borrow().updates && !(0.0..FRISCH).contains(&(jetzt() - self.nachgesehen.get())) {
+            self.update_suchen(true);
+        }
+    }
+
     /// `gefragt`: Jemand hat geklickt und will auch wissen, dass es nichts Neues gibt.
     pub(super) fn update_suchen(&'static self, gefragt: bool) {
         if matches!(*self.update.borrow(), Update::Sucht | Update::Laedt(..) | Update::Bereit(_)) {
@@ -75,17 +87,21 @@ impl Haupt {
         let vorher = self.update.borrow().clone();
         self.update_melden(Update::Sucht);
         std::thread::spawn(move || {
+            let seit = Instant::now();
             let r = tausch::nachsehen(&ordner());
             let eigen = matches!(r, Ok(Fund::Neu(_))) && tausch::gleiche_signatur();
+            if gefragt {
+                std::thread::sleep(SUCHE_ZEIGEN.saturating_sub(seit.elapsed()));
+            }
             haupt(move |h| {
                 if matches!(r, Ok(Fund::Nichts | Fund::Neu(_))) {
                     h.nachgesehen.set(jetzt());
                 }
                 match r.clone() {
                     Ok(Fund::Neu(f)) => h.update_gefunden(f, eigen),
-                    Ok(Fund::Nichts) if gefragt => h.update_melden(Update::Aktuell),
+                    Ok(Fund::Nichts) if gefragt || vorher != Update::Erneuert => h.update_melden(Update::Aktuell),
                     Ok(Fund::Kommt(v)) if gefragt => h.update_melden(Update::Kommt(v)),
-                    Err(f) if gefragt => h.update_melden(Update::Fehler(f)),
+                    Err(f) if gefragt => h.update_melden(Update::OhneAntwort(f)),
                     // Eine ungefragte Suche ohne Fund ändert nichts an dem, was dasteht.
                     _ => h.update_melden(vorher.clone()),
                 }
