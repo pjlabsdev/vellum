@@ -491,13 +491,15 @@ impl Zielfeld for FremdesFeld {
     }
 
     fn umbruch_loeschen(&mut self, mal: usize, soll: &Stand) -> Result<(), String> {
+        let vorher = self.lesen().ok_or("Fokus gewechselt")?.text.len();
         for _ in 0..mal {
             if !self.noch_da() {
                 return Err("Fokus gewechselt".into());
             }
             taste(self.pid, RUECKSCHRITT, CGEventFlags(0))?;
         }
-        self.warten_bis(1000, |da| da == soll)
+        // Ein frei gestalteter Editor behält einen Umbruch hinter der Schreibmarke zurück und meldet `soll` darum nie genau.
+        self.warten_bis(1000, |da| da == soll || (da.ab, da.laenge) == (soll.ab, 0) && da.text.len() + mal <= vorher)
     }
 
     fn schreiben(&mut self, text: &str, soll: &Stand) -> Result<(), String> {
