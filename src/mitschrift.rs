@@ -98,9 +98,9 @@ impl Mitschrift {
             (Some((_, t)), Some(s)) => {
                 let t = anstuecken(t, &self.rest, self.fest.split_whitespace().count());
                 self.haengt = t.is_none();
-                t.and_then(|t| s.bestaetigen(2, 0).neu(&t, frisch, vorn))
+                t.and_then(|t| s.bestaetigen(2).neu(&t, frisch, vorn))
             }
-            (None, Some(s)) => s.bestaetigen(2, 2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
+            (None, Some(s)) => s.bestaetigen(2).neu(&verbinden(&self.fest, &self.rest), frisch, vorn),
             _ => self.stabil.neu(&self.rest, frisch, vorn).map(|t| verbinden(&self.fest, &t)),
         };
         self.zeigen(neu)
@@ -111,7 +111,7 @@ impl Mitschrift {
         if bis <= self.bis {
             return None;
         }
-        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1, 2).neu(&text, 0, vorn);
+        let neu = self.genau.get_or_insert_with(|| Stabil::genau(&self.gezeigt)).bestaetigen(1).neu(&text, 0, vorn);
         self.haengt = false;
         self.mitgehoert = Some((bis, text));
         self.zeigen(neu)
