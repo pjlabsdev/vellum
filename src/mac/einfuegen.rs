@@ -22,7 +22,7 @@ const LINKS: u16 = 123;
 const RECHTS: u16 = 124;
 /// So lange darf ein Webeditor beim Markieren stillstehen.
 const STOCKEN: Duration = Duration::from_millis(600);
-/// Steht die Schreibmarke so lange still, ist sie angekommen.
+/// So lange darf ein Webeditor brauchen, bis sich die Schreibmarke überhaupt bewegt.
 const SPRINGEN: Duration = Duration::from_millis(250);
 pub(super) const RUECKSCHRITT: u16 = 51;
 pub(super) const ZEILENSCHALTER: u16 = 36;

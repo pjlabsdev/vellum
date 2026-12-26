@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 /// So viele Tasten gehen auf einmal hinaus.
 const STOSS: usize = 100;
 
+/// Bewegt sich die Schreibmarke so lange nicht mehr, sind vermutlich alle Tasten angekommen. Chrome zeigt eine neue Stelle je Bildwechsel.
+const STILL: Duration = Duration::from_millis(40);
+
 pub trait Tastatur {
     /// Drückt so oft Umschalt und Pfeil links.
     fn druecken(&mut self, mal: usize) -> bool;
@@ -57,8 +60,8 @@ pub trait Marke {
     fn warten(&mut self);
 }
 
-/// Wo die Schreibmarke auf dem Weg von `von` nach `nach` nach jedem Sprung steht. macOS springt nach links vor ein Wort und nach rechts dahinter,
-/// Satzzeichen und Leerzeichen zählen nicht als Wort.
+/// Wo die Schreibmarke auf dem Weg von `von` nach `nach` nach jedem Sprung steht. Chrome springt nach links vor ein Wort und nach rechts dahinter,
+/// ein Satzzeichen zählt als eigenes.
 fn spruenge(text: &[u16], von: usize, nach: usize) -> Vec<usize> {
     let wort = |i: usize| char::from_u32(text[i].into()).is_some_and(char::is_alphanumeric);
     // „0,190“ und „geht's“ sind je ein Wort.
@@ -66,12 +69,12 @@ fn spruenge(text: &[u16], von: usize, nach: usize) -> Vec<usize> {
     let (mut i, mut stellen) = (von, Vec::new());
     loop {
         if nach < von {
-            while i > nach && !wort(i - 1) { i -= 1 }
-            while i > nach && innen(i - 1) { i -= 1 }
+            while i > nach && text[i - 1] == 0x20 { i -= 1 }
+            if i > nach && !innen(i - 1) { i -= 1 } else { while i > nach && innen(i - 1) { i -= 1 } }
             if i <= nach { return stellen }
         } else {
-            while i < nach && !wort(i) { i += 1 }
-            while i < nach && innen(i) { i += 1 }
+            while i < nach && text[i] == 0x20 { i += 1 }
+            if i < nach && !innen(i) { i += 1 } else { while i < nach && innen(i) { i += 1 } }
             if i >= nach { return stellen }
         }
         stellen.push(i);
@@ -80,6 +83,7 @@ fn spruenge(text: &[u16], von: usize, nach: usize) -> Vec<usize> {
 
 /// Bringt die Schreibmarke nach `nach`: Wort für Wort bis kurz davor, dann Zeichen für Zeichen. Der letzte Schritt ist immer ein einzelner.
 /// Steht sie danach genau richtig, sind alle Tasten davor angekommen. Zählt der Editor Wörter anders, geht der Rest in einzelnen Schritten.
+/// `geduld`: So lange darf sie anfangs stillstehen.
 pub fn gehen(m: &mut impl Marke, text: &[u16], nach: usize, geduld: Duration) -> bool {
     let Some(mut da) = m.stelle() else { return false };
     if nach > text.len() || da > text.len() || !einfach(&text[da.min(nach)..da.max(nach)]) {
@@ -95,11 +99,12 @@ pub fn gehen(m: &mut impl Marke, text: &[u16], nach: usize, geduld: Duration) ->
         if !s.is_empty() && !m.ruecken(links, true, s.len()) || !m.ruecken(links, false, rest) {
             return false;
         }
-        let mut seit = Instant::now();
-        while da != nach && seit.elapsed() < geduld {
+        let (mut seit, mut still) = (Instant::now(), geduld);
+        // Beim Nachbessern könnte sie an der richtigen Stelle nur vorbeikommen.
+        while seit.elapsed() < if da != nach { still } else if runde > 0 { STILL } else { Duration::ZERO } {
             m.warten();
             match m.stelle() {
-                Some(n) if n != da => (da, seit) = (n, Instant::now()),
+                Some(n) if n != da => (da, seit, still) = (n, Instant::now(), STILL),
                 Some(_) => {}
                 None => return false,
             }
@@ -112,7 +117,7 @@ pub fn gehen(m: &mut impl Marke, text: &[u16], nach: usize, geduld: Duration) ->
 mod tests {
     use super::*;
 
-    /// Führt Tasten nach und nach aus und springt wie macOS. `eigen`: Dieser Editor hält auch bei jedem Komma.
+    /// Führt Tasten nach und nach aus und springt wie Chrome. `eigen`: Dieser Editor übergeht Satzzeichen.
     struct Springer {
         text: Vec<u16>,
         da: usize,
@@ -129,16 +134,17 @@ mod tests {
 
         fn eine(&mut self) {
             let Some((links, wort)) = self.offen.pop_front() else { return };
-            let ist = |c: u16| char::from_u32(c.into()).unwrap().is_alphanumeric() || self.eigen && c == 0x2C;
+            let ist = |c: u16| char::from_u32(c.into()).unwrap().is_alphanumeric();
+            let leer = |c: u16| c == 0x20 || self.eigen && !ist(c);
             let (mut i, n) = (self.da, self.text.len());
             if !wort {
                 i = if links { i.saturating_sub(1) } else { (i + 1).min(n) };
             } else if links {
-                while i > 0 && !ist(self.text[i - 1]) { i -= 1 }
-                while i > 0 && ist(self.text[i - 1]) { i -= 1 }
+                while i > 0 && leer(self.text[i - 1]) { i -= 1 }
+                if i > 0 && !ist(self.text[i - 1]) { i -= 1 } else { while i > 0 && ist(self.text[i - 1]) { i -= 1 } }
             } else {
-                while i < n && !ist(self.text[i]) { i += 1 }
-                while i < n && ist(self.text[i]) { i += 1 }
+                while i < n && leer(self.text[i]) { i += 1 }
+                if i < n && !ist(self.text[i]) { i += 1 } else { while i < n && ist(self.text[i]) { i += 1 } }
             }
             self.da = i;
         }
@@ -176,10 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn kennt_die_wortgrenzen_von_macos() {
+    fn kennt_die_wortgrenzen_von_chrome() {
         let t: Vec<u16> = "Es sind 0,190 m, geht's?".encode_utf16().collect();
-        assert_eq!(spruenge(&t, t.len(), 0), [17, 14, 8, 3]);
-        assert_eq!(spruenge(&t, 0, t.len()), [2, 7, 13, 15, 23]);
+        assert_eq!(spruenge(&t, t.len(), 0), [23, 17, 15, 14, 8, 3]);
+        assert_eq!(spruenge(&t, 0, t.len()), [2, 7, 13, 15, 16, 23]);
     }
 
     /// Führt Tasten erst nach und nach aus. Alle `stockt` Zeichen steht er eine Weile.
