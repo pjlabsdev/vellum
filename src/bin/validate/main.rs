@@ -161,6 +161,8 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("word") if a.len() == 2 => a[1].parse().map_err(|_| "Prozessnummer fehlt".to_string()).and_then(vellum::mac::word::probe),
         #[cfg(target_os = "macos")]
+        Some("anzeige") => vellum::ui::film::messen(),
+        #[cfg(target_os = "macos")]
         Some("film") if a.len() == 2 => vellum::ui::film::drehen(Path::new(&a[1]), Default::default()),
         #[cfg(target_os = "macos")]
         Some("film") if a.len() == 3 => match vellum::einstellungen::Form::ALLE.into_iter().find(|f| format!("{f:?}").eq_ignore_ascii_case(&a[2])) {

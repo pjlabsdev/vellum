@@ -19,6 +19,33 @@ const FOLGE: [&[(Bild, f64)]; 2] = [
     &[(Bild::Hinweis, 1.4)],
 ];
 
+/// Rechenzeit und Energie je Bild, ohne etwas zu zeigen oder zu schreiben.
+pub fn messen() -> Result<(), String> {
+    use objc2_app_kit::NSView;
+    let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
+    NSApplication::sharedApplication(mtm);
+    for form in Form::ALLE {
+        let buehne = Buehne::neu(mtm);
+        buehne.formen(form);
+        buehne.wechseln(Bild::Hoert);
+        let v: &NSView = &buehne;
+        v.setFrameSize(NSSize::new(form.breit() * 2.0, HOCH * 2.0));
+        let b = v.bitmapImageRepForCachingDisplayInRect(v.bounds()).ok_or("kein Bildspeicher")?;
+        for malen in [false, true] {
+            let vor = crate::leistung::verbrauch().ok_or("kein Verbrauch")?;
+            for i in 0..1200 {
+                buehne.weiter(1.0 / JE_SEKUNDE, stimme(f64::from(i) / JE_SEKUNDE));
+                if malen {
+                    v.cacheDisplayInRect_toBitmapImageRep(v.bounds(), &b);
+                }
+            }
+            let v = crate::leistung::verbrauch().ok_or("kein Verbrauch")?.seit(vor);
+            println!("{form:?} malen {malen}: {:.1} ms je Sekunde Anzeige, {:?} J in 20 s", v.rechenzeit * 1000.0 / 20.0, v.joule);
+        }
+    }
+    Ok(())
+}
+
 /// Schreibt `NNNN.png` und je Bild eine Zeile mit Zustand, Breite, Deckkraft und Höhe nach `bilder.txt`.
 pub fn drehen(ordner: &Path, form: Form) -> Result<(), String> {
     let mtm = MainThreadMarker::new().ok_or("nur auf dem Hauptfaden")?;
