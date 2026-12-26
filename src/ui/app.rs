@@ -2,7 +2,7 @@
 use super::bausteine::{Halter, bild, ns};
 use super::hud::{Bild, Hud};
 use super::fenster::Fenster;
-use super::{Aktion, Modell, Seite, Stand, Tun, popover};
+use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::leistung::{self, Messer};
@@ -35,6 +35,7 @@ mod update;
 mod woerterbuch;
 
 pub use start::starten;
+pub(super) use update::FREIGABEN;
 
 pub const KENNUNG: &str = "de.pjlabs.vellum2";
 
@@ -110,6 +111,10 @@ pub struct Haupt {
     bereit: RefCell<Option<tausch::Bereit>>,
     /// Wann GitHub zuletzt geantwortet hat.
     nachgesehen: Cell<f64>,
+    updatefenster: OnceCell<super::updatefenster::Updatefenster>,
+    /// Text zum gefundenen Release.
+    notizen: RefCell<String>,
+    geloescht: RefCell<Option<Geloescht>>,
     horcher: RefCell<Option<Retained<AnyObject>>>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
     takt: RefCell<Option<Retained<NSTimer>>>,
@@ -154,6 +159,8 @@ impl Haupt {
             proben: self.messer.borrow().proben.clone(),
             modelle: [&leistung::SCHNELL, &leistung::GENAU].map(leistung::Modellstand::lage),
             update: self.update.borrow().clone(),
+            nachgesehen: self.nachgesehen.get(),
+            geloescht: self.geloescht.borrow().clone(),
             meldung: self.meldung.borrow().clone(),
             e,
         }
@@ -198,6 +205,7 @@ impl Haupt {
             self.pop_inhalt.setView(&NSView::new(self.mtm));
             self.pop_halter.take();
         }
+        self.updatefenster_nachziehen();
         // Den ganzen Stand zu erfragen, kostet 6 ms. Beim Mitschreiben geschieht das zwölfmal je Sekunde, und die Anzeige ruckelte.
         let fenster = self.fenster.get().filter(|_| self.fenster_offen.get());
         if !self.pop.isShown() && fenster.is_none() {
@@ -219,6 +227,7 @@ impl Haupt {
         self.popover_schliessen();
         if self.seite.replace(seite) != seite {
             self.meldung.take();
+            self.geloescht.take();
             // Die Zeile dafür ist weg, und der Horcher verschluckte sonst jede Taste, auch in der Suche.
             self.kombination_abbrechen();
         }
@@ -259,6 +268,7 @@ impl Haupt {
         }
         self.suche.take();
         self.gelesen.take();
+        self.geloescht.take();
         self.kombination_abbrechen();
         self.dock_richten();
     }

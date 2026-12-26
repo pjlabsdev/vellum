@@ -33,7 +33,7 @@ After the accurate model is loaded, macOS prepares it once for the Mac it runs o
 
 ## Updates
 
-Once a day Vellum asks GitHub for the latest release. A newer version is downloaded, checked (SHA-256, the fixed signature in `mac/Signatur.txt`, version, required macOS) and swapped in during a pause: no dictation, no open Vellum window, and no keyboard or mouse input for three minutes. If the new version does not start, the previous one comes back. The request contains nothing about you or your dictations. Under "Allgemein" you can switch this off or check by hand.
+Once a day Vellum asks GitHub for the latest release. If there is a newer one, the "Updates" window opens and shows what is new, without taking the keyboard away from the app you are typing in and never during a dictation. Nothing is downloaded or restarted until you click: "Jetzt aktualisieren" downloads the new version and checks it (SHA-256, the fixed signature in `mac/Signatur.txt`, version, required macOS), "Jetzt neu starten" swaps it in. If the new version does not start, the previous one comes back. The request contains nothing about you or your dictations. "Nach Updates suchen …" in the menus checks by hand; the daily check can be switched off in the same window or under "Allgemein".
 
 ## Build
 
@@ -45,7 +45,7 @@ scripts/paket.sh NAME     # the same as a .dmg, signed with the certificate NAME
 
 `scripts/hole_daten.sh` fetches the models and the FLEURS German test set into `daten.nosync/` for development. Create that folder first.
 
-GitHub Actions tests every change and builds the app (`.github/workflows/paket.yml`). Publishing a release attaches `Vellum.dmg` to it. Releases are signed with a fixed self-signed certificate, so macOS keeps the permissions across updates.
+GitHub Actions tests every change and builds the app (`.github/workflows/paket.yml`). A tag `v1.2.3`, or a release published with one, builds that version and attaches `Vellum.dmg` and `SHA256SUMS.txt` to the release. Releases are signed with a fixed self-signed certificate, so macOS keeps the permissions across updates.
 
 ## Layout
 

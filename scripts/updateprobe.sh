@@ -31,7 +31,10 @@ trap ende EXIT
   printf 'identifier "%s" and certificate leaf = H"%s"' $KENNUNG $H > mac/Signatur.txt
   sed -i '' "s#https://api.github.com/repos/pjlabsdev/vellum/releases/latest#http://127.0.0.1:$PORT/latest#" src/mac/tausch.rs
   sed -i '' "s#https://github.com/{repo}/releases/download/{}/{PAKET}\", r.tag_name#http://127.0.0.1:$PORT/{}/{PAKET}?{repo}\", r.tag_name#" src/update.rs
-  sed -i '' -e 's/^const ANFANG: f64 = .*/const ANFANG: f64 = 3.0;/' -e 's/^const PAUSE: f64 = .*/const PAUSE: f64 = 0.0;/' src/ui/app/update.rs
+  sed -i '' -e 's/^const ANFANG: f64 = .*/const ANFANG: f64 = 3.0;/' src/ui/app/update.rs
+  # Vellum lädt und startet nur nach einem Klick. Hier klickt die Probe, und das Fenster „Updates“ bleibt zu.
+  sed -i '' -e 's#// Updateprobe: Klick auf „Jetzt aktualisieren“.#self.update_einsetzen();#' -e 's#// Updateprobe: Klick auf „Jetzt neu starten“.#h.update_einsetzen();#' -e "s/fn updates_zeigen(&'static self, leise: bool) {/&  if !leise || leise { return; }/" src/ui/app/update.rs
+  [[ $(grep -c '^ *\(self\|h\).update_einsetzen();$' src/ui/app/update.rs) == 2 ]] || { echo "Die Stellen für die Klicks fehlen"; exit 1; }
   sed -i '' -e "s#de.pjlabs.vellum2<#$KENNUNG<#" -e 's#^</dict>#<key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict></dict>#' mac/Info.plist
 )
 # bauen VERSION SCHLUESSEL ZIEL [kaputt]

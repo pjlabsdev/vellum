@@ -12,9 +12,10 @@ impl Haupt {
             ("Vellum öffnen", "", Aktion::Seite(Seite::Uebersicht)),
             ("Verlauf …", "", Aktion::Seite(Seite::Verlauf)),
             ("Einstellungen …", ",", Aktion::Seite(Seite::Allgemein)),
+            ("Nach Updates suchen …", "", Aktion::UpdateSuchen),
             ("", "", Aktion::Beenden),
             ("Vellum beenden", "q", Aktion::Beenden),
-        ].into_iter().take(if dock { 5 } else { 7 }) {
+        ].into_iter().take(if dock { 6 } else { 8 }) {
             if name.is_empty() {
                 m.addItem(&NSMenuItem::separatorItem(self.mtm));
             } else {

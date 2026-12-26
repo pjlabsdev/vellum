@@ -5,6 +5,8 @@ use serde::Deserialize;
 const PAKET: &str = "Vellum.dmg";
 /// Größer ist kein Vellum; die Modelle stecken nicht darin.
 const HOECHSTENS: u64 = 500 << 20;
+/// So viele Zeichen des Textes zum Release kommen höchstens in das Fenster.
+const NOTIZEN: usize = 8_000;
 
 /// „v2.8.0“ oder „2.8.0“. Alles andere ist keine Version von Vellum.
 pub fn version(t: &str) -> Option<[u32; 3]> {
@@ -26,6 +28,8 @@ pub struct Fassung {
     pub adresse: String,
     pub groesse: u64,
     pub summe: String,
+    /// Was zum Release geschrieben steht.
+    pub notizen: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -40,6 +44,8 @@ pub enum Fund {
 #[derive(Deserialize)]
 struct Release {
     tag_name: String,
+    #[serde(default)]
+    body: Option<String>,
     #[serde(default)]
     assets: Vec<Anhang>,
 }
@@ -64,7 +70,7 @@ pub fn lesen(antwort: &[u8], repo: &str, jetzt: &str) -> Result<Fund, String> {
     Ok(match da {
         None => Fund::Kommt(version),
         // Der Tag besteht nur aus Ziffern und Punkten, die Adresse führt also immer in dieses Repository.
-        Some((groesse, summe)) => Fund::Neu(Fassung { version, adresse: format!("https://github.com/{repo}/releases/download/{}/{PAKET}", r.tag_name), groesse, summe }),
+        Some((groesse, summe)) => Fund::Neu(Fassung { version, adresse: format!("https://github.com/{repo}/releases/download/{}/{PAKET}", r.tag_name), groesse, summe, notizen: r.body.unwrap_or_default().chars().take(NOTIZEN).collect() }),
     })
 }
 
@@ -74,15 +80,22 @@ pub enum Update {
     #[default]
     Ruhe,
     Sucht,
-    /// Eben gesucht, nichts Neueres gefunden.
+    /// Gesucht, nichts Neueres gefunden.
     Aktuell,
+    /// Die Suche selbst ging schief, etwa ohne Netz.
+    OhneAntwort(String),
     /// Das Release gibt es, die App dazu noch nicht.
     Kommt(String),
     /// Wartet auf den Klick. Dazu ein Satz, was er bewirkt.
     Neu(String, String),
+    /// Anteil von 0 bis 1. Bei 1 ist alles da und wird geprüft.
     Laedt(String, f64),
-    /// Geprüft und bereitgelegt, wartet auf eine Pause.
+    /// Geprüft und bereitgelegt, wartet auf den Klick zum Neustart.
     Bereit(String),
+    /// Der Klick ist da, aber ein Diktat oder ein Download läuft noch.
+    Wartet(String),
+    /// Diese Fassung läuft seit dem Neustart.
+    Erneuert,
     Fehler(String),
 }
 
@@ -127,10 +140,10 @@ mod tests {
     #[test]
     fn auskunft_von_github() {
         let s = "AB".repeat(32);
-        let antwort = |tag: &str, name: &str, state: &str, digest: &str| format!(r#"{{"tag_name":"{tag}","html_url":"x","assets":[{{"name":"SHA256SUMS.txt","state":"uploaded","size":77,"digest":null}},{{"name":"{name}","state":"{state}","size":1500000,"digest":{digest}}}]}}"#);
+        let antwort = |tag: &str, name: &str, state: &str, digest: &str| format!(r#"{{"tag_name":"{tag}","body":"- Neu","html_url":"x","assets":[{{"name":"SHA256SUMS.txt","state":"uploaded","size":77,"digest":null}},{{"name":"{name}","state":"{state}","size":1500000,"digest":{digest}}}]}}"#);
         let fund = |t: &str| lesen(t.as_bytes(), "a/b", "2.7.2").unwrap();
         let gut = format!("\"sha256:{s}\"");
-        let neu = Fassung { version: "2.8.0".into(), adresse: "https://github.com/a/b/releases/download/v2.8.0/Vellum.dmg".into(), groesse: 1_500_000, summe: s.to_lowercase() };
+        let neu = Fassung { version: "2.8.0".into(), adresse: "https://github.com/a/b/releases/download/v2.8.0/Vellum.dmg".into(), groesse: 1_500_000, summe: s.to_lowercase(), notizen: "- Neu".into() };
         assert_eq!(fund(&antwort("v2.8.0", PAKET, "uploaded", &gut)), Fund::Neu(neu));
         for alt in ["v2.7.2", "v2.7.1", "nightly", "v2.8.0/../../x"] {
             assert_eq!(fund(&antwort(alt, PAKET, "uploaded", &gut)), Fund::Nichts);

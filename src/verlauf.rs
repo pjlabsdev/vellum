@@ -116,6 +116,16 @@ impl Verlauf {
         self.schreiben(&alle)
     }
 
+    /// Stellt einen gelöschten Eintrag an seinen alten Platz zurück.
+    pub fn zurueckholen(&self, e: Eintrag, jetzt: f64) -> Result<(), String> {
+        let _allein = allein();
+        let mut alle = self.lesen(jetzt)?;
+        if alle.iter().all(|a| a.id != e.id) {
+            alle.insert(alle.partition_point(|a| a.zeit <= e.zeit), e);
+        }
+        self.schreiben(&alle)
+    }
+
     pub fn alles_loeschen(&self) -> Result<(), String> {
         let _allein = allein();
         for p in [&self.datei, &self.schluessel] {
@@ -158,6 +168,19 @@ mod tests {
         assert!(v.laden(31.0 * tag).unwrap().is_empty());
         v.alles_loeschen().unwrap();
         assert!(!o.join("verlauf.bin").exists() && !o.join("verlauf.key").exists());
+    }
+
+    #[test]
+    fn geloeschtes_kommt_an_seinen_platz_zurueck() {
+        let o = dateien::testordner("verlauf-zurueck");
+        let v = Verlauf::neu(&o, 0);
+        ["a", "b", "c"].iter().zip([1.0, 2.0, 3.0]).for_each(|(t, z)| v.anfuegen(t, z).unwrap());
+        let b = v.laden(4.0).unwrap()[1].clone();
+        v.loeschen(&b.id, 4.0).unwrap();
+        v.zurueckholen(b.clone(), 4.0).unwrap();
+        // Ein zweiter Klick verdoppelt nichts.
+        v.zurueckholen(b, 4.0).unwrap();
+        assert_eq!(v.laden(4.0).unwrap().iter().map(|e| e.text.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
     }
 
     #[test]

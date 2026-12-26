@@ -1,12 +1,12 @@
-# Prüft jede Änderung und baut die App. Sobald ein Release veröffentlicht wird, hängt derselbe Ablauf die fertige Vellum.dmg daran.
+# Prüft jede Änderung und baut die App. Ein Tag „v1.2.3“ macht daraus ein Release, so wie bei Mindfrei: Derselbe Ablauf hängt die fertige
+# Vellum.dmg daran. Wer bei GitHub ein Release veröffentlicht, legt damit den Tag an. Kommt der Tag allein, entsteht das Release erst nach dem Bau.
 # Der Name trägt keine Version, darum zeigt https://github.com/pjlabsdev/vellum/releases/latest/download/Vellum.dmg immer auf die neueste.
 name: Paket
 on:
   push:
     branches: [main]
+    tags: ["v*"]
   pull_request:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       tag:
@@ -15,11 +15,11 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: paket-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+  group: paket-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
-  TAG: ${{ github.event.release.tag_name || inputs.tag }}
-  FEST: ${{ github.event_name == 'release' || github.event_name == 'workflow_dispatch' }}
+  TAG: ${{ inputs.tag || (github.ref_type == 'tag' && github.ref_name || '') }}
+  FEST: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
 # Rust ist die Version, mit der Tempo und Genauigkeit gemessen sind. Eine neue erst nach neuer Messung.
 jobs:
   tests:
@@ -44,9 +44,14 @@ jobs:
       - uses: actions/checkout@v5
         with:
           ref: ${{ env.TAG || github.sha }}
-      - name: Version prüfen
+      # Es gilt die Nummer des Tags, auch wenn Cargo.toml noch eine andere nennt. Sonst fände die App das Release und lehnte das Paket ab.
+      - name: Version aus dem Tag
         if: env.TAG != ''
-        run: grep -qx "version = \"${TAG#v}\"" Cargo.toml || { echo "Cargo.toml nennt eine andere Version als $TAG"; exit 1; }
+        run: |
+          [[ $TAG =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "„$TAG“ ist keine Version, die Vellum versteht (v1.2.3)"; exit 1; }
+          V=${TAG#v}
+          perl -0pi -e "s/(name = \"vellum\"\nversion = \")[^\"]*/\${1}$V/" Cargo.toml Cargo.lock
+          for f in Cargo.toml Cargo.lock; do grep -A1 -x 'name = "vellum"' $f | grep -x "version = \"$V\""; done
       - uses: dtolnay/rust-toolchain@1.99.0
         with:
           targets: aarch64-apple-darwin
@@ -114,7 +119,10 @@ jobs:
         if: env.TAG != ''
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release upload "$TAG" target.nosync/Vellum.dmg target.nosync/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
+        run: |
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --title "Vellum ${TAG#v}" --generate-notes --repo "$GITHUB_REPOSITORY"
+          gh release upload "$TAG" target.nosync/Vellum.dmg target.nosync/SHA256SUMS.txt --clobber --repo "$GITHUB_REPOSITORY"
       - name: Schlüssel entfernen
         if: always()
         run: security delete-keychain "$RUNNER_TEMP/vellum.keychain-db" || true

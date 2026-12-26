@@ -98,6 +98,9 @@ fn aufbauen(mtm: MainThreadMarker) {
         fund: Default::default(),
         bereit: Default::default(),
         nachgesehen: Cell::new(0.0),
+        updatefenster: OnceCell::new(),
+        notizen: Default::default(),
+        geloescht: Default::default(),
         horcher: Default::default(),
         klicks: Default::default(),
         takt: Default::default(),
@@ -124,7 +127,7 @@ fn aufbauen(mtm: MainThreadMarker) {
     let fehlt = !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false);
     let nach_update = h.updates_starten();
     if nach_update == Some(update::Start::Offen) {
-        h.fenster_zeigen(Seite::Allgemein);
+        h.updates_zeigen(false);
     } else if fehlt || nach_update.is_none() && !bei_der_anmeldung() {
         h.fenster_zeigen(Seite::Uebersicht);
     }
