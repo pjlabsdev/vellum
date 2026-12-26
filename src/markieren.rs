@@ -26,23 +26,26 @@ fn einfach(u: u16) -> bool {
     matches!(u, 0x20..0x7F | 0xA1..0x300 | 0x2010..0x2028 | 0x20AC)
 }
 
-/// Wie viel nach jedem Sprung markiert ist, wenn schon die letzten `da` Zeichen markiert sind. Chrome springt vor das nächste Wort, ein
-/// Satzzeichen zählt als eigenes. Bis zum Anfang von `text` geht es nie.
+/// Wie viel nach jedem Sprung markiert ist, wenn schon die letzten `da` Zeichen markiert sind. Chrome springt vor das nächste Wort, eine
+/// Folge von Satzzeichen zählt als eines. Mit Chrome selbst verglichen am 26.12.2026, je Sprung, in Textfeld und Editor. Bis zum Anfang von `text` geht es nie.
 fn spruenge(text: &[u16], da: usize) -> Vec<usize> {
-    let wort = |i: usize| char::from_u32(text[i].into()).is_some_and(char::is_alphanumeric);
-    // „0,190“ und „geht's“ sind je ein Wort.
-    let innen = |i: usize| wort(i) || i > 0 && i + 1 < text.len() && matches!(text[i], 0x27 | 0x2C | 0x2E | 0x3A | 0x5F | 0x2019) && wort(i - 1) && wort(i + 1);
+    let zeichen = |i: usize| char::from_u32(text[i].into()).unwrap_or(' ');
+    let beiderseits = |i: usize, art: fn(char) -> bool| i > 0 && i + 1 < text.len() && art(zeichen(i - 1)) && art(zeichen(i + 1));
+    // „0,190“ und „geht's“ sind je ein Wort, „12:30“ und „pjlabs.dev“ nicht.
+    let innen = |i: usize| match zeichen(i) {
+        '_' => true,
+        '\'' | '’' => beiderseits(i, char::is_numeric) || beiderseits(i, char::is_alphabetic),
+        '.' | ',' | ';' => beiderseits(i, char::is_numeric),
+        c => c.is_alphanumeric(),
+    };
     let (mut i, mut aus) = (text.len() - da, Vec::new());
     while aus.len() < STOSS {
         while i > 0 && text[i - 1] == 0x20 {
             i -= 1;
         }
-        if i > 0 && !innen(i - 1) {
+        let wort = i > 0 && innen(i - 1);
+        while i > 0 && text[i - 1] != 0x20 && innen(i - 1) == wort {
             i -= 1;
-        } else {
-            while i > 0 && innen(i - 1) {
-                i -= 1;
-            }
         }
         if i == 0 || !text[i..text.len() - da].iter().all(|u| einfach(*u)) {
             break;
@@ -235,6 +238,8 @@ mod tests {
     fn kennt_die_wortgrenzen_von_chrome() {
         let t: Vec<u16> = "Es sind 0,190 m, geht's?".encode_utf16().collect();
         assert_eq!(spruenge(&t, 0), [1, 7, 9, 10, 16, 21]);
+        let t: Vec<u16> = "x um 12:30 bei pjlabs.dev, ja?? ".encode_utf16().collect();
+        assert_eq!(spruenge(&t, 0), [3, 5, 7, 10, 11, 17, 21, 24, 25, 27, 30]);
         assert_eq!(spruenge(&"a 👋 b c".encode_utf16().collect::<Vec<_>>(), 0), [1, 3]);
     }
 
