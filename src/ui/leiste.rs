@@ -60,7 +60,7 @@ static FUNDE: [Fund; 42] = [
     fund("Genaues Modell", Seite::Modelle, None, "cohere transcribe laden löschen speicherplatz"),
     fund("Beim Anmelden starten", Seite::Allgemein, Some("Start"), "autostart login"),
     fund("Immer im Dock zeigen", Seite::Allgemein, Some("Start"), "symbol icon"),
-    fund("Automatisch aktualisieren", Seite::Allgemein, Some("Updates"), "update erneuern github neue version"),
+    fund("Täglich nach Updates suchen", Seite::Allgemein, Some("Updates"), "automatisch aktualisieren update erneuern github neue version"),
     fund("Nach Updates suchen", Seite::Allgemein, Some("Updates"), "aktualisieren github neue version release"),
     fund("Mikrofon freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung datenschutz zugriff"),
     fund("Schreiben in Apps freigeben", Seite::Allgemein, Some("Freigaben"), "berechtigung bedienungshilfen einfügen zugriff"),

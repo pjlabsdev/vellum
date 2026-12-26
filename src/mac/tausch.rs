@@ -158,12 +158,12 @@ impl Bereit {
     }
 
     /// Tauscht die App und stellt den Neustart bereit. Danach muss sich dieses Programm beenden. Bei einem Fehler ist alles wie vorher.
-    pub fn einsetzen(&self, still: bool) -> Result<(), String> {
+    pub fn einsetzen(&self) -> Result<(), String> {
         self.tauschen()?;
         let mut b = Command::new("/bin/sh");
         b.args(["-c", NEUSTART, "vellum-neustart", &std::process::id().to_string()]);
         // Nach dem Tausch liegt die alte App dort, wo die neue lag.
-        b.args([&self.app, &self.neu]).args([&*self.version, if still { "still" } else { "offen" }]);
+        b.args([&self.app, &self.neu]).args([&*self.version, "offen"]);
         for (k, w) in std::env::vars_os().filter(|(k, _)| k == "HOME" || k.as_bytes().starts_with(b"VELLUM_")) {
             let mut angabe = k;
             angabe.push("=");

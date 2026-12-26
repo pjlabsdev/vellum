@@ -118,8 +118,8 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
         dazu("Vellum darf noch nicht schreiben", Some("Schalte „Vellum 2“ in der Liste ein, die sich gleich öffnet. Erst dann kommt der Text in deine Apps."), Some(("Systemeinstellungen öffnen", Aktion::Bedienungshilfen)));
     }
     if let Update::Neu(v, _) | Update::Bereit(v) = &s.update {
-        let satz = if let Update::Neu(_, satz) = &s.update { satz } else { "Es ist geladen und geprüft. Vellum startet dafür einmal neu." };
-        dazu(&format!("Vellum {v} ist da"), Some(satz), Some(("Aktualisieren", Aktion::UpdateEinsetzen)));
+        let (satz, k) = if let Update::Neu(..) = &s.update { ("Sieh dir an, was neu ist, und lade es mit einem Klick.", ("Ansehen …", Aktion::UpdateZeigen)) } else { ("Geladen und geprüft. Nach dem Neustart läuft die neue Version.", ("Jetzt neu starten", Aktion::UpdateEinsetzen)) };
+        dazu(&format!("Vellum {v} ist da"), Some(satz), Some(k));
     }
     if let Update::Laedt(v, a) = &s.update {
         alle.push(Retained::into_super(if *a < 1.0 { fortschritt(mtm, &format!("Vellum {v} wird geladen"), &format!("{:.0} %", a * 100.0), *a) } else { fortschritt(mtm, &format!("Vellum {v} wird geprüft"), "Geladen", 1.0) }));

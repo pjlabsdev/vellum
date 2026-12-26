@@ -16,6 +16,7 @@ pub mod platzprobe;
 pub mod popover;
 pub mod schau;
 pub mod seiten;
+pub mod updatefenster;
 
 use crate::einstellungen::{Form, Groesse, Modus};
 use crate::leistung::{Modelllage, Probe};
@@ -62,8 +63,11 @@ pub enum Aktion {
     Dock(bool),
     Entwickler(bool),
     Updates(bool),
+    /// Sucht und zeigt dabei das Fenster „Updates“.
     UpdateSuchen,
-    /// Lädt die gefundene Fassung oder setzt die bereitgelegte ein.
+    UpdateZeigen,
+    UpdateFensterZu,
+    /// Lädt die gefundene Fassung oder startet mit der bereitgelegten neu.
     UpdateEinsetzen,
     /// Öffnet im Browser, was in dieser Version neu ist.
     Neuigkeiten(String),

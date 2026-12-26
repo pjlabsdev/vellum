@@ -294,28 +294,13 @@ impl Fenster {
 
     /// Rollt zu dem Abschnitt, den die Suche in der Seitenleiste gefunden hat.
     fn springen(&self, seite: Seite) {
-        if let Some(name) = self.leiste.sprung(seite) {
-            self.rollen_zu(name, true);
-        }
-    }
-
-    /// Rollt zu einem Abschnitt, falls er gerade nicht zu sehen ist.
-    pub fn aufdecken(&self, abschnitt: &str) {
-        self.rollen_zu(abschnitt, false);
-    }
-
-    fn rollen_zu(&self, name: &str, immer: bool) {
+        let Some(name) = self.leiste.sprung(seite) else { return };
         let Some(spalte) = self.blatt.subviews().firstObject() else { return };
         let ziel = spalte.subviews().iter().find(|v| v.identifier().is_some_and(|i| *i == *ns(name)));
         let sicht = self.rollen.contentView();
         let oben = self.rollen.contentInsets().top;
         let unten = (self.blatt.frame().size.height - sicht.bounds().size.height).max(-oben);
         let y = ziel.map_or(-oben, |v| (v.convertRect_toView(v.bounds(), Some(&self.blatt)).origin.y - oben).min(unten));
-        // Unter der Überschrift soll auch die erste Zeile Platz haben.
-        let da = sicht.bounds();
-        if !immer && y >= da.origin.y && y + oben + 90.0 <= da.origin.y + da.size.height {
-            return;
-        }
         sicht.scrollToPoint(NSPoint::new(0.0, y));
         self.rollen.reflectScrolledClipView(&sicht);
     }
@@ -398,7 +383,7 @@ mod tests {
     #[test]
     fn jeder_schritt_des_updates_ist_zu_sehen() {
         let v = || String::from("3.0.0");
-        let schritte = [Update::Ruhe, Update::Sucht, Update::Aktuell, Update::OhneAntwort(v()), Update::Kommt(v()), Update::Neu(v(), v()), Update::Laedt(v(), 0.1), Update::Laedt(v(), 0.2), Update::Laedt(v(), 1.0), Update::Bereit(v()), Update::Erneuert, Update::Fehler(v())];
+        let schritte = [Update::Ruhe, Update::Sucht, Update::Aktuell, Update::OhneAntwort(v()), Update::Kommt(v()), Update::Neu(v(), v()), Update::Laedt(v(), 0.1), Update::Laedt(v(), 0.2), Update::Laedt(v(), 1.0), Update::Bereit(v()), Update::Wartet(v()), Update::Erneuert, Update::Fehler(v())];
         for seite in [Seite::Allgemein, Seite::Uebersicht] {
             let mut s = bilder::stand(Zustand::Bereit);
             s.seite = seite;

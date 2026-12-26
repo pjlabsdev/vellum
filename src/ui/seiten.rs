@@ -1,6 +1,7 @@
 //! Die Seiten des Hauptfensters. Sie füllen die Breite, die das Fenster lässt; Rahmen, Seitenleiste und Suche stehen in `fenster.rs`.
 use super::bausteine::*;
 use super::schau::Schau;
+use super::updatefenster::schritt;
 use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, leistung, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
@@ -205,7 +206,7 @@ fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     let nur_deutsch = |satz| if deutsch { satz } else { "Gibt es nur auf Deutsch" };
     let genau = ("checkmark.seal.fill", Farbe::Violett);
     let genau = match s.laedt_genaues_modell {
-        Some(a) => ladezeile(mtm, genau, "Genau hören", a, "1,7 GB"),
+        Some(a) => ladezeile(mtm, genau, "Genau hören", a, &format!("Das genaue Modell wird geladen, {:.0} % von 1,7 GB", a * 100.0)),
         None if s.genaues_modell => schalterzeile(mtm, h, tun, genau, ("Genau hören", "Am Ende hört ein zweites, größeres Modell noch einmal hin"), s.e.genau, Aktion::Genau),
         None => knopfzeile(mtm, h, tun, genau, ("Genau hören", "Braucht das genaue Modell, einmalig 1,7 GB"), "Laden", Aktion::GenauesModellHolen),
     };
@@ -309,7 +310,7 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
             mtm,
             &[
                 &update(mtm, h, s, tun),
-                &schalterzeile(mtm, h, tun, ("arrow.triangle.2.circlepath", Farbe::Tuerkis), ("Automatisch aktualisieren", "Sieht täglich bei GitHub nach und erneuert sich in einer Pause"), s.e.updates, Aktion::Updates),
+                &schalterzeile(mtm, h, tun, ("arrow.triangle.2.circlepath", Farbe::Tuerkis), ("Einmal täglich suchen", "Vellum meldet sich nur, wenn es etwas Neues gibt"), s.e.updates, Aktion::Updates),
             ],
         ),
         abschnitt(mtm, "Start"),
@@ -335,68 +336,23 @@ fn allgemein(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     ]
 }
 
-/// „heute, 06:45“ oder das Datum.
-fn wann(zeit: f64) -> String {
-    let f = NSDateFormatter::new();
-    f.setDateStyle(NSDateFormatterStyle::ShortStyle);
-    f.setTimeStyle(NSDateFormatterStyle::ShortStyle);
-    f.setDoesRelativeDateFormatting(true);
-    f.stringFromDate(&NSDate::dateWithTimeIntervalSinceReferenceDate(zeit)).to_string()
-}
-
-/// Wie weit das Update ist, mit dem Knopf für den nächsten Schritt. Jeder Schritt sieht anders aus, damit nie offen bleibt, ob etwas geschieht.
+/// Wie weit das Update ist. Einzelheiten und der nächste Schritt stehen im Fenster „Updates“.
 fn update(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Retained<NSView> {
-    let suchen = |name| Some((name, Aktion::UpdateSuchen));
-    let zuletzt = if s.nachgesehen > 0.0 { format!("Zuletzt gesucht: {}", wann(s.nachgesehen)) } else { "Seit dem Start noch nicht gesucht".into() };
-    let (sym, farbe, titel, satz, k, neu) = match &s.update {
-        Update::Ruhe => ("arrow.down.circle.fill", Farbe::Grau, "Nach Updates suchen".into(), zuletzt, suchen("Jetzt suchen"), None),
-        Update::Sucht => ("magnifyingglass", Farbe::Blau, "Vellum sucht nach Updates …".into(), "Fragt bei GitHub nach der neuesten Version".into(), None, None),
-        Update::Aktuell => ("checkmark", Farbe::Gruen, "Vellum ist aktuell".into(), format!("Es gibt keine neuere Version. {zuletzt}"), suchen("Jetzt suchen"), None),
-        Update::OhneAntwort(f) => ("wifi.exclamationmark", Farbe::Orange, "Die Suche hat nicht geklappt".into(), f.clone(), suchen("Noch einmal"), None),
-        Update::Kommt(v) => ("clock.fill", Farbe::Blau, format!("Vellum {v} kommt gleich"), "GitHub baut die App noch. Versuch es in einer halben Stunde wieder.".into(), suchen("Noch einmal"), Some(v.as_str())),
-        Update::Neu(v, satz) => ("arrow.down.circle.fill", Farbe::Orange, format!("Vellum {v} ist da"), satz.clone(), Some(("Aktualisieren", Aktion::UpdateEinsetzen)), Some(v.as_str())),
-        Update::Laedt(v, a) if *a < 1.0 => ("arrow.down", Farbe::Blau, format!("Vellum {v} wird geladen"), format!("{:.0} %", a.max(0.0) * 100.0), None, None),
-        Update::Laedt(v, _) => ("checkmark.shield.fill", Farbe::Blau, format!("Vellum {v} wird geprüft"), "Geladen. Vellum prüft jetzt Signatur und Version".into(), None, None),
-        Update::Bereit(v) => {
-            let satz = if s.e.updates { "Geladen und geprüft. Kommt in der nächsten Pause, sobald dieses Fenster zu ist" } else { "Geladen und geprüft. Vellum startet dafür einmal neu" };
-            ("arrow.clockwise", Farbe::Orange, format!("Vellum {v} ist bereit"), satz.into(), Some(("Jetzt neu starten", Aktion::UpdateEinsetzen)), Some(v.as_str()))
-        }
-        Update::Erneuert => ("checkmark", Farbe::Gruen, "Vellum wurde aktualisiert".into(), format!("Jetzt läuft {}", s.fassung), suchen("Jetzt suchen"), Some(env!("CARGO_PKG_VERSION"))),
-        Update::Fehler(f) => ("exclamationmark.triangle.fill", Farbe::Rot, "Das Update hat nicht geklappt".into(), f.clone(), suchen("Noch einmal"), None),
-    };
-    let mut rechts: Teile = Vec::new();
-    if let Some(v) = neu {
-        rechts.push(Retained::into_super(Retained::into_super(knopf(mtm, h, "Was ist neu", { let (t, v) = (tun.clone(), v.to_string()); move || t(Aktion::Neuigkeiten(v.clone())) }))));
+    let l = schritt(&s.update, s.nachgesehen, &s.fassung);
+    if let Some(a) = l.anteil {
+        return ladezeile(mtm, l.bild, &l.titel, a, &l.satz);
     }
-    if let Some((name, a)) = k {
-        rechts.push(Retained::into_super(Retained::into_super(knopf(mtm, h, name, { let t = tun.clone(); move || t(a.clone()) }))));
+    if l.dreht {
+        let worte = volle_spalte(mtm, &[&text(mtm, &l.titel, Schrift::Koerper, false), &text(mtm, &l.satz, Schrift::Zeile, true)], 2.0);
+        return Retained::into_super(fuellzeile(mtm, &zeichen(mtm, l.bild.0, l.bild.1, 22.0, 6.0, 11.0), &worte, Some(&kreisel(mtm, &l.titel)), 10.0));
     }
-    let laedt = if let Update::Laedt(_, a) = s.update { Some(a) } else { None };
-    if s.update == Update::Sucht || laedt.is_some_and(|a| a >= 1.0) {
-        rechts.push(Retained::into_super(kreisel(mtm, &titel)));
-    }
-    for r in &rechts {
-        // Sonst zieht die Reihe den ersten Knopf in die Breite.
-        r.setContentHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
-        r.setContentCompressionResistancePriority_forOrientation(1000.0, NSLayoutConstraintOrientation::Horizontal);
-    }
-    let rechts = (!rechts.is_empty()).then(|| {
-        let r = reihe(mtm, &rechts.iter().map(|v| &**v).collect::<Vec<_>>(), 8.0);
-        r.setHuggingPriority_forOrientation(999.0, NSLayoutConstraintOrientation::Horizontal);
-        r
-    });
-    let breit = SPALTE - 20.0 - 32.0 - rechts.as_ref().map_or(0.0, |r| r.fittingSize().width + 12.0);
-    let (titel_, satz) = (text(mtm, &titel, Schrift::Koerper, false), absatz(mtm, &satz, Schrift::Zeile, true, breit));
-    let b = laedt.filter(|a| *a < 1.0).map(|a| balken(mtm, &titel, a));
-    let mut worte: Vec<&NSView> = vec![&titel_, &satz];
-    worte.extend(b.as_deref().map(|b| b as &NSView));
-    let z = fuellzeile(mtm, &zeichen(mtm, sym, farbe, 22.0, 6.0, 11.0), &volle_spalte(mtm, &worte, 2.0), rechts.as_deref().map(|r| r as &NSView), 10.0);
-    Retained::into_super(z)
+    let (name, a) = if let Update::Neu(..) = s.update { ("Ansehen …", Aktion::UpdateZeigen) } else { l.knopf.unwrap_or(("Ansehen …", Aktion::UpdateZeigen)) };
+    knopfzeile(mtm, h, tun, l.bild, (&l.titel, &l.satz), name, a)
 }
 
-/// Ein Modell lädt: Anteil, Menge und Balken unter dem Namen.
-fn ladezeile(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, anteil: f64, ganz: &str) -> Retained<NSView> {
-    let satz = text(mtm, &format!("Wird geladen, {:.0} % von {ganz}", anteil * 100.0), Schrift::Zeile, true);
+/// Etwas lädt: Anteil und Balken unter dem Namen.
+fn ladezeile(mtm: MainThreadMarker, bild: (&str, Farbe), titel: &str, anteil: f64, satz: &str) -> Retained<NSView> {
+    let satz = text(mtm, satz, Schrift::Zeile, true);
     let worte = volle_spalte(mtm, &[&text(mtm, titel, Schrift::Koerper, false), &satz, &balken(mtm, titel, anteil)], 2.0);
     Retained::into_super(fuellzeile(mtm, &zeichen(mtm, bild.0, bild.1, 22.0, 6.0, 11.0), &worte, None, 10.0))
 }
@@ -410,7 +366,7 @@ fn geloeschtzeile(mtm: MainThreadMarker, h: &Halter, tun: &Tun, was: &str) -> Re
 fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
     // Name, Aufgabe und Herkunft, Größe, liegt vor, wird geholt, holen, löschen.
     let modell = |bild, name: &str, wozu: &str, groesse: &str, da: bool, laedt: Option<f64>, holen: Aktion, weg: Modell| match laedt {
-        Some(a) => ladezeile(mtm, bild, name, a, groesse),
+        Some(a) => ladezeile(mtm, bild, name, a, &format!("Wird geladen, {:.0} % von {groesse}", a * 100.0)),
         None if !da => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nNicht geladen, {groesse}")), "Laden", holen),
         None => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nBereit, {groesse}")), "Löschen …", Aktion::ModellLoeschen(weg)),
     };

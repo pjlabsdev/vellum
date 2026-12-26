@@ -145,12 +145,14 @@ impl Haupt {
             }
             Aktion::Updates(an) => self.updates_schalten(an),
             Aktion::UpdateSuchen => {
-                // Aus dem Menü gerufen, ist die Seite mit der Antwort noch nicht zu sehen.
-                self.fenster_zeigen(Seite::Allgemein);
-                if let Some(f) = self.fenster.get() {
-                    f.aufdecken("Updates");
-                }
+                self.updates_zeigen(false);
                 self.update_suchen(true);
+            }
+            Aktion::UpdateZeigen => self.updates_zeigen(false),
+            Aktion::UpdateFensterZu => {
+                if let Some(f) = self.updatefenster.get() {
+                    f.fenster.close();
+                }
             }
             Aktion::UpdateEinsetzen => self.update_einsetzen(),
             Aktion::Neuigkeiten(v) => {

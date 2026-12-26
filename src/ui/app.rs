@@ -111,6 +111,9 @@ pub struct Haupt {
     bereit: RefCell<Option<tausch::Bereit>>,
     /// Wann GitHub zuletzt geantwortet hat.
     nachgesehen: Cell<f64>,
+    updatefenster: OnceCell<super::updatefenster::Updatefenster>,
+    /// Text zum gefundenen Release.
+    notizen: RefCell<String>,
     geloescht: RefCell<Option<Geloescht>>,
     horcher: RefCell<Option<Retained<AnyObject>>>,
     klicks: RefCell<Option<Retained<AnyObject>>>,
@@ -202,6 +205,7 @@ impl Haupt {
             self.pop_inhalt.setView(&NSView::new(self.mtm));
             self.pop_halter.take();
         }
+        self.updatefenster_nachziehen();
         // Den ganzen Stand zu erfragen, kostet 6 ms. Beim Mitschreiben geschieht das zwölfmal je Sekunde, und die Anzeige ruckelte.
         let fenster = self.fenster.get().filter(|_| self.fenster_offen.get());
         if !self.pop.isShown() && fenster.is_none() {
@@ -238,9 +242,6 @@ impl Haupt {
         }
         f.fenster.makeKeyAndOrderFront(None);
         app.activate();
-        if seite == Seite::Allgemein {
-            self.updates_gezeigt();
-        }
     }
 
     /// Ein Diktat war gewünscht, aber das schnelle Modell ist nicht da. Die Übersicht sagt es und bietet das Laden an.
