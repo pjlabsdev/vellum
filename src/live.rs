@@ -122,6 +122,9 @@ pub struct Sitzung<F> {
     rand: usize,
     /// Wo das Feld die Schreibmarke gleich nach diesen Umbrüchen meldete.
     rand_marke: Option<usize>,
+    /// So viele Umbrüche blieben beim Wegnehmen hinter der Schreibmarke zurück. Ein frei gestalteter Editor hält damit die leere Zeile offen
+    /// und lässt sie weg, sobald nach einem neuen Umbruch Text folgt.
+    uebrig: usize,
     /// Vor der Schreibmarke stand schon Text, der eigene beginnt deshalb mit einem Leerzeichen.
     luecke: bool,
     /// Es wurde schon etwas geschrieben, auch wenn davon nichts mehr dasteht.
@@ -183,7 +186,7 @@ impl<F: Zielfeld> Sitzung<F> {
             return Err(Ende::AuswahlUnklar);
         }
         let luecke = feld.davor(&anfang).is_some_and(braucht_luecke);
-        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), rand: 0, rand_marke: None, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
+        Ok(Self { feld, luecke, geschrieben: false, erwartet: anfang.clone(), unberuehrt: anfang.text.clone(), anfang, eigenes: String::new(), rand: 0, rand_marke: None, uebrig: 0, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     /// Was zu Beginn vor und nach der Schreibmarke stand.
@@ -229,7 +232,7 @@ impl<F: Zielfeld> Sitzung<F> {
     pub fn fortsetzen(mut feld: F, text: &str) -> Option<Self> {
         let erwartet = feld.lesen()?;
         let anfang = Stand { text: Vec::new(), ab: 0, laenge: 0 };
-        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), rand: 0, rand_marke: None, luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
+        Some(Self { feld, anfang, unberuehrt: Vec::new(), erwartet, eigenes: text.into(), rand: 0, rand_marke: None, uebrig: 0, luecke: text.starts_with(' '), geschrieben: true, beendet: false, verfehlt: 0, unbestaetigt: false, verschluckt: None })
     }
 
     /// Wie viele Zeichen `text` am Ende des eigenen Texts ersetzen würde.
@@ -325,20 +328,43 @@ impl<F: Zielfeld> Sitzung<F> {
         e
     }
 
+    /// Was nach dem Schreiben im Feld stehen sollte: zuerst das Wahrscheinliche, dann dasselbe mit oder ohne die übrigen Umbrüche.
+    fn erwartungen(&self, soll: Stand, umbruch: bool) -> (Stand, Option<Stand>) {
+        let hinter = soll.ab..soll.ab + self.uebrig;
+        if self.uebrig == 0 || soll.text.get(hinter.clone()).is_none_or(|t| t.iter().any(|u| *u != 10)) {
+            return (soll, None);
+        }
+        let mut ohne = soll.clone();
+        ohne.text.drain(hinter);
+        if umbruch { (ohne, Some(soll)) } else { (soll, Some(ohne)) }
+    }
+
     /// Schreibt hinter den Umbrüchen am Ende weiter. Danach ist wieder alles genau zu lesen.
     fn weiter(&mut self, ganz: &str, rest: &str) -> Result<(), Ende> {
         let dazu = &ganz[self.eigenes.len()..];
         let mut soll = self.erwartet.text.clone();
         soll.splice(self.erwartet.ab..self.erwartet.ab, dazu.encode_utf16());
         let soll = Stand { text: soll, ab: self.erwartet.ab + einheiten(dazu), laenge: 0 };
+        let (mut soll, sonst) = self.erwartungen(soll, true);
         self.unbestaetigt = true;
         let _ = self.feld.schreiben(rest, &soll);
-        if self.feld.lesen().as_ref() != Some(&soll) {
-            self.beendet = true;
-            return Err(Ende::Unbestaetigt);
+        let danach = self.feld.lesen();
+        if danach.as_ref() != Some(&soll) {
+            let Some(s) = sonst.filter(|s| danach.as_ref() == Some(s)) else {
+                self.beendet = true;
+                return Err(Ende::Unbestaetigt);
+            };
+            soll = s;
         }
+        self.uebrig = self.noch_uebrig(&soll);
         (self.unbestaetigt, self.rand, self.eigenes, self.erwartet) = (false, 0, ganz.into(), soll);
         Ok(())
+    }
+
+    /// Sind die übrigen Umbrüche noch da?
+    fn noch_uebrig(&self, s: &Stand) -> usize {
+        let nach = self.erwartet.text.len() - self.erwartet.ab - self.erwartet.laenge;
+        if s.text.len() - s.ab == nach { self.uebrig } else { 0 }
     }
 
     /// Nimmt die Umbrüche am Ende wieder weg, damit sich davor etwas ändern lässt.
@@ -354,6 +380,7 @@ impl<F: Zielfeld> Sitzung<F> {
             // Ein frei gestalteter Editor behält einen Umbruch hinter der Schreibmarke zurück. Er gehört dann zum Feld.
             let weniger = self.dazwischen(&s).zip(vorher).is_some_and(|(n, v)| n < v);
             if s == self.erwartet || weniger && (s.ab, s.laenge) == (self.erwartet.ab, 0) {
+                self.uebrig += s.text.len() - self.erwartet.text.len();
                 self.erwartet = s;
                 return Ok(());
             }
@@ -410,11 +437,15 @@ impl<F: Zielfeld> Sitzung<F> {
         let mut soll = self.erwartet.text.clone();
         soll.splice(ab..ab + laenge, neu.encode_utf16());
         let soll = Stand { text: soll, ab: ab + einheiten(neu), laenge: 0 };
+        let (soll, sonst) = self.erwartungen(soll, neu.contains('\n'));
         (self.unbestaetigt, self.geschrieben) = (true, true);
         // Ein gemeldeter Fehler heißt nicht, dass nichts ankam. Es zählt nur, was im Feld steht.
         let _ = self.feld.schreiben(neu, &soll);
         let danach = self.feld.lesen();
         let mut soll = soll;
+        if let Some(s) = sonst.filter(|s| danach.as_ref() == Some(s)) {
+            soll = s;
+        }
         if danach.as_ref() != Some(&soll) {
             // Nur der erste Text in einem unberührten Webfeld, und nur, wenn genau er samt Cursor dort steht.
             let nur_text = nur_text(text);
@@ -433,6 +464,9 @@ impl<F: Zielfeld> Sitzung<F> {
             }
             self.anfang.text.clear();
             soll = nur_text;
+        }
+        if hinten == 0 {
+            self.uebrig = self.noch_uebrig(&soll);
         }
         self.unbestaetigt = false;
         self.eigenes = text.into();
@@ -675,6 +709,13 @@ mod tests {
         assert_eq!(inhalt(&p), "Eins\n");
         s.setzen("Eins Zwei").unwrap();
         assert_eq!(inhalt(&p), "Eins Zwei\n");
+        // Folgt nach einem neuen Umbruch Text, lässt Chrome den übrigen weg. In der Schreibprobe hielt die Live-Eingabe dort an.
+        s.setzen("Eins Zwei\n").unwrap();
+        p.0.borrow_mut().0.text.pop();
+        s.setzen("Eins Zwei\nDrei\n\nVier").unwrap();
+        assert_eq!(inhalt(&p), "Eins Zwei\nDrei\n\nVier");
+        s.zuruecknehmen().unwrap();
+        assert_eq!(inhalt(&p), "");
     }
 
     #[test]
