@@ -103,6 +103,17 @@ impl Genau {
         }
     }
 
+    /// Lädt es in der Ruhe einmal, falls macOS es gelöscht hat: alle Fenster oder nur das kleinste.
+    pub fn auffrischen(&self, alle: bool) {
+        if !da(&self.ordner) || self.richtet_ein() {
+            return;
+        }
+        if alle {
+            self.richtet_ein.store(true, Ordering::Relaxed);
+        }
+        let _ = self.los.send(Auftrag::Bereit(if alle { &FENSTER } else { &FENSTER[..1] }));
+    }
+
     pub fn richtet_ein(&self) -> bool {
         self.richtet_ein.load(Ordering::Relaxed) || self.arbeit.steckt()
     }
