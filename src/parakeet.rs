@@ -23,18 +23,30 @@ const VORLAUF: usize = 16_000 * 7;
 /// Geladen belegt ein Fenster 600 MB. Das volle braucht es selten.
 const VOLL_BEHALTEN: Duration = Duration::from_secs(30);
 
+/// Dauert das Laden länger, übersetzt macOS das Modell gerade neu für die Neural Engine. Sonst sind es rund 200 ms.
+const GEDULD: Duration = Duration::from_millis(400);
+/// Bis das fertig ist, rechnet der Prozessor. Er ist nach rund 3 s bereit und braucht dann 80 bis 250 ms je Stand, die Neural Engine war
+/// am 27.12.2026 nach 6 bis 12 s so weit. Die Grafik rechnet schneller, braucht zum ersten Mal aber 4 bis 6 s.
+const ERSATZ: Einheit = Einheit::Cpu;
+
+type Laden = JoinHandle<Result<Modell, String>>;
+
 /// Ein Klangteil, der bei Bedarf auf einem eigenen Faden lädt.
 struct Klangteil {
     ordner: PathBuf,
     einheit: Einheit,
     modell: Option<Modell>,
-    laedt: Option<JoinHandle<Result<Modell, String>>>,
+    laedt: Option<(Instant, Laden)>,
+    ersatz: Option<Modell>,
+    ersatz_laedt: Option<Laden>,
+    /// So viele Rahmen fasst das Fenster.
+    rahmen: usize,
     benutzt: Instant,
 }
 
 impl Klangteil {
-    fn neu(ordner: PathBuf, einheit: Einheit) -> Self {
-        Self { ordner, einheit, modell: None, laedt: None, benutzt: Instant::now() }
+    fn neu(ordner: PathBuf, einheit: Einheit, rahmen: usize) -> Self {
+        Self { ordner, einheit, modell: None, laedt: None, ersatz: None, ersatz_laedt: None, rahmen, benutzt: Instant::now() }
     }
 
     /// Lädt im Hintergrund, falls nötig.
@@ -42,19 +54,34 @@ impl Klangteil {
         self.benutzt = Instant::now();
         if self.modell.is_none() && self.laedt.is_none() {
             let (ordner, einheit) = (self.ordner.clone(), self.einheit);
-            self.laedt = Some(std::thread::spawn(move || {
+            self.laedt = Some((Instant::now(), std::thread::spawn(move || {
                 crate::vorrang::nehmen();
                 Modell::laden(&ordner, einheit)
-            }));
+            })));
         }
     }
 
     fn da(&mut self) -> Result<&Modell, String> {
         self.bereitstellen();
-        if let Some(l) = self.laedt.take() {
-            self.modell = Some(l.join().map_err(|_| "Das Modell wurde nicht geladen")??);
+        // Wer zuerst fertig ist, rechnet.
+        while self.ersatz.is_none() && let Some((seit, l)) = &self.laedt && !l.is_finished() {
+            match &self.ersatz_laedt {
+                None if seit.elapsed() >= GEDULD => self.ersatz_laedt = Some(ersatz_laden(self.ordner.clone(), self.rahmen)),
+                Some(e) if e.is_finished() => {
+                    // Taugt der Ersatz nichts, bleibt nur das Warten.
+                    match self.ersatz_laedt.take().map(JoinHandle::join) {
+                        Some(Ok(Ok(m))) => self.ersatz = Some(m),
+                        _ => break,
+                    }
+                }
+                _ => std::thread::sleep(Duration::from_millis(2)),
+            }
         }
-        self.modell.as_ref().ok_or_else(|| "Kein Modell".into())
+        if let Some((_, l)) = self.laedt.take_if(|(_, l)| l.is_finished() || self.ersatz.is_none()) {
+            self.modell = Some(l.join().map_err(|_| "Das Modell wurde nicht geladen")??);
+            (self.ersatz, self.ersatz_laedt) = (None, None);
+        }
+        self.modell.as_ref().or(self.ersatz.as_ref()).ok_or_else(|| "Kein Modell".into())
     }
 
     /// Gibt den Speicher frei, wenn es so lange niemand gebraucht hat.
@@ -62,7 +89,7 @@ impl Klangteil {
         if self.benutzt.elapsed() < nach {
             return;
         }
-        self.laedt = None;
+        (self.laedt, self.ersatz, self.ersatz_laedt) = (None, None, None);
         if let Some(m) = self.modell.take() {
             // Richtet macOS gerade ein anderes Modell ein, hält das Entladen bis dahin auf. Auf dem Faden des Diktats hinge so das nächste fest.
             std::thread::spawn(move || {
@@ -72,6 +99,21 @@ impl Klangteil {
         }
     }
 }
+
+/// Lädt den Ersatz und rechnet einmal Stille, denn das erste Mal dauert Sekunden.
+fn ersatz_laden(ordner: PathBuf, rahmen: usize) -> Laden {
+    std::thread::spawn(move || {
+        crate::vorrang::nehmen();
+        let m = Modell::laden(&ordner, ERSATZ)?;
+        let mut laenge = Feld::neu(&[1], Typ::I32)?;
+        laenge.i32_mut()[0] = rahmen as i32;
+        m.rechnen(&[("mel", &Feld::neu(&[1, BAENDER, rahmen], Typ::F32)?), ("mel_length", &laenge)], KLANGBILD)?;
+        Ok(m)
+    })
+}
+
+/// Die Ausgaben des Klangteils.
+const KLANGBILD: [&str; 2] = ["encoder", "encoder_length"];
 
 pub struct Parakeet {
     vor: Modell,
@@ -129,9 +171,9 @@ impl Parakeet {
     }
 
     fn klang_laden(ordner: &Path, einheit: Einheit) -> Result<(Klangteil, Option<(Klangteil, Feld)>), String> {
-        let mut voll = Klangteil::neu(ordner.join("Encoder.mlmodelc"), einheit);
+        let mut voll = Klangteil::neu(ordner.join("Encoder.mlmodelc"), einheit, RAHMEN);
         let kurz = zuschneiden::parakeet::zuschneiden(ordner, KURZ).and_then(|p| {
-            let mut k = Klangteil::neu(p, einheit);
+            let mut k = Klangteil::neu(p, einheit, KURZ * 100 + 1);
             k.da()?;
             Ok((k, Feld::neu(&[1, BAENDER, KURZ * 100 + 1], Typ::F32)?))
         });
@@ -144,6 +186,23 @@ impl Parakeet {
     /// Nach einem Update richtet macOS jedes Fenster einmal ein, das dauert Sekunden. Besser gleich nach dem Start als mitten im Diktat.
     pub fn einrichten(&mut self) {
         self.voll.bereitstellen();
+        // Auch der Ersatz will einmal eingerichtet sein, sonst hülfe er beim ersten Mal nicht. Danach lädt er schnell.
+        if let Some((k, _)) = &self.kurz {
+            let ordner = k.ordner.clone();
+            std::thread::spawn(move || {
+                let _ = Modell::laden(&ordner, ERSATZ);
+                crate::speicher::zurueckgeben();
+            });
+        }
+    }
+
+    /// Lädt beide Fenster einmal und gibt sie wieder frei. Hat macOS die übersetzten Modelle gelöscht, entstehen sie dabei neu.
+    pub fn auffrischen(ordner: &Path) -> Result<(), String> {
+        let kurz = zuschneiden::parakeet::zuschneiden(ordner, KURZ);
+        for o in kurz.into_iter().chain([ordner.join("Encoder.mlmodelc")]) {
+            Modell::laden(&o, Einheit::CpuUndNeuralEngine)?;
+        }
+        Ok(())
     }
 
     /// Nach einem Diktat bleibt weder Ton noch Gelesenes im Speicher, auch nicht bis zum nächsten.
@@ -215,16 +274,15 @@ impl Parakeet {
 
     fn klangbild(&mut self, mel: &Feld, laenge: &Feld) -> Result<Vec<f32>, String> {
         let noetig = laenge.i32()[0].max(0) as usize;
-        let namen = ["encoder", "encoder_length"];
         let [klang, laenge] = match self.kurz.as_mut().filter(|k| noetig <= k.1.form()[2]) {
             Some((teil, feld)) => {
                 let (n, von, nach) = (feld.form()[2], mel.schritte()[1], feld.schritte()[1]);
                 for (z, q) in feld.f32_mut().chunks_mut(nach).zip(mel.f32().chunks(von)) {
                     z[..n].copy_from_slice(&q[..n]);
                 }
-                teil.da()?.rechnen(&[("mel", feld), ("mel_length", laenge)], namen)?
+                teil.da()?.rechnen(&[("mel", feld), ("mel_length", laenge)], KLANGBILD)?
             }
-            None => self.voll.da()?.rechnen(&[("mel", mel), ("mel_length", laenge)], namen)?,
+            None => self.voll.da()?.rechnen(&[("mel", mel), ("mel_length", laenge)], KLANGBILD)?,
         };
         let gueltig = (laenge.i32()[0].max(0) as usize).min(klang.form()[2]);
         let schritte = klang.schritte().to_vec();
