@@ -432,6 +432,19 @@ pub fn ersatz(ordner: &str, wav: &str, art: &str) -> Result<(), String> {
         Ok(())
     };
     let ne = Einheit::CpuUndNeuralEngine;
+    if art == "start" {
+        let uhr = Instant::now();
+        let mut p = Parakeet::laden(ordner, ne)?;
+        p.sprache_setzen(sprache());
+        println!("geladen nach {:.0} ms", ms(uhr));
+        while uhr.elapsed().as_secs() < 20 {
+            let u = Instant::now();
+            let n = p.erkennen(&ton[..ton.len().min(16_000 * 5)])?.split_whitespace().count();
+            println!("nach {:.0} ms: Durchgang {:.0} ms, Wörter {n}", ms(uhr), ms(u));
+            std::thread::sleep(std::time::Duration::from_millis(320));
+        }
+        return Ok(());
+    }
     if art == "kalt" {
         return std::thread::scope(|s| {
             let uhr = Instant::now();
