@@ -23,18 +23,23 @@ const VORLAUF: usize = 16_000 * 7;
 /// Geladen belegt ein Fenster 600 MB. Das volle braucht es selten.
 const VOLL_BEHALTEN: Duration = Duration::from_secs(30);
 
+/// Dauert das Laden länger, übersetzt macOS das Modell gerade neu für die Neural Engine. Bis das fertig ist, rechnet `ERSATZ`.
+const GEDULD: Duration = Duration::from_millis(700);
+const ERSATZ: Einheit = Einheit::Cpu;
+
 /// Ein Klangteil, der bei Bedarf auf einem eigenen Faden lädt.
 struct Klangteil {
     ordner: PathBuf,
     einheit: Einheit,
     modell: Option<Modell>,
-    laedt: Option<JoinHandle<Result<Modell, String>>>,
+    laedt: Option<(Instant, JoinHandle<Result<Modell, String>>)>,
+    ersatz: Option<Modell>,
     benutzt: Instant,
 }
 
 impl Klangteil {
     fn neu(ordner: PathBuf, einheit: Einheit) -> Self {
-        Self { ordner, einheit, modell: None, laedt: None, benutzt: Instant::now() }
+        Self { ordner, einheit, modell: None, laedt: None, ersatz: None, benutzt: Instant::now() }
     }
 
     /// Lädt im Hintergrund, falls nötig.
@@ -42,19 +47,26 @@ impl Klangteil {
         self.benutzt = Instant::now();
         if self.modell.is_none() && self.laedt.is_none() {
             let (ordner, einheit) = (self.ordner.clone(), self.einheit);
-            self.laedt = Some(std::thread::spawn(move || {
+            self.laedt = Some((Instant::now(), std::thread::spawn(move || {
                 crate::vorrang::nehmen();
                 Modell::laden(&ordner, einheit)
-            }));
+            })));
         }
     }
 
     fn da(&mut self) -> Result<&Modell, String> {
         self.bereitstellen();
-        if let Some(l) = self.laedt.take() {
-            self.modell = Some(l.join().map_err(|_| "Das Modell wurde nicht geladen")??);
+        while self.laedt.as_ref().is_some_and(|(seit, l)| !l.is_finished() && seit.elapsed() < GEDULD) {
+            std::thread::sleep(Duration::from_millis(2));
         }
-        self.modell.as_ref().ok_or_else(|| "Kein Modell".into())
+        if let Some((_, l)) = self.laedt.take_if(|(_, l)| l.is_finished()) {
+            self.modell = Some(l.join().map_err(|_| "Das Modell wurde nicht geladen")??);
+            self.ersatz = None;
+        }
+        if self.modell.is_none() && self.ersatz.is_none() {
+            self.ersatz = Some(Modell::laden(&self.ordner, ERSATZ)?);
+        }
+        self.modell.as_ref().or(self.ersatz.as_ref()).ok_or_else(|| "Kein Modell".into())
     }
 
     /// Gibt den Speicher frei, wenn es so lange niemand gebraucht hat.
@@ -62,7 +74,7 @@ impl Klangteil {
         if self.benutzt.elapsed() < nach {
             return;
         }
-        self.laedt = None;
+        (self.laedt, self.ersatz) = (None, None);
         if let Some(m) = self.modell.take() {
             // Richtet macOS gerade ein anderes Modell ein, hält das Entladen bis dahin auf. Auf dem Faden des Diktats hinge so das nächste fest.
             std::thread::spawn(move || {
@@ -144,6 +156,23 @@ impl Parakeet {
     /// Nach einem Update richtet macOS jedes Fenster einmal ein, das dauert Sekunden. Besser gleich nach dem Start als mitten im Diktat.
     pub fn einrichten(&mut self) {
         self.voll.bereitstellen();
+        // Auch der Ersatz will einmal eingerichtet sein, sonst hülfe er beim ersten Mal nicht. Danach lädt er schnell.
+        if let Some((k, _)) = &self.kurz {
+            let ordner = k.ordner.clone();
+            std::thread::spawn(move || {
+                let _ = Modell::laden(&ordner, ERSATZ);
+                crate::speicher::zurueckgeben();
+            });
+        }
+    }
+
+    /// Lädt beide Fenster einmal und gibt sie wieder frei. Hat macOS die übersetzten Modelle gelöscht, entstehen sie dabei neu.
+    pub fn auffrischen(ordner: &Path) -> Result<(), String> {
+        let kurz = zuschneiden::parakeet::zuschneiden(ordner, KURZ);
+        for o in kurz.into_iter().chain([ordner.join("Encoder.mlmodelc")]) {
+            Modell::laden(&o, Einheit::CpuUndNeuralEngine)?;
+        }
+        Ok(())
     }
 
     /// Nach einem Diktat bleibt weder Ton noch Gelesenes im Speicher, auch nicht bis zum nächsten.

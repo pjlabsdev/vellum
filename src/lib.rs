@@ -16,6 +16,7 @@ pub mod echtzeit;
 pub mod einstellungen;
 pub mod faden;
 pub mod fortlaufend;
+pub mod frische;
 pub mod gewichte;
 pub mod korrektur;
 pub mod kuerzel;

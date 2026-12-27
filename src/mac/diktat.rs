@@ -17,6 +17,7 @@ use crate::parakeet::{FENSTER, Gehoert, Parakeet};
 use crate::sprache::Sprache;
 use crate::stabil::frisch;
 use crate::stichworte::Stichwort;
+use crate::frische::{self, Frische, Umfang};
 use crate::stille;
 use crate::takt::STAND;
 use std::path::{Path, PathBuf};
@@ -33,6 +34,8 @@ const RUHE_PRUEFEN: Duration = Duration::from_secs(10);
 /// Nach so langer Ruhe geht auch das schnelle Modell ganz aus dem Speicher. Beim nächsten Diktat ist es nach rund 0,1 s wieder da, lange
 /// bevor das erste Wort zu Ende gesprochen ist.
 const BEHALTEN: Duration = Duration::from_secs(120);
+/// So oft wird in der Ruhe nachgesehen, ob macOS inzwischen Platz geschaffen und dabei wohl die Modelle gelöscht hat.
+const NACHSEHEN: Duration = Duration::from_secs(60);
 const ATEM: Duration = Duration::from_millis(8);
 /// So viele Stände in einer Pause genügen: drei Bestätigungen für `stabil` und einer Reserve.
 const GENUG: usize = 4;
@@ -112,7 +115,8 @@ impl Diktat {
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
-        let laufen = move || Arbeiter { kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, stichworte: Arc::new([]), davor: None }.laufen();
+        let frische = Frische::neu(frische::frei(&modell), Instant::now());
+        let laufen = move || Arbeiter { frische, kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, stichworte: Arc::new([]), davor: None }.laufen();
         std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
@@ -216,6 +220,7 @@ struct Arbeiter {
     vorgemerkt: Option<Befehl>,
     e: Einstellungen,
     erkenner: Erkenner,
+    frische: Frische,
     /// Die App, in die das laufende Diktat schreibt.
     ziel_pid: i32,
     /// Statt einer Sitzung, wo sich nichts zurücknehmen lässt.
@@ -310,7 +315,28 @@ impl Arbeiter {
             }
         }
         self.fenster_melden();
-        self.kommt.recv().ok()
+        loop {
+            match self.kommt.recv_timeout(NACHSEHEN) {
+                Err(RecvTimeoutError::Timeout) => self.auffrischen(),
+                r => return r.ok(),
+            }
+        }
+    }
+
+    /// Hat macOS die eingerichteten Modelle gelöscht, richtet es sie jetzt wieder ein und nicht erst im nächsten Diktat.
+    fn auffrischen(&mut self) {
+        let Some(u) = self.frische.pruefen(frische::frei(&self.modell), Instant::now()) else { return };
+        if matches!(self.erkenner, Erkenner::Fehlt) {
+            return;
+        }
+        let ordner = self.modell.clone();
+        std::thread::spawn(move || {
+            let _ = Parakeet::auffrischen(&ordner);
+            crate::speicher::zurueckgeben();
+        });
+        if self.e.genau && u != Umfang::Schnelles {
+            self.genau.auffrischen(u == Umfang::Alles);
+        }
     }
 
     fn fenster_melden(&self) {
