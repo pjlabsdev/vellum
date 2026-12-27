@@ -407,3 +407,46 @@ pub fn holen(ziel: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// Taugt Prozessor oder Grafik als Ersatz, solange macOS das schnelle Modell einrichtet? Mit `kalt` lädt die Neural Engine nebenher.
+pub fn ersatz(ordner: &str, wav: &str, art: &str) -> Result<(), String> {
+    let ordner = Path::new(ordner);
+    let ton = vellum::wav::lesen(Path::new(wav))?;
+    let ms = |u: Instant| u.elapsed().as_secs_f64() * 1000.0;
+    let messen = |e: Einheit, name: &str| -> Result<(), String> {
+        let uhr = Instant::now();
+        let mut p = Parakeet::laden(ordner, e)?;
+        p.sprache_setzen(sprache());
+        let geladen = ms(uhr);
+        let mut zeiten = Vec::new();
+        let mut worte = 0;
+        for s in [2, 5, 8] {
+            for _ in 0..5 {
+                let u = Instant::now();
+                worte = p.erkennen(&ton[..ton.len().min(16_000 * s)])?.split_whitespace().count();
+                zeiten.push(format!("{:.0}", ms(u)));
+            }
+            zeiten.push("|".into());
+        }
+        println!("{name}: geladen {geladen:.0} ms, je Durchgang 2, 5, 8 s: {} Wörter {worte}", zeiten.join(" "));
+        Ok(())
+    };
+    let ne = Einheit::CpuUndNeuralEngine;
+    if art == "kalt" {
+        return std::thread::scope(|s| {
+            let uhr = Instant::now();
+            let n = s.spawn(move || messen(ne, "Neural Engine, frisch"));
+            for (e, name) in [(Einheit::Cpu, "nebenher Prozessor"), (Einheit::CpuUndGrafik, "nebenher Grafik")] {
+                messen(e, name)?;
+                println!("  bis {:.0} ms, Neural Engine fertig: {}", ms(uhr), n.is_finished());
+            }
+            n.join().map_err(|_| "Neural Engine")??;
+            println!("alles nach {:.0} ms", ms(uhr));
+            Ok(())
+        });
+    }
+    messen(Einheit::Cpu, "Prozessor")?;
+    messen(Einheit::CpuUndGrafik, "Grafik")?;
+    if art == "alle" { messen(ne, "Neural Engine")? }
+    Ok(())
+}
