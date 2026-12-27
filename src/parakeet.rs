@@ -25,8 +25,8 @@ const VOLL_BEHALTEN: Duration = Duration::from_secs(30);
 
 /// Dauert das Laden länger, übersetzt macOS das Modell gerade neu für die Neural Engine. Sonst sind es rund 200 ms.
 const GEDULD: Duration = Duration::from_millis(400);
-/// Bis das fertig ist, rechnet der Prozessor. Er ist nach rund 3 s bereit und braucht dann 80 bis 250 ms je Stand, die Neural Engine war
-/// am 27.12.2026 nach 6 bis 12 s so weit. Die Grafik rechnet schneller, braucht zum ersten Mal aber 4 bis 6 s.
+/// Bis das fertig ist, rechnet der Prozessor. Am 27.12.2026 stand der erste Text so nach 0,9 statt 8,6 s da. Ein Stand kostet ihn 80 bis
+/// 140 ms statt 35, die Grafik nur 50, sie braucht beim ersten Mal aber über 3 s.
 const ERSATZ: Einheit = Einheit::Cpu;
 
 type Laden = JoinHandle<Result<Modell, String>>;
