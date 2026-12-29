@@ -6,10 +6,11 @@ use std::time::{Duration, Instant};
 use vellum::cohere_gross::CohereGross;
 use vellum::coreml::Einheit;
 use vellum::einstellungen::Einstellungen;
-use vellum::mac::diktat::{Diktat, Zustand};
+use vellum::mac::diktat::{Diktat, Ordner, Zustand};
 use vellum::mac::genau::Genau;
 use vellum::mac::vorspiel::{Probefeld, vorspielen};
 use vellum::parakeet::Parakeet;
+use vellum::schnell::Schnellmodell;
 use vellum::wer::{abstand, normal};
 
 const STIMMEN: [&str; 3] = ["Anna", "Flo (Deutsch (Deutschland))", "Reed (Deutsch (Deutschland))"];
@@ -137,13 +138,21 @@ pub fn pruefen(parakeet: &str, cohere: &str, ordner: &Path, nur: &[String]) -> R
 }
 
 /// Ganze Diktate in Echtzeit, wie in der App: mitschreiben, Pausen, das genaue Modell am Ende, alles in ein eigenes Textfeld.
+/// Liegt in `parakeet` TinyASR, schreibt das mit. Mit `ohne-genau` an erster Stelle bleibt das genaue Modell aus, mit `wechsel` geht es
+/// zwischen den beiden schnellen hin und her.
 /// `was` sind Anfänge von Dateinamen aus `pruefen`, `lang=SEKUNDEN` für alle Aufnahmen hintereinander,
 /// `satz=ANZAHL,SATZ.tsv` für echte Aufnahmen aus dem Ordner neben der Liste, `affe=SCHRITTE` für wildes Starten und Abbrechen oder
 /// `ruhe=SEKUNDEN` für den Speicher nach einer Weile ohne Diktat.
 pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> Result<(), String> {
     let ablage = std::env::temp_dir().join(format!("vellum-diktate-{}", std::process::id()));
     std::fs::create_dir_all(&ablage).map_err(|e| e.to_string())?;
-    let d = Diktat::starten(ablage.clone(), parakeet.into(), Genau::starten(cohere.into())?, Einstellungen::default(), || {})?;
+    let schnell = if vellum::tinyasr::modell_da(Path::new(parakeet)) { Schnellmodell::TinyAsr } else { Schnellmodell::Parakeet };
+    let ohne_genau = was.first().is_some_and(|w| w == "ohne-genau");
+    let was = &was[usize::from(ohne_genau)..];
+    let e = Einstellungen { schnell, genau: !ohne_genau, ..Default::default() };
+    let neben = |n: &str| Path::new(parakeet).with_file_name(n);
+    let modelle = Ordner { parakeet: if schnell == Schnellmodell::Parakeet { parakeet.into() } else { neben("parakeet-ultra") }, tinyasr: if schnell == Schnellmodell::TinyAsr { parakeet.into() } else { neben("tinyasr") } };
+    let d = Diktat::starten(ablage.clone(), modelle, Genau::starten(cohere.into())?, e.clone(), || {})?;
     bis_bereit(&d, 600.0)?;
     let mut dateien: Vec<_> = std::fs::read_dir(ordner).map_err(|e| e.to_string())?.filter_map(|e| Some(e.ok()?.path())).filter(|p| p.extension().is_some_and(|e| e == "wav")).collect();
     dateien.sort();
@@ -191,8 +200,22 @@ pub fn diktate(parakeet: &str, cohere: &str, ordner: &Path, was: &[String]) -> R
             println!("nach {sekunden} s Ruhe {}", speicher());
             continue;
         }
+        if w == "wechsel" {
+            for schnell in [Schnellmodell::TinyAsr, Schnellmodell::Parakeet, Schnellmodell::TinyAsr] {
+                let uhr = Instant::now();
+                d.einstellen(Einstellungen { schnell, ..e.clone() });
+                // Bis der Befehl ankommt, steht die Lage noch auf „Bereit“.
+                std::thread::sleep(Duration::from_millis(50));
+                bis_bereit(&d, 60.0)?;
+                println!("{}: bereit nach {:.0} ms, {}", schnell.name(), uhr.elapsed().as_secs_f64() * 1000.0, speicher());
+                let g = eines(&d, vellum::wav::lesen(dateien.first().ok_or("keine Aufnahme")?)?, "", false)?;
+                println!("  {} {:?}", g.zeiten, g.text);
+            }
+            d.einstellen(e.clone());
+            continue;
+        }
         if let Some(schritte) = w.strip_prefix("affe=").and_then(|s| s.parse::<usize>().ok()) {
-            affe(&d, &dateien, schritte)?;
+            affe(&d, &dateien, schritte, &e)?;
             continue;
         }
         for f in dateien.iter().filter(|f| name(f).starts_with(w.as_str())) {
@@ -278,7 +301,7 @@ fn eines(d: &Diktat, ton: Vec<f32>, vorher: &str, nur_anhaengen: bool) -> Result
 }
 
 /// Startet, beendet und bricht ab, wann es gerade passt. Danach muss ein gewöhnliches Diktat gelingen.
-fn affe(d: &Diktat, dateien: &[std::path::PathBuf], schritte: usize) -> Result<(), String> {
+fn affe(d: &Diktat, dateien: &[std::path::PathBuf], schritte: usize, vorgabe: &Einstellungen) -> Result<(), String> {
     let mut z = 88_172_645_463_325_252u64;
     let mut zufall = |bis: u64| {
         z ^= z << 13;
@@ -296,7 +319,7 @@ fn affe(d: &Diktat, dateien: &[std::path::PathBuf], schritte: usize) -> Result<(
                 3 | 4 => d.stopp(),
                 5 => d.abbruch(),
                 _ => {
-                    let e = Einstellungen { live: zufall(4) != 0, genau: zufall(4) != 0, verlauf: zufall(2) == 0, ..Einstellungen::default() };
+                    let e = Einstellungen { live: zufall(4) != 0, genau: zufall(4) != 0, verlauf: zufall(2) == 0, ..vorgabe.clone() };
                     d.einstellen(e);
                 }
             }
@@ -323,7 +346,7 @@ fn affe(d: &Diktat, dateien: &[std::path::PathBuf], schritte: usize) -> Result<(
             return Err(format!("Schritt {schritt}: fremder Text verändert, {:?}", feld.text()));
         }
     }
-    d.einstellen(Einstellungen::default());
+    d.einstellen(vorgabe.clone());
     println!("Affe: {schritte} Schritte ohne Hänger, {} Diktate, {}", d.lage().versuche, speicher());
     Ok(())
 }

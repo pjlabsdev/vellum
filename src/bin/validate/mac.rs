@@ -8,7 +8,8 @@ use vellum::coreml::{Einheit, Feld, Modell, Typ};
 use vellum::echtzeit::{Bilanz, Stand};
 use vellum::stabil::{Stabil, frisch};
 use vellum::mel::{BAENDER, Mel, rahmen};
-use vellum::parakeet::{Gehoert, Parakeet};
+use vellum::parakeet::Parakeet;
+use vellum::schnell::Gehoert;
 use vellum::sprache::Sprache;
 use vellum::stille;
 use vellum::tdt::{LEER, Tdt};
@@ -28,6 +29,11 @@ fn erkenner(name: &str, daten: &Path) -> Result<Erkenner, String> {
             let mut p = Parakeet::laden(&daten.join("parakeet-ultra"), ane)?;
             p.sprache_setzen(sprache());
             Box::new(move |s| p.erkennen(s))
+        }
+        "tinyasr" => {
+            let mut t = vellum::tinyasr::TinyAsr::laden(&daten.join("tinyasr"))?;
+            t.sprache_setzen(sprache());
+            Box::new(move |s| Ok(t.mit_zeiten(s)?.text))
         }
         "parakeet-eigenmel" => {
             let mut p = Parakeet::laden(&daten.join("parakeet-ultra"), ane)?;
@@ -391,7 +397,7 @@ pub fn ruhe(parakeet: &str, cohere: &str, wavs: &[String]) -> Result<(), String>
 /// Lädt alle Modelle wie die App auf einem neuen Mac, nach `ziel/Modelle`, und prüft, dass sie danach als vorhanden gelten.
 pub fn holen(ziel: &Path) -> Result<(), String> {
     use vellum::mac::{genau, holen};
-    for (name, paket) in [("parakeet-ultra", &holen::SPRACHE), ("cohere-2", &holen::GENAU)] {
+    for (name, paket) in [("parakeet-ultra", &holen::SPRACHE), ("cohere-2", &holen::GENAU), ("tinyasr", &holen::TINYASR)] {
         let (uhr, zuletzt) = (Instant::now(), std::cell::Cell::new(0));
         holen::holen(paket, &ziel.join("Modelle").join(name), |a| {
             let zehntel = (a * 10.0) as u32;
@@ -402,7 +408,7 @@ pub fn holen(ziel: &Path) -> Result<(), String> {
         println!("{name}: fertig nach {:.0} s", uhr.elapsed().as_secs_f64());
     }
     let m = ziel.join("Modelle");
-    if !genau::da(&m.join("cohere-2")) {
+    if !genau::da(&m.join("cohere-2")) || !vellum::tinyasr::modell_da(&m.join("tinyasr")) {
         return Err("Modell unvollständig".into());
     }
     Ok(())

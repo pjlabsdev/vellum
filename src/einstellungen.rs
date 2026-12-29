@@ -1,6 +1,7 @@
 //! Einstellungen als lesbare JSON-Datei im eigenen Ordner von Vellum 2.
 use crate::dateien;
 use crate::korrektur::Korrektur;
+use crate::schnell::Schnellmodell;
 use crate::sprache::Sprache;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
@@ -75,6 +76,8 @@ pub struct Einstellungen {
     pub modus: Modus,
     pub sprache: Sprache,
     pub live: bool,
+    /// Das Modell, das beim Sprechen mitschreibt. Kann es die Sprache nicht, springt Parakeet ein, siehe `schnelles`.
+    pub schnell: Schnellmodell,
     /// Am Ende noch einmal mit dem genauen Modell hören.
     pub genau: bool,
     /// „neue Zeile“, „neuer Absatz“ und „lösch das“ ausführen statt hinschreiben.
@@ -107,6 +110,7 @@ impl Default for Einstellungen {
             modus: Modus::Halten,
             sprache: Sprache::Deutsch,
             live: true,
+            schnell: Schnellmodell::Parakeet,
             genau: true,
             sprachbefehle: true,
             ohne_fuellwoerter: true,
@@ -158,6 +162,11 @@ impl Einstellungen {
         Ok(e)
     }
 
+    /// Das Modell, das beim Sprechen wirklich mitschreibt.
+    pub fn schnelles(&self) -> Schnellmodell {
+        self.schnell.fuer(self.sprache)
+    }
+
     pub fn sichern(&self, ordner: &Path) -> Result<(), String> {
         dateien::schreiben(&datei(ordner), &serde_json::to_vec_pretty(self).map_err(|e| e.to_string())?)
     }
@@ -171,13 +180,13 @@ mod tests {
     fn hin_und_zurueck_und_beschaedigt() {
         let o = dateien::testordner("einstellungen");
         assert_eq!(Einstellungen::laden(&o).unwrap(), Einstellungen::default());
-        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, form: Form::Kreis, frost: 35, groesse: Groesse::Gross, aufbewahrung: 0, ..Default::default() };
+        let e = Einstellungen { modus: Modus::Umschalten, sprache: Sprache::Franzoesisch, schnell: Schnellmodell::TinyAsr, form: Form::Kreis, frost: 35, groesse: Groesse::Gross, aufbewahrung: 0, ..Default::default() };
         e.sichern(&o).unwrap();
         assert_eq!(Einstellungen::laden(&o).unwrap(), e);
         std::fs::write(datei(&o), r#"{"live":false,"aufbewahrung":12,"auswahl":true}"#).unwrap();
         let t = Einstellungen::laden(&o).unwrap();
         // Schalter früherer Fassungen, hier der für die Korrektur, stören nicht.
-        assert!(!t.live && t.sprache == Sprache::Deutsch && t.aufbewahrung == 30 && t.anzeige && t.form == Form::Linie && t.frost == 100 && t.groesse == Groesse::Mittel && t.dock && t.updates && !t.entwickler && t.sprachbefehle && t.ohne_fuellwoerter);
+        assert!(!t.live && t.sprache == Sprache::Deutsch && t.schnell == Schnellmodell::Parakeet && t.aufbewahrung == 30 && t.anzeige && t.form == Form::Linie && t.frost == 100 && t.groesse == Groesse::Mittel && t.dock && t.updates && !t.entwickler && t.sprachbefehle && t.ohne_fuellwoerter);
         for (alt, frost) in [("\"klar\"", 0), ("\"milch\"", 100)] {
             std::fs::write(datei(&o), format!(r#"{{"glas":{alt}}}"#)).unwrap();
             assert_eq!(Einstellungen::laden(&o).unwrap().frost, frost);

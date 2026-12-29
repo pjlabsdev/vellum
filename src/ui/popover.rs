@@ -33,14 +33,14 @@ pub fn titel(zustand: Zustand, aktiv: bool, holt: bool) -> &'static str {
 pub fn kurz(s: &Stand) -> String {
     match s.lage.zustand {
         Zustand::Bereit if s.aktiv => format!("Bereit, {}", s.kombination),
-        _ => titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()).into(),
+        _ => titel(s.lage.zustand, s.aktiv, s.laedt_modell().is_some()).into(),
     }
 }
 
 fn unterzeile(s: &Stand) -> String {
     match (s.lage.zustand, &s.lage.ziel) {
         (Zustand::Aufnahme | Zustand::Erkennt, Some(app)) => format!("Text geht an {app}"),
-        (Zustand::OhneModell, _) => if s.laedt_modell.is_some() { "Danach arbeitet Vellum offline".into() } else { "Einmalig laden, dann offline".into() },
+        (Zustand::OhneModell, _) => if s.laedt_modell().is_some() { "Danach arbeitet Vellum offline".into() } else { "Einmalig laden, dann offline".into() },
         (Zustand::Bereit | Zustand::Aufnahme, _) if s.aktiv => match s.e.modus {
             Modus::Halten => format!("{} halten und sprechen", s.kombination),
             Modus::Umschalten => format!("{} drücken und sprechen", s.kombination),
@@ -82,7 +82,7 @@ pub fn zustandsbild(s: &Stand) -> (Option<Farbe>, &'static str) {
 pub fn kopf(mtm: MainThreadMarker, s: &Stand, zahl: bool) -> Retained<NSView> {
     let (farbe, sym) = zustandsbild(s);
     let kreis = Flaeche::neu(mtm, Fuellung::Leer, 0.0).mit(&kreis(mtm, sym, farbe, 36.0, 16.0), 4.0, 4.0, 4.0);
-    let worte = spalte(mtm, &[&text(mtm, titel(s.lage.zustand, s.aktiv, s.laedt_modell.is_some()), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
+    let worte = spalte(mtm, &[&text(mtm, titel(s.lage.zustand, s.aktiv, s.laedt_modell().is_some()), Schrift::Titel, false), &text(mtm, &unterzeile(s), Schrift::Unterzeile, true)], 1.0);
     let rechts = text(mtm, &tempo(s).filter(|_| zahl).map_or(String::new(), |ms| format!("{ms} ms")), Schrift::Titel, true);
     rechts.setToolTip(Some(&ns("Letztes Diktat, vom Ende bis zum Text")));
     let r = reihe(mtm, &[&kreis, &worte, &luft(mtm), &rechts], 12.0);
@@ -106,8 +106,8 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
         });
         alle.push(Retained::into_super(hinweis(mtm, titel, satz, k.as_deref().map(|k| &***k), breit)));
     };
-    if s.lage.zustand == Zustand::OhneModell && s.laedt_modell.is_none() {
-        dazu("Das Sprachmodell fehlt", Some("Einmal 632 MB laden, danach arbeitet Vellum ohne Internet."), Some(("Laden", Aktion::ModellHolen)));
+    if s.lage.zustand == Zustand::OhneModell && s.laedt_modell().is_none() {
+        dazu("Das Sprachmodell fehlt", Some(&format!("Einmal {} laden, danach arbeitet Vellum ohne Internet.", s.e.schnelles().groesse())), Some(("Laden", Aktion::ModellHolen(s.e.schnelles()))));
     }
     match s.mikrofon {
         Freigabe::Erteilt => {}
@@ -124,9 +124,7 @@ fn hinweise(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64)
     if let Update::Laedt(v, a) = &s.update {
         alle.push(Retained::into_super(if *a < 1.0 { fortschritt(mtm, &format!("Vellum {v} wird geladen"), &format!("{:.0} %", a * 100.0), *a) } else { fortschritt(mtm, &format!("Vellum {v} wird geprüft"), "Geladen", 1.0) }));
     }
-    for (name, ganz, anteil) in [("Schnelles Modell", "632 MB", s.laedt_modell), ("Genaues Modell", "1,7 GB", s.laedt_genaues_modell)] {
-        alle.extend(anteil.map(|a| Retained::into_super(fortschritt(mtm, name, &format!("{:.0} % von {ganz}", a * 100.0), a))));
-    }
+    alle.extend(s.downloads().map(|(name, ganz, a)| Retained::into_super(fortschritt(mtm, name, &format!("{:.0} % von {ganz}", a * 100.0), a))));
     let mut dazu = |titel: &str, satz: Option<&str>| alle.push(Retained::into_super(hinweis(mtm, titel, satz, None, breit)));
     for t in [&s.meldung, &s.lage.hinweis].into_iter().flatten() {
         dazu(t, None);
@@ -163,7 +161,8 @@ fn pegel(mtm: MainThreadMarker, s: &Stand, breit: f64, hoch: f64) -> Option<Reta
 
 /// Das laufende oder letzte Diktat: womit und wohin, der Pegel und der Text.
 fn diktat(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun, breit: f64, gross: bool) -> Retained<Flaeche> {
-    let modelle = if s.e.genau && s.genaues_modell { "Parakeet Ultra und Cohere 2" } else { "Parakeet Ultra" };
+    let schnell = s.e.schnelles().name();
+    let modelle = if s.e.genau && s.genaues_modell { &*format!("{schnell} und Cohere 2") } else { schnell };
     let (zeichen, titel, wert) = match (s.lage.zustand, &s.lage.ziel) {
         (Zustand::Aufnahme, Some(app)) => ("waveform", modelle, format!("Schreibt in {app}")),
         (Zustand::Aufnahme, None) => ("waveform", modelle, "Hört zu".into()),

@@ -123,12 +123,12 @@ fn blatt(mtm: MainThreadMarker) -> Retained<Blatt> {
 /// Jedes Feld steht einzeln da: Kommt ein neues dazu, übersetzt das hier nicht mehr, bis entschieden ist, ob es zu sehen ist. Einmal
 /// fehlte der Stand des Updates, und die Suche danach lief, ohne dass sich auf der Seite etwas rührte.
 fn pruefwert(s: &Stand) -> u64 {
-    let Stand { seite, fassung, suche, eintraege, lage: l, e, aktiv, kombination, nimmt_kombination_auf, mikrofon, bedienungshilfen, anmeldung, laedt_modell, genaues_modell, laedt_genaues_modell, proben, modelle, update, nachgesehen, geloescht, meldung } = s;
+    let Stand { seite, fassung, suche, eintraege, lage: l, e, aktiv, kombination, nimmt_kombination_auf, mikrofon, bedienungshilfen, anmeldung, schnelle_da, laedt_schnelle, genaues_modell, laedt_genaues_modell, proben, modelle, update, nachgesehen, geloescht, meldung } = s;
     let mut h = DefaultHasher::new();
     // Den Glasregler stellt die Hand, und die Pille daneben folgt von selbst. Neu gebaut verlöre er Maus und Tastatur.
     let e = Einstellungen { frost: 0, ..e.clone() };
     format!("{:?}", (fassung, &e, aktiv, kombination, nimmt_kombination_auf, mikrofon, bedienungshilfen, anmeldung)).hash(&mut h);
-    format!("{:?}", (laedt_modell, genaues_modell, laedt_genaues_modell, meldung)).hash(&mut h);
+    format!("{:?}", (schnelle_da, laedt_schnelle, genaues_modell, laedt_genaues_modell, meldung)).hash(&mut h);
     match seite {
         Seite::Uebersicht => format!("{:?}", (l.zustand, &l.text, &l.ziel, &l.hinweis, l.nicht_eingefuegt, l.erkennung_ms, update)).hash(&mut h),
         Seite::Verlauf => format!("{:?}", (suche, eintraege, geloescht)).hash(&mut h),

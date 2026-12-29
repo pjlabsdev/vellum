@@ -179,7 +179,12 @@ impl Haupt {
                 einfuegen::freigegeben(true);
                 self.systemeinstellungen("Privacy_Accessibility");
             }
-            Aktion::ModellHolen => self.holen(&holen::SPRACHE, modellordner(), |h| &h.laedt_modell, |h| h.diktat.laden()),
+            Aktion::ModellHolen(m) => self.schnelles_holen(m),
+            Aktion::Schnell(m) if schnellordner().da(m) => self.schnell_waehlen(m),
+            Aktion::Schnell(m) => {
+                self.umstellen.set(Some(m));
+                self.schnelles_holen(m);
+            }
             Aktion::GenauesModellHolen => self.holen(&holen::GENAU, genauordner(), |h| &h.laedt_genau, |h| h.diktat.laden()),
             Aktion::Genau(an) => self.aendern(|e| e.genau = an),
             Aktion::KombinationAufnehmen => self.kombination_aufnehmen(),
@@ -295,9 +300,18 @@ impl Haupt {
     }
 
     fn modell_loeschen(&'static self, m: Modell) {
+        // Das andere schnelle Modell, falls es da ist.
+        let ersatz = if let Modell::Sofort(m) = m { Schnellmodell::ALLE.into_iter().find(|a| *a != m && schnellordner().da(*a)) } else { None };
         let (name, folge, wo) = match m {
-            Modell::Sofort => ("Das schnelle Modell löschen?", "Ohne dieses Modell geht kein Diktat mehr, bis du es wieder lädst (632 MB).", modellordner()),
-            Modell::Genau => ("Das genaue Modell löschen?", "Vellum schreibt dann nur mit dem schnellen Modell und macht mehr Fehler. Neu geladen werden müssen 1,7 GB.", genauordner()),
+            Modell::Sofort(m) => {
+                let folge = match (m, ersatz) {
+                    (_, None) => format!("Ohne dieses Modell geht kein Diktat mehr, bis du es wieder lädst ({}).", m.groesse()),
+                    (Schnellmodell::Parakeet, _) => "Dann schreibt TinyASR mit, aber nur auf Deutsch und Französisch. In anderen Sprachen geht kein Diktat mehr.".into(),
+                    (Schnellmodell::TinyAsr, _) => "Dann schreibt Parakeet Ultra mit.".into(),
+                };
+                (format!("{} löschen?", m.name()), folge, schnellordner().von(m).to_path_buf())
+            }
+            Modell::Genau => ("Das genaue Modell löschen?".into(), "Vellum schreibt dann nur mit dem schnellen Modell und macht mehr Fehler. Neu geladen werden müssen 1,7 GB.".into(), genauordner()),
         };
         // Über `VELLUM_MODELL` und `VELLUM_GENAU` benutzt die Entwicklung fremde Ordner, dort hat Vellum nichts zu löschen.
         if !wo.starts_with(ordner()) {
@@ -305,7 +319,7 @@ impl Haupt {
             return self.neu_zeichnen();
         }
         let f = NSAlert::new(self.mtm);
-        f.setMessageText(&ns(name));
+        f.setMessageText(&ns(&name));
         f.setInformativeText(&ns(&format!("{folge} Es kommt in den Papierkorb. Der Platz wird erst frei, wenn du ihn leerst.")));
         f.addButtonWithTitle(&ns("Abbrechen"));
         f.addButtonWithTitle(&ns("Löschen")).setHasDestructiveAction(true);
@@ -316,7 +330,10 @@ impl Haupt {
             }
             let u = NSURL::fileURLWithPath(&ns(&wo.to_string_lossy()));
             let r = NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&u, None);
-            if m == Modell::Sofort {
+            if let Modell::Sofort(m) = m {
+                if let Some(a) = ersatz.filter(|_| r.is_ok() && self.e.borrow().schnell == m) {
+                    self.aendern(|e| e.schnell = a);
+                }
                 self.diktat.laden();
             }
             self.meldung.replace(r.err().map(|f| format!("Das Modell ließ sich nicht löschen: {}", f.localizedDescription())));
@@ -324,8 +341,40 @@ impl Haupt {
         }
     }
 
+    /// Dieses Modell schreibt ab dem nächsten Diktat mit.
+    fn schnell_waehlen(&'static self, m: Schnellmodell) {
+        self.umstellen.set(None);
+        self.aendern(|e| e.schnell = m);
+    }
+
+    fn schnelles_holen(&'static self, m: Schnellmodell) {
+        match m {
+            Schnellmodell::Parakeet => self.holen(&holen::SPRACHE, modellordner(), |h| &h.laedt_modell, |h| h.schnelles_geholt(Schnellmodell::Parakeet)),
+            Schnellmodell::TinyAsr => self.holen(&holen::TINYASR, tinyordner(), |h| &h.laedt_tinyasr, |h| h.schnelles_geholt(Schnellmodell::TinyAsr)),
+        }
+    }
+
+    /// Das Laden ist zu Ende, auch wenn es scheiterte.
+    fn schnelles_geholt(&'static self, m: Schnellmodell) {
+        let umstellen = self.umstellen.get() == Some(m);
+        if umstellen {
+            self.umstellen.set(None);
+        }
+        if !schnellordner().da(m) {
+            return;
+        }
+        let (passt, schreibt) = (m.fuer(self.e.borrow().sprache) == m, self.e.borrow().schnelles());
+        // Ist es das einzige und kann die Sprache, geht es mit diesem los.
+        let einziges = passt && !schnellordner().da(schreibt) && self.laedt(schreibt).get().is_none();
+        if schreibt == m && self.diktat.ohne_modell() {
+            self.diktat.laden();
+        } else if umstellen || einziges {
+            self.schnell_waehlen(m);
+        }
+    }
+
     /// Lädt ein Modell im Hintergrund. `anteil` ist die zugehörige Anzeige, `danach` läuft auf dem Hauptfaden.
-    fn holen(&'static self, paket: &'static holen::Paket, ziel: PathBuf, anteil: fn(&Haupt) -> &Cell<Option<f64>>, danach: fn(&Haupt)) {
+    fn holen(&'static self, paket: &'static holen::Paket, ziel: PathBuf, anteil: fn(&Haupt) -> &Cell<Option<f64>>, danach: fn(&'static Haupt)) {
         if anteil(self).replace(Some(0.0)).is_some() {
             return;
         }

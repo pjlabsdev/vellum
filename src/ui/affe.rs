@@ -85,7 +85,9 @@ fn folgen(s: &mut Stand, a: Aktion) {
                 s.geloescht = Some(Geloescht::Wort(i, s.e.korrekturen.remove(i)));
             }
         }
-        Aktion::ModellHolen => s.laedt_modell = Some(0.0),
+        Aktion::ModellHolen(m) => s.laedt_schnelle[m as usize] = Some(0.0),
+        Aktion::Schnell(m) if s.schnelle_da[m as usize] => s.e.schnell = m,
+        Aktion::Schnell(m) => s.laedt_schnelle[m as usize] = Some(0.0),
         Aktion::GenauesModellHolen => s.laedt_genaues_modell = Some(0.0),
         Aktion::Neuigkeiten(_) | Aktion::UpdateZeigen | Aktion::UpdateFensterZu | Aktion::Zurueck | Aktion::Vor | Aktion::Suchen | Aktion::Gesucht | Aktion::Kopieren(_) | Aktion::Beenden | Aktion::Mikrofon | Aktion::Bedienungshilfen | Aktion::ModellLoeschen(_) | Aktion::OrdnerZeigen | Aktion::WoerterbuchAusgeben | Aktion::WoerterbuchEinlesen => {}
     }
@@ -103,8 +105,8 @@ fn geschehen(z: &mut Zufall, s: &mut Stand) {
             let v = String::from("2.8.0");
             s.update = [Update::Ruhe, Update::Aktuell, Update::Kommt(v.clone()), Update::Neu(v.clone(), z.text()), Update::Laedt(v.clone(), 0.4), Update::Bereit(v), Update::Fehler(z.text()), Update::Laedt("2.8.0".into(), 1.0), Update::Erneuert, Update::OhneAntwort(z.text()), Update::Wartet("2.8.0".into())][z.zahl(11)].clone();
         }
-        5 => (s.laedt_modell, s.laedt_genaues_modell) = (z.ja().then(|| z.zahl(101) as f64 / 100.0), z.ja().then(|| z.zahl(101) as f64 / 100.0)),
-        6 => (s.mikrofon, s.bedienungshilfen, s.genaues_modell) = ([Freigabe::Offen, Freigabe::Erteilt, Freigabe::Verweigert][z.zahl(3)], z.ja(), z.ja()),
+        5 => (s.laedt_schnelle, s.laedt_genaues_modell) = ([0, 1].map(|_| z.ja().then(|| z.zahl(101) as f64 / 100.0)), z.ja().then(|| z.zahl(101) as f64 / 100.0)),
+        6 => (s.schnelle_da, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = ([z.ja(), z.ja()], [Freigabe::Offen, Freigabe::Erteilt, Freigabe::Verweigert][z.zahl(3)], z.ja(), z.ja()),
         7 => {
             let n = if z.zahl(4) == 0 { 300 } else { z.zahl(6) };
             s.eintraege = if z.zahl(8) == 0 { Err(z.text()) } else { Ok((0..n).map(|i| Eintrag { id: i.to_string(), text: z.text(), zeit: jetzt() - z.zahl(9_000_000) as f64 }).collect()) };

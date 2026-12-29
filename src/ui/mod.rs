@@ -20,6 +20,7 @@ pub mod updatefenster;
 
 use crate::einstellungen::{Form, Groesse, Modus};
 use crate::leistung::{Modelllage, Probe};
+use crate::schnell::Schnellmodell;
 use crate::sprache::Sprache;
 use std::rc::Rc;
 
@@ -41,7 +42,10 @@ pub enum Aktion {
     Beenden,
     Mikrofon,
     Bedienungshilfen,
-    ModellHolen,
+    /// Lädt ein schnelles Modell.
+    ModellHolen(Schnellmodell),
+    /// Dieses Modell soll mitschreiben. Fehlt es noch, wird es erst geladen.
+    Schnell(Schnellmodell),
     KombinationAufnehmen,
     Genau(bool),
     GenauesModellHolen,
@@ -101,7 +105,7 @@ pub enum Seite {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Modell {
-    Sofort,
+    Sofort(Schnellmodell),
     Genau,
 }
 
@@ -133,7 +137,10 @@ pub struct Stand {
     pub mikrofon: crate::mac::aufnahme::Freigabe,
     pub bedienungshilfen: bool,
     pub anmeldung: bool,
-    pub laedt_modell: Option<f64>,
+    /// Welche schnellen Modelle auf dem Mac liegen, in der Reihenfolge von `Schnellmodell::ALLE`.
+    pub schnelle_da: [bool; 2],
+    /// Wie weit das Laden der schnellen Modelle ist.
+    pub laedt_schnelle: [Option<f64>; 2],
     pub genaues_modell: bool,
     pub laedt_genaues_modell: Option<f64>,
     /// Nur für die Seite „Leistung“ gefüllt, das Neueste zuletzt.
@@ -146,4 +153,17 @@ pub struct Stand {
     pub geloescht: Option<Geloescht>,
     /// Hinweis, der nicht vom Diktat kommt, etwa vom Speichern der Einstellungen.
     pub meldung: Option<String>,
+}
+
+impl Stand {
+    /// Wie weit das Modell geladen ist, das mitschreiben soll.
+    pub fn laedt_modell(&self) -> Option<f64> {
+        self.laedt_schnelle[self.e.schnelles() as usize]
+    }
+
+    /// Alle Modelle, die gerade geladen werden.
+    pub fn downloads(&self) -> impl Iterator<Item = (&'static str, &'static str, f64)> {
+        let schnelle = Schnellmodell::ALLE.into_iter().zip(self.laedt_schnelle).map(|(m, a)| (m.name(), m.groesse(), a));
+        schnelle.chain([("Genaues Modell", "1,7 GB", self.laedt_genaues_modell)]).filter_map(|(name, groesse, a)| Some((name, groesse, a?)))
+    }
 }

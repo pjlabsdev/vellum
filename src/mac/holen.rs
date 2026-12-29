@@ -25,6 +25,12 @@ pub const GENAU: Paket = Paket {
     liste: include_str!("../../daten/cohere-2.liste"),
 };
 
+/// TinyASR für Deutsch und Französisch, von Telegram, mit der Erkennung von Sprechpausen.
+pub const TINYASR: Paket = Paket {
+    quelle: "https://huggingface.co/TelegramMessenger/TinyASR/resolve/0b8ad96c026b90e3d47e20fa2b3d7b0c87a68239/models/",
+    liste: include_str!("../../daten/tinyasr.liste"),
+};
+
 impl Paket {
     fn dateien(&self) -> impl Iterator<Item = (u64, &'static str, &'static str)> {
         self.liste.lines().filter_map(|z| {
@@ -119,6 +125,8 @@ mod tests {
                 assert!(namen[i + 1..].iter().all(|m| !m.starts_with(teil)), "{n}");
             }
         }
+        let namen: Vec<_> = super::TINYASR.dateien().map(|d| (d.0 > 0 && d.1.len() == 64, d.2)).collect();
+        assert_eq!(namen, [(true, "silero_vad.onnx.gz"), (true, "fr-de.tzf.gz")]);
         let namen: Vec<_> = super::SPRACHE.dateien().collect();
         assert!(namen.iter().all(|d| d.0 > 0 && d.1.len() == 64 && !d.2.contains("..")));
         for teil in ["Preprocessor.mlmodelc/weights/weight.bin", "Encoder.mlmodelc/weights/weight.bin", "Decoder.mlmodelc/", "JointDecisionv3.mlmodelc/", "parakeet_vocab.json"] {

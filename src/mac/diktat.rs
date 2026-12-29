@@ -7,13 +7,13 @@ use super::vorspiel;
 use super::genau::{Genau, Zuhoeren};
 use crate::anhang::{Anhang, VORLAEUFIG, VORLAEUFIG_GENAU};
 use crate::{abschluss, befehle};
-use crate::coreml::Einheit;
 use crate::einstellungen::Einstellungen;
 use crate::korrektur;
 use crate::leistung::{self, Bilanz, SCHNELL, Verbrauch};
 use crate::mitschrift::Mitschrift;
 use crate::live::{Ende, Sitzung, Zielfeld};
-use crate::parakeet::{FENSTER, Gehoert, Parakeet};
+use crate::parakeet::{FENSTER, Parakeet};
+use crate::schnell::{Gehoert, Schnell, Schnellmodell};
 use crate::sprache::Sprache;
 use crate::stabil::frisch;
 use crate::stichworte::Stichwort;
@@ -90,6 +90,29 @@ enum Befehl {
     Laden,
 }
 
+/// Wo die schnellen Modelle liegen.
+#[derive(Clone)]
+pub struct Ordner {
+    pub parakeet: PathBuf,
+    pub tinyasr: PathBuf,
+}
+
+impl Ordner {
+    pub fn von(&self, art: Schnellmodell) -> &Path {
+        match art {
+            Schnellmodell::Parakeet => &self.parakeet,
+            Schnellmodell::TinyAsr => &self.tinyasr,
+        }
+    }
+
+    pub fn da(&self, art: Schnellmodell) -> bool {
+        match art {
+            Schnellmodell::Parakeet => modell_da(&self.parakeet),
+            Schnellmodell::TinyAsr => crate::tinyasr::modell_da(&self.tinyasr),
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Diktat {
     befehle: Sender<Befehl>,
@@ -109,14 +132,14 @@ fn sperren(m: &Mutex<Lage>) -> MutexGuard<'_, Lage> {
 
 impl Diktat {
     /// `geaendert` läuft auf dem Faden des Diktats, sobald sich die Lage ändert.
-    pub fn starten(ordner: PathBuf, modell: PathBuf, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
+    pub fn starten(ordner: PathBuf, modelle: Ordner, genau: Genau, e: Einstellungen, geaendert: impl Fn() + Send + 'static) -> Result<Self, String> {
         let (befehle, kommt) = channel();
         let lage = Lage { zustand: Zustand::Laedt, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: None, seit: None, versuche: 0 };
         let lage = Arc::new(Mutex::new(lage));
         let fuer_faden = lage.clone();
         // Gebaut wird er erst auf seinem Faden: Die Felder fremder Apps dürfen ihn nicht verlassen.
-        let frische = Frische::neu(frische::frei(&modell), Instant::now());
-        let laufen = move || Arbeiter { frische, kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modell, genau, vorgemerkt: None, e, erkenner: Erkenner::Fehlt, ziel_pid: 0, anhang: None, stichworte: Arc::new([]), davor: None }.laufen();
+        let frische = Frische::neu(frische::frei(&modelle.parakeet), Instant::now());
+        let laufen = move || Arbeiter { frische, kommt, lage: fuer_faden, geaendert: Box::new(geaendert), ordner, modelle, genau, vorgemerkt: None, art: e.schnelles(), e, erkenner: Erkenner::Fehlt, ausgeruht: Instant::now(), ziel_pid: 0, anhang: None, stichworte: Arc::new([]), davor: None }.laufen();
         std::thread::Builder::new().name("diktat".into()).spawn(laufen).map_err(|e| e.to_string())?;
         Ok(Self { befehle, lage })
     }
@@ -171,23 +194,23 @@ impl Diktat {
 enum Erkenner {
     Fehlt,
     Ruht,
-    Laedt(JoinHandle<Result<Parakeet, String>>),
-    Da(Box<Parakeet>),
+    Laedt(JoinHandle<Result<Schnell, String>>),
+    Da(Box<Schnell>),
 }
 
 impl Erkenner {
     /// Ein Diktat beginnt: Lädt im Hintergrund, während schon aufgenommen wird.
-    fn wecken(&mut self, modell: &Path) {
+    fn wecken(&mut self, art: Schnellmodell, modell: &Path) {
         if matches!(self, Self::Ruht) {
             let ordner = modell.to_path_buf();
             *self = Self::Laedt(std::thread::spawn(move || {
                 crate::vorrang::nehmen();
-                Parakeet::laden(&ordner, Einheit::CpuUndNeuralEngine)
+                Schnell::laden(art, &ordner)
             }));
         }
     }
 
-    fn da(&mut self) -> Result<&mut Parakeet, String> {
+    fn da(&mut self) -> Result<&mut Schnell, String> {
         if let Self::Laedt(_) = self
             && let Self::Laedt(l) = std::mem::replace(self, Self::Ruht)
         {
@@ -214,12 +237,16 @@ struct Arbeiter {
     lage: Arc<Mutex<Lage>>,
     geaendert: Box<dyn Fn() + Send>,
     ordner: PathBuf,
-    modell: PathBuf,
+    modelle: Ordner,
     genau: Genau,
     /// Ein neues Diktat, das begann, während das vorige noch genauer gehört wurde.
     vorgemerkt: Option<Befehl>,
     e: Einstellungen,
+    /// Welches Modell `erkenner` ist.
+    art: Schnellmodell,
     erkenner: Erkenner,
+    /// Vorher soll das schnelle Modell mitten im Diktat nicht wieder hören.
+    ausgeruht: Instant,
     frische: Frische,
     /// Die App, in die das laufende Diktat schreibt.
     ziel_pid: i32,
@@ -275,7 +302,12 @@ impl Arbeiter {
     fn laufen(&mut self) {
         crate::vorrang::nehmen();
         self.laden();
-        while let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) {
+        loop {
+            // Eine andere Wahl oder Sprache verlangt vielleicht ein anderes Modell. Während eines Diktats bleibt es dasselbe.
+            if self.art != self.e.schnelles() {
+                self.laden();
+            }
+            let Some(b) = self.vorgemerkt.take().or_else(|| self.naechster()) else { return };
             match b {
                 Befehl::Start if !matches!(self.erkenner, Erkenner::Fehlt) => {
                     self.diktieren();
@@ -325,15 +357,17 @@ impl Arbeiter {
 
     /// Hat macOS die eingerichteten Modelle gelöscht, richtet es sie jetzt wieder ein und nicht erst im nächsten Diktat.
     fn auffrischen(&mut self) {
-        let Some(u) = self.frische.pruefen(frische::frei(&self.modell), Instant::now()) else { return };
+        let Some(u) = self.frische.pruefen(frische::frei(&self.modelle.parakeet), Instant::now()) else { return };
         if matches!(self.erkenner, Erkenner::Fehlt) {
             return;
         }
-        let ordner = self.modell.clone();
-        std::thread::spawn(move || {
-            let _ = Parakeet::auffrischen(&ordner);
-            crate::speicher::zurueckgeben();
-        });
+        if self.art == Schnellmodell::Parakeet {
+            let ordner = self.modelle.parakeet.clone();
+            std::thread::spawn(move || {
+                let _ = Parakeet::auffrischen(&ordner);
+                crate::speicher::zurueckgeben();
+            });
+        }
         if self.e.genau && u != Umfang::Schnelles {
             self.genau.auffrischen(u == Umfang::Alles);
         }
@@ -344,9 +378,11 @@ impl Arbeiter {
     }
 
     fn laden(&mut self) {
-        if !modell_da(&self.modell) {
+        self.art = self.e.schnelles();
+        if !self.modelle.da(self.art) {
             // Eben gelöscht: Auch der Speicher wird frei.
             self.erkenner = Erkenner::Fehlt;
+            SCHNELL.geladen(None);
             crate::speicher::zurueckgeben();
             self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, None));
             return;
@@ -354,7 +390,11 @@ impl Arbeiter {
         self.zeigen(|l| l.zustand = Zustand::Laedt);
         SCHNELL.laedt();
         // Einmal warmlaufen, damit nicht das erste Diktat das Einrichten bezahlt.
-        let geladen = Parakeet::laden(&self.modell, Einheit::CpuUndNeuralEngine).and_then(|mut p| p.erkennen(&[0.0; 16_000]).map(|_| p));
+        // Das bisherige zuerst weg, sonst lägen beide zugleich im Speicher.
+        if matches!(self.erkenner, Erkenner::Da(_)) {
+            self.erkenner.ruhen();
+        }
+        let geladen = Schnell::laden(self.art, self.modelle.von(self.art)).and_then(|mut p| p.erkennen(&[0.0; 16_000]).map(|_| p));
         match geladen {
             Ok(mut p) => {
                 p.einrichten();
@@ -365,7 +405,11 @@ impl Arbeiter {
                 }
                 self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::Bereit, None));
             }
-            Err(e) => self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, Some(format!("Das Sprachmodell lässt sich nicht laden: {e}")))),
+            Err(e) => {
+                self.erkenner = Erkenner::Fehlt;
+                SCHNELL.geladen(None);
+                self.zeigen(|l| (l.zustand, l.hinweis) = (Zustand::OhneModell, Some(format!("Das Sprachmodell lässt sich nicht laden: {e}"))));
+            }
         }
     }
 
@@ -398,6 +442,7 @@ impl Arbeiter {
             neu = frisch(&enden, s.len() as f64 / 16_000.0).min(geraten).max(enden.len().saturating_sub(sicher));
             Ok(text)
         }, |t| aufbereiten(&self.e, t))?;
+        self.ausgeruht = Instant::now() + uhr.elapsed() * p.musse();
         SCHNELL.gehoert(uhr);
         self.fenster_melden();
         Ok(neu)
@@ -425,7 +470,7 @@ impl Arbeiter {
             Err(e) => return self.nichts_geworden(Some(e)),
         };
         let ton = aufnahme.ton();
-        self.erkenner.wecken(&self.modell);
+        self.erkenner.wecken(self.art, self.modelle.von(self.art));
         self.zeigen(|l| {
             *l = Lage { zustand: Zustand::Aufnahme, text: String::new(), ziel: None, hinweis: None, nicht_eingefuegt: false, erledigt: false, erkennung_ms: None, bilanz: None, ton: Some(ton.clone()), seit: Some(Instant::now()), versuche: l.versuche };
         });
@@ -545,7 +590,7 @@ impl Arbeiter {
             if self.e.live && !samples.is_empty() && pause.is_none() && let Some(z) = zuhoeren.as_mut() {
                 z.mitten(samples, &m.text(), m.haengt());
             }
-            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + STAND) {
+            if self.e.live && fehler < 3 && !samples.is_empty() && !ruht && (pause.is_some() || beginn >= self.ausgeruht) && m.schnell_faellig(laenge) && (spricht || laenge >= gehoert + STAND) {
                 match self.erkennen(m, samples) {
                     Ok(frisch) => {
                         (gehoert, fehler) = (laenge, 0);
