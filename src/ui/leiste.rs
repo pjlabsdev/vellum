@@ -56,7 +56,7 @@ static FUNDE: [Fund; 42] = [
     fund("Eigennamen", Seite::Woerterbuch, None, "wörter namen schreibweise hinzufügen"),
     fund("Wörterbuch importieren", Seite::Woerterbuch, None, "csv tabelle einlesen datei"),
     fund("Wörterbuch exportieren", Seite::Woerterbuch, None, "csv tabelle sichern datei"),
-    fund("Schnelles Modell", Seite::Modelle, None, "parakeet laden löschen speicherplatz"),
+    fund("Schnelles Modell", Seite::Modelle, None, "parakeet tinyasr telegram klein sparsam wählen laden löschen speicherplatz"),
     fund("Genaues Modell", Seite::Modelle, None, "cohere transcribe laden löschen speicherplatz"),
     fund("Beim Anmelden starten", Seite::Allgemein, Some("Start"), "autostart login"),
     fund("Immer im Dock zeigen", Seite::Allgemein, Some("Start"), "symbol icon"),
@@ -139,7 +139,7 @@ fn hinweise(s: &Stand) -> Vec<Zeile> {
         1 => alle.push(Zeile::Hinweis("Freigabe fehlt".into(), Farbe::Orange, Seite::Allgemein)),
         n => alle.push(Zeile::Hinweis(format!("{n} Freigaben fehlen"), Farbe::Orange, Seite::Allgemein)),
     }
-    if let Some(a) = s.laedt_modell.or(s.laedt_genaues_modell) {
+    if let Some(a) = s.downloads().next().map(|d| d.2) {
         alle.push(Zeile::Hinweis(format!("Modell lädt, {:.0} %", a * 100.0), Farbe::Blau, Seite::Modelle));
     } else if s.lage.zustand == Zustand::OhneModell {
         alle.push(Zeile::Hinweis("Sprachmodell fehlt".into(), Farbe::Orange, Seite::Modelle));
@@ -540,7 +540,7 @@ mod tests {
         let mut s = super::super::bilder::stand(Zustand::OhneModell);
         (s.mikrofon, s.bedienungshilfen) = (Freigabe::Offen, false);
         assert_eq!(hinweise(&s), [Zeile::Hinweis("2 Freigaben fehlen".into(), Farbe::Orange, Seite::Allgemein), Zeile::Hinweis("Sprachmodell fehlt".into(), Farbe::Orange, Seite::Modelle)]);
-        (s.mikrofon, s.laedt_modell) = (Freigabe::Erteilt, Some(0.42));
+        (s.mikrofon, s.laedt_schnelle[0]) = (Freigabe::Erteilt, Some(0.42));
         assert_eq!(hinweise(&s), [Zeile::Hinweis("Freigabe fehlt".into(), Farbe::Orange, Seite::Allgemein), Zeile::Hinweis("Modell lädt, 42 %".into(), Farbe::Blau, Seite::Modelle)]);
     }
 

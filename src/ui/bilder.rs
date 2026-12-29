@@ -33,7 +33,8 @@ pub(super) fn stand(zustand: Zustand) -> Stand {
         mikrofon: Freigabe::Erteilt,
         bedienungshilfen: true,
         anmeldung: false,
-        laedt_modell: None,
+        schnelle_da: [true, false],
+        laedt_schnelle: [None; 2],
         genaues_modell: true,
         laedt_genaues_modell: None,
         proben: Vec::new(),
@@ -88,7 +89,7 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     let wort = |id: &str, von: &str, nach: &str| Korrektur { id: id.into(), von: von.into(), nach: nach.into() };
     dazu("seite-uebersicht", Seite::Uebersicht, &|s| (s.lage.text, s.lage.erkennung_ms) = (BEISPIEL.into(), Some(48.0)));
     dazu("seite-uebersicht-aufnahme", Seite::Uebersicht, &|s| (s.lage.zustand, s.lage.text, s.lage.ziel, s.lage.ton) = (Zustand::Aufnahme, BEISPIEL.into(), Some("TextEdit".into()), Some(stimme())));
-    dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, Freigabe::Offen, false, false));
+    dazu("seite-uebersicht-erster-start", Seite::Uebersicht, &|s| (s.lage.zustand, s.schnelle_da, s.mikrofon, s.bedienungshilfen, s.genaues_modell) = (Zustand::OhneModell, [false; 2], Freigabe::Offen, false, false));
     dazu("seite-diktat", Seite::Diktat, &|_| {});
     dazu("seite-pille", Seite::Pille, &|_| {});
     dazu("seite-pille-durchsichtig", Seite::Pille, &|s| (s.e.form, s.e.frost) = (crate::einstellungen::Form::Mikrofon, 35));
@@ -101,6 +102,10 @@ fn seitenstaende() -> Vec<(&'static str, Stand)> {
     dazu("seite-woerterbuch", Seite::Woerterbuch, &|s| s.e.korrekturen = vec![wort("1", "welum", "Vellum"), wort("2", "tor bar", "TorBar")]);
     dazu("seite-modelle", Seite::Modelle, &|_| {});
     dazu("seite-modelle-laden", Seite::Modelle, &|s| (s.genaues_modell, s.laedt_genaues_modell) = (false, Some(0.42)));
+    let tiny = crate::schnell::Schnellmodell::TinyAsr;
+    dazu("seite-modelle-tinyasr", Seite::Modelle, &|s| (s.e.schnell, s.schnelle_da) = (tiny, [true; 2]));
+    dazu("seite-modelle-tinyasr-andere-sprache", Seite::Modelle, &|s| (s.e.schnell, s.e.sprache, s.schnelle_da) = (tiny, crate::sprache::Sprache::Englisch, [true; 2]));
+    dazu("seite-modelle-tinyasr-laden", Seite::Modelle, &|s| s.laedt_schnelle[1] = Some(0.42));
     dazu("seite-verlauf-geloescht", Seite::Verlauf, &|s| (s.eintraege, s.geloescht) = (Ok(eintraege[1..].to_vec()), Some(Geloescht::Diktat(eintraege[0].clone()))));
     dazu("seite-woerterbuch-geloescht", Seite::Woerterbuch, &|s| (s.e.korrekturen, s.geloescht) = (vec![wort("1", "welum", "Vellum")], Some(Geloescht::Wort(1, wort("2", "tor bar", "TorBar")))));
     dazu("seite-allgemein", Seite::Allgemein, &|_| {});
@@ -138,7 +143,7 @@ fn ansichten(mtm: MainThreadMarker, h: &Halter) -> Vec<(&'static str, Retained<N
     let mut erster = stand(Zustand::OhneModell);
     (erster.mikrofon, erster.bedienungshilfen) = (Freigabe::Offen, false);
     let mut laden = stand(Zustand::OhneModell);
-    laden.laedt_modell = Some(0.42);
+    laden.laedt_schnelle[0] = Some(0.42);
     let mut nimmt = stand(Zustand::Aufnahme);
     (nimmt.lage.text, nimmt.lage.ziel, nimmt.lage.ton) = (beispiel.into(), Some("TextEdit".into()), Some(stimme()));
     let mut fertig = stand(Zustand::Bereit);

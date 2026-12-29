@@ -2,6 +2,7 @@
 //! zwei. Beim Mitschreiben ist seit der letzten Pause meist viel weniger offen, dafür gibt es eine Fassung mit kürzerem Fenster.
 use crate::coreml::{Einheit, Feld, Modell, Typ};
 use crate::mel::{BAENDER, Mel, rahmen};
+use crate::schnell::Gehoert;
 use crate::sprache::Sprache;
 use crate::stabil::einig;
 use crate::tdt::{KLANG, Spur, Stueck, Tdt};
@@ -130,17 +131,6 @@ pub struct Parakeet {
     /// Zum Mitschreiben: das Gelesene, einmal ohne und einmal mit einem Satz in der gewählten Sprache davor.
     spur: Option<Spur>,
     eingestimmt: Option<Spur>,
-}
-
-/// Was in einem Stück Aufnahme zu hören war.
-pub struct Gehoert {
-    pub text: String,
-    /// Das Ende jedes Worts in Sekunden, auf einen Rahmen (80 ms) genau.
-    pub enden: Vec<f64>,
-    /// So viele Wörter vorn stehen fest genug, um sie schon beim Sprechen zu zeigen.
-    pub sicher: usize,
-    /// Wie gewiss sich das Modell bei jedem Wort war, 0 bis 1.
-    pub gewiss: Vec<f32>,
 }
 
 impl Parakeet {

@@ -31,6 +31,7 @@ pub mod packen;
 #[cfg(target_os = "macos")]
 pub mod parakeet;
 pub mod platz;
+pub mod schnell;
 pub mod schnitt;
 pub mod schreiber;
 pub mod speicher;
@@ -41,6 +42,7 @@ pub mod stille;
 pub mod tafel;
 pub mod takt;
 pub mod tdt;
+pub mod tinyasr;
 #[cfg(target_os = "macos")]
 pub mod ui;
 pub mod umtasten;

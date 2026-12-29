@@ -59,7 +59,7 @@ fn aufbauen(mtm: MainThreadMarker) {
         Err(f) => (Einstellungen::default(), Some(format!("{f}. Es gelten die Vorgaben."))),
     };
     let kuerzel = Arc::new(Mutex::new(Kuerzel::neu(e.kombination, e.modus)));
-    let diktat = match genau::Genau::starten(genauordner()).and_then(|g| Diktat::starten(ordner(), modellordner(), g, e.clone(), || haupt(|h| h.lage_neu()))) {
+    let diktat = match genau::Genau::starten(genauordner()).and_then(|g| Diktat::starten(ordner(), schnellordner(), g, e.clone(), || haupt(|h| h.lage_neu()))) {
         Ok(d) => d,
         Err(f) => {
             eprintln!("Vellum startet nicht: {f}");
@@ -92,6 +92,8 @@ fn aufbauen(mtm: MainThreadMarker) {
         aktiv: Cell::new(true),
         horcht: Cell::new(false),
         laedt_modell: Cell::new(None),
+        laedt_tinyasr: Cell::new(None),
+        umstellen: Cell::new(None),
         laedt_genau: Cell::new(None),
         meldung: RefCell::new(meldung),
         update: Default::default(),
@@ -124,7 +126,7 @@ fn aufbauen(mtm: MainThreadMarker) {
     std::mem::forget(NSEvent::addGlobalMonitorForEventsMatchingMask_handler(maus, &klick));
     h.neu_zeichnen();
     // Fehlen Modell oder Freigaben, zeigt die Übersicht, was zu tun ist, auch nach der Anmeldung.
-    let fehlt = !crate::mac::diktat::modell_da(&modellordner()) || !einfuegen::freigegeben(false);
+    let fehlt = !schnellordner().da(h.e.borrow().schnelles()) || !einfuegen::freigegeben(false);
     let nach_update = h.updates_starten();
     if nach_update == Some(update::Start::Offen) {
         h.updates_zeigen(false);

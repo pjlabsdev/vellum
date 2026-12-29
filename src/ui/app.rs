@@ -6,9 +6,10 @@ use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, popover};
 use crate::einstellungen::{Einstellungen, Kombination, ZUSATZ};
 use crate::korrektur;
 use crate::leistung::{self, Messer};
+use crate::schnell::Schnellmodell;
 use crate::kuerzel::{Kuerzel, Signal, anzeige};
 use crate::mac::aufnahme::{self, Freigabe};
-use crate::mac::diktat::{Diktat, Zustand};
+use crate::mac::diktat::{Diktat, Ordner, Zustand};
 use crate::mac::{einfuegen, genau, holen, taste, tausch};
 use crate::update::Update;
 use crate::verlauf::{Eintrag, Verlauf, jetzt};
@@ -69,6 +70,14 @@ fn modellordner() -> PathBuf {
     std::env::var_os("VELLUM_MODELL").map_or_else(|| ordner().join("Modelle/parakeet-ultra"), PathBuf::from)
 }
 
+fn tinyordner() -> PathBuf {
+    std::env::var_os("VELLUM_TINYASR").map_or_else(|| ordner().join("Modelle/tinyasr"), PathBuf::from)
+}
+
+fn schnellordner() -> Ordner {
+    Ordner { parakeet: modellordner(), tinyasr: tinyordner() }
+}
+
 fn genauordner() -> PathBuf {
     std::env::var_os("VELLUM_GENAU").map_or_else(|| ordner().join("Modelle/cohere-2"), PathBuf::from)
 }
@@ -103,6 +112,9 @@ pub struct Haupt {
     aktiv: Cell<bool>,
     horcht: Cell<bool>,
     laedt_modell: Cell<Option<f64>>,
+    laedt_tinyasr: Cell<Option<f64>>,
+    /// Sobald dieses Modell geladen ist, schreibt es mit.
+    umstellen: Cell<Option<Schnellmodell>>,
     laedt_genau: Cell<Option<f64>>,
     meldung: RefCell<Option<String>>,
     update: RefCell<Update>,
@@ -131,6 +143,13 @@ impl Haupt {
         self.kuerzel.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    fn laedt(&self, m: Schnellmodell) -> &Cell<Option<f64>> {
+        match m {
+            Schnellmodell::Parakeet => &self.laedt_modell,
+            Schnellmodell::TinyAsr => &self.laedt_tinyasr,
+        }
+    }
+
     fn stand(&self) -> Stand {
         let e = self.e.borrow().clone();
         let seite = self.seite.get();
@@ -153,7 +172,8 @@ impl Haupt {
             mikrofon,
             bedienungshilfen: einfuegen::freigegeben(false),
             anmeldung,
-            laedt_modell: self.laedt_modell.get(),
+            schnelle_da: Schnellmodell::ALLE.map(|m| schnellordner().da(m)),
+            laedt_schnelle: [self.laedt_modell.get(), self.laedt_tinyasr.get()],
             genaues_modell: genau::da(&genauordner()),
             laedt_genaues_modell: self.laedt_genau.get(),
             proben: self.messer.borrow().proben.clone(),
@@ -190,7 +210,8 @@ impl Haupt {
     // ---------------------------------------------------------------- Anzeige
 
     fn neu_zeichnen(&'static self) {
-        let (zustand, aktiv, holt) = (self.diktat.lage().zustand, self.aktiv.get(), self.laedt_modell.get().is_some());
+        let schnelles = self.e.borrow().schnelles();
+        let (zustand, aktiv, holt) = (self.diktat.lage().zustand, self.aktiv.get(), self.laedt(schnelles).get().is_some());
         let zeichen = (popover::statussymbol(zustand, aktiv), popover::titel(zustand, aktiv, holt));
         if self.zeichen.replace(Some(zeichen)) != Some(zeichen) && let Some(k) = self.status.button(self.mtm) {
             let b = bild(zeichen.0, 15.0);

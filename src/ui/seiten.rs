@@ -6,6 +6,7 @@ use super::{Aktion, Geloescht, Modell, Seite, Stand, Tun, leistung, popover};
 use crate::einstellungen::{AUFBEWAHRUNG, Form, Groesse, Modus};
 use crate::mac::aufnahme::Freigabe;
 use crate::mac::diktat::Zustand;
+use crate::schnell::Schnellmodell;
 use crate::sprache::Sprache;
 use crate::update::Update;
 use crate::verlauf::Eintrag;
@@ -371,22 +372,38 @@ fn modelle(mtm: MainThreadMarker, h: &Halter, s: &Stand, tun: &Tun) -> Teile {
         None => knopfzeile(mtm, h, tun, bild, (name, &format!("{wozu}\nBereit, {groesse}")), "Löschen …", Aktion::ModellLoeschen(weg)),
     };
     let schnell = s.lage.zustand != Zustand::OhneModell;
+    let (gewaehlt, schreibt) = (s.e.schnell, s.e.schnelles());
+    let t = tun.clone();
+    let namen = Schnellmodell::ALLE.map(|m| m.name().to_string());
+    let auswahl = wahl(mtm, h, "Schnelles Modell", &namen, gewaehlt as usize, move |i| t(Aktion::Schnell(Schnellmodell::ALLE[i.min(1)])));
+    let satz = if gewaehlt != schreibt {
+        let was = if s.e.sprache == Sprache::Automatisch { "die Sprache nicht erkennen" } else { &*format!("kein {}", s.e.sprache.name()) };
+        format!("{} kann {was}, darum schreibt {} mit", gewaehlt.name(), schreibt.name())
+    } else {
+        "Schreibt mit, während du sprichst".into()
+    };
+    let sofort = |m: Schnellmodell, bild, wozu| {
+        let i = m as usize;
+        modell(bild, &format!("Sofort: {}", m.name()), wozu, m.groesse(), s.schnelle_da[i], s.laedt_schnelle[i], Aktion::ModellHolen(m), Modell::Sofort(m))
+    };
     let (sym, farbe, titel) = match (schnell, s.genaues_modell) {
-        _ if s.laedt_modell.is_some() || s.laedt_genaues_modell.is_some() => ("arrow.down", Farbe::Blau, "Ein Modell wird geladen"),
-        (true, true) => ("checkmark", Farbe::Gruen, "Beide Modelle sind bereit"),
+        _ if s.downloads().next().is_some() => ("arrow.down", Farbe::Blau, "Ein Modell wird geladen"),
+        (true, true) => ("checkmark", Farbe::Gruen, "Vellum ist bereit"),
         (true, false) => ("checkmark", Farbe::Gruen, "Das schnelle Modell ist bereit"),
         (false, _) => ("exclamationmark.triangle.fill", Farbe::Orange, "Das Sprachmodell fehlt"),
     };
     vec![
-        kopf(mtm, (sym, farbe), titel, "Geladen wird einmal, danach arbeiten beide ohne Internet.", None),
+        kopf(mtm, (sym, farbe), titel, "Geladen wird jedes Modell einmal, danach arbeitet es ohne Internet.", None),
+        platte(mtm, &[&zeile(mtm, ("bolt.fill", Farbe::Blau), ("Schnelles Modell", &satz), Some((&auswahl, 150.0)))]),
         platte(
             mtm,
             &[
-                &modell(("hare.fill", Farbe::Blau), "Sofort: Parakeet Ultra", "Schreibt mit, während du sprichst. Ohne dieses Modell geht kein Diktat.", "632 MB", schnell, s.laedt_modell, Aktion::ModellHolen, Modell::Sofort),
+                &sofort(Schnellmodell::Parakeet, ("hare.fill", Farbe::Blau), "Das genauere der beiden schnellen Modelle, für alle Sprachen."),
+                &sofort(Schnellmodell::TinyAsr, ("leaf.fill", Farbe::Gruen), "Klein und sparsam, macht auf Deutsch aber rund anderthalbmal so viele Fehler. Nur Deutsch und Französisch."),
                 &modell(("checkmark.seal.fill", Farbe::Violett), "Genau: Cohere Transcribe 2", "Hört am Ende noch einmal hin und verbessert den Text.", "1,7 GB", s.genaues_modell, s.laedt_genaues_modell, Aktion::GenauesModellHolen, Modell::Genau),
             ],
         ),
-        klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs."),
+        klein(mtm, "Parakeet Ultra von NVIDIA, umgesetzt von FluidInference (CC BY 4.0). TinyASR von Telegram (Apache 2.0). Transcribe 2: Built by Cohere, quantized by FluidVoice (Apache 2.0), enger gepackt von PJ Labs."),
     ]
 }
 

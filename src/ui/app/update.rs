@@ -189,7 +189,7 @@ impl Haupt {
 
     /// Nichts läuft, was der Neustart abbräche.
     fn unbeschaeftigt(&self) -> bool {
-        !matches!(self.diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt) && self.laedt_modell.get().is_none() && self.laedt_genau.get().is_none()
+        !matches!(self.diktat.lage().zustand, Zustand::Aufnahme | Zustand::Erkennt) && self.laedt_modell.get().is_none() && self.laedt_tinyasr.get().is_none() && self.laedt_genau.get().is_none()
     }
 
     fn update_tauschen(&'static self) {
