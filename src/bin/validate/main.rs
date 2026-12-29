@@ -139,7 +139,7 @@ fn main() {
         #[cfg(target_os = "macos")]
         Some("gross") => mac::gross(&a[1..]),
         #[cfg(target_os = "macos")]
-        Some("holen") if a.len() == 2 => mac::holen(Path::new(&a[1])),
+        Some("holen") if a.len() >= 2 => mac::holen(Path::new(&a[1]), a.get(2).map(String::as_str)),
         #[cfg(target_os = "macos")]
         Some("messen") => mac::messen(&a[1..]),
         #[cfg(target_os = "macos")]
